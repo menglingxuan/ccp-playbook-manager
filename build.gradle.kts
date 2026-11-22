@@ -1,5 +1,8 @@
+// Mirror of build.gradle (Groovy DSL), kept in sync manually.
+// Gradle evaluates the Groovy script when both files are present, so this file documents the same
+// configuration but is not applied; any change must be applied to both.
 plugins {
-    id("org.springframework.boot") version "4.1.2" apply false
+    id("org.springframework.boot") version "4.2.0" apply false
 }
 
 allprojects {
@@ -21,12 +24,12 @@ subprojects {
     }
 
     dependencies {
-        "implementation"(platform("org.springframework.boot:spring-boot-dependencies:4.1.2"))
-        "annotationProcessor"(platform("org.springframework.boot:spring-boot-dependencies:4.1.2"))
+        "implementation"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
+        "annotationProcessor"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
         "compileOnly"("org.projectlombok:lombok")
         "annotationProcessor"("org.projectlombok:lombok")
-        "testCompileOnly"(platform("org.springframework.boot:spring-boot-dependencies:4.1.2"))
-        "testAnnotationProcessor"(platform("org.springframework.boot:spring-boot-dependencies:4.1.2"))
+        "testCompileOnly"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
+        "testAnnotationProcessor"(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
         "testCompileOnly"("org.projectlombok:lombok")
         "testAnnotationProcessor"("org.projectlombok:lombok")
         "testImplementation"("org.springframework.boot:spring-boot-starter-test")

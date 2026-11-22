@@ -1,3 +1,4 @@
+// Mirror of build.gradle (Groovy DSL), kept in sync manually; the Groovy file is the applied one.
 plugins {
     java
     id("org.springframework.boot")

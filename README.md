@@ -13,12 +13,12 @@ HKEX OTC Clear 清算测试数据（Markitwire ATRS）的用例导入、管理�
 | 组件 | 版本 / 说明 |
 | --- | --- |
 | JDK | 21（`E:\tools\jdk-21.0.11+10`） |
-| 构建 | Gradle 8.14.5，**多模块**，不使用 wrapper |
-| 框架 | Spring Boot 4.1.2（Spring Framework 7，Tomcat 11） |
+| 构建 | Gradle 8.14.5，**多模块**，不使用 wrapper；构建脚本用 **Groovy DSL**（`build.gradle`），`*.gradle.kts` 为同步维护的镜像 |
+| 框架 | Spring Boot 4.2.0（Spring Framework 7.1，Tomcat 11） |
 | JSON | Jackson 3（`tools.jackson`，Boot 4 默认） |
 | Excel | Apache POI 5.4.1 |
 | CSV | Commons CSV 1.14.1（读）+ 自研 `CsvWriter`（写） |
-| 数据库 | H2 2.4.240 文件模式，每租户一个库 |
+| 数据库 | H2 2.5.252 文件模式，每租户一个库 |
 | 迁移 | Flyway（Boot 4 使用 `spring-boot-starter-flyway`） |
 | 模板 | Thymeleaf 3.1 + 原生 ES Module（无 npm 构建） |
 | 样板代码 | Lombok `@Getter/@Setter/@RequiredArgsConstructor/@Slf4j`；实体禁用 `@Data`，禁用 `@Jacksonized`（见 `lombok.config`） |
@@ -27,7 +27,7 @@ HKEX OTC Clear 清算测试数据（Markitwire ATRS）的用例导入、管理�
 
 ```
 ccp-playbook-manager/
-├── settings.gradle.kts / build.gradle.kts      # 多项目构建，JDK 21 toolchain
+├── settings.gradle / build.gradle              # 多项目构建（Groovy DSL，生效），JDK 21 toolchain
 ├── gradle.properties                           # JDK 安装路径、并行与缓存
 ├── lombok.config
 ├── otc-clear-domain/                           # 纯领域逻辑，无 Spring、无数据库
@@ -463,6 +463,11 @@ gradle test             # 仅测试
 gradle :otc-clear-web:generateSamples   # 重新生成 samples/
 gradle :otc-clear-web:bootJar           # 产出 otc-clear-testdata.jar
 ```
+
+构建脚本维护两份等价配置：`build.gradle` / `settings.gradle`（Groovy DSL，**实际生效**）与
+`build.gradle.kts` / `settings.gradle.kts`（Kotlin DSL 镜像）。Gradle 在两者并存时只执行 Groovy 脚本，
+因此改动构建逻辑需**同时**改这两份；校验方式是临时把 Groovy 脚本移走再跑 `gradle projects`，
+确认 Kotlin 版本仍能正常配置（本次升级已按此方式验证）。
 
 测试覆盖：
 

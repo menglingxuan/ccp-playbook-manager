@@ -1,0 +1,5 @@
+// Active settings file (Groovy DSL).
+// settings.gradle.kts is a mirror kept in sync with this file.
+rootProject.name = 'otc-clear-testdata'
+
+include 'otc-clear-domain', 'otc-clear-core', 'otc-clear-web'
