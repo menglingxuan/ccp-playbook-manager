@@ -1,5 +1,6 @@
 import { del, get, patch, query } from '../api.js';
 import * as ui from '../ui.js';
+import { openCaseDrawer } from './case-drawer.js';
 import { openValidationPanel } from '../validation-panel.js';
 
 /*
@@ -90,6 +91,7 @@ const KEY_HELP = [
   ['B', '批次管理面板'],
   ['F', '收藏夹'],
   ['J / K', '下一条 / 上一条用例'],
+  ['D', '当前用例详情'],
   ['Enter', '进入批次详情页'],
   ['L', '锁定字段筛选'],
   ['Esc', '关闭面板 / 清空筛选'],
@@ -1029,6 +1031,25 @@ async function selectCase(caseId) {
   await loadVertical();
 }
 
+/** Opens the vertical case drawer for the case shown in the main table. */
+function openCaseDetail() {
+  if (!state.detail.caseId) {
+    return;
+  }
+  const ids = state.cases.items.map((item) => item.id);
+  const index = currentCaseIndex();
+  openCaseDrawer(ids, index < 0 ? 0 : index, {
+    onChanged: async () => {
+      await loadCases(true, true);
+      if (state.detail.caseId) {
+        await selectCase(state.detail.caseId);
+      } else {
+        renderDetail();
+      }
+    },
+  });
+}
+
 // ------------------------------------------------------------------ main table
 
 function fieldRows() {
@@ -1173,6 +1194,7 @@ function renderDetail() {
       </span>
       ${batch ? `<a class="tool-btn small" href="/batches/${encodeURIComponent(batch.id)}" title="进入批次详情页（Enter）">批次详情</a>
       <button class="tool-btn small" id="detailValidateBatch" title="批量校验该批次的字段值">校验</button>` : ''}
+      <button class="tool-btn small" id="detailOpenCase" title="查看该用例的完整字段详情（D）">用例详情</button>
     </div>`;
   const prev = ui.byId('detailPrev');
   const next = ui.byId('detailNext');
@@ -1190,6 +1212,10 @@ function renderDetail() {
         subtitle: `批次 ${batch.name || batch.id} · 产品 ${batch.productName || '—'}`,
       });
     });
+  }
+  const openCaseBtn = ui.byId('detailOpenCase');
+  if (openCaseBtn) {
+    openCaseBtn.addEventListener('click', () => openCaseDetail());
   }
 
   const types = [...new Set(fieldRows().map((item) => item.type).filter(Boolean))];
@@ -1257,7 +1283,6 @@ function renderDetail() {
           <tr class="${item.key ? 'row-key' : ''}">
             <td class="col-header">
               <span class="ft-header">${escapeHtml(item.header)}</span>
-              <span class="ft-key mono">${escapeHtml(item.fieldKey)}</span>
               ${item.key ? '<span class="ft-badge" title="唯一字段">key</span>' : ''}
             </td>
             <td class="col-value">${item.value
@@ -1365,7 +1390,7 @@ function showHelp() {
     <div class="help-section">搜索限定词</div>
     <div class="help-grid">
       <div class="help-row"><kbd>tag:x</kbd><span>按批次标签</span></div>
-      <div class="help-row"><kbd>product:IRS</kbd><span>按产品代码</span></div>
+      <div class="help-row"><kbd>product:IRS</kbd><span>按产品名称（或产品 ID）</span></div>
       <div class="help-row"><kbd>batch:x</kbd><span>文件名 / Sheet / 备注 / 标签</span></div>
       <div class="help-row"><kbd>case:x</kbd><span>用例 ID / Trade ID / 字段值</span></div>
       <div class="help-row"><kbd>value:x</kbd><span>字段值</span></div>
@@ -1428,6 +1453,11 @@ function bindKeys() {
       case 'L':
         event.preventDefault();
         toggleLock();
+        break;
+      case 'd':
+      case 'D':
+        event.preventDefault();
+        openCaseDetail();
         break;
       case 'Enter':
         if (state.cases.batchId) {

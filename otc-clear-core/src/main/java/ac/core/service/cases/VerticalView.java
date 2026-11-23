@@ -8,6 +8,7 @@ import java.util.List;
  * @param caseId      case id
  * @param testCaseId  test case id
  * @param productId   product id
+ * @param productName product name, shown in the drawer subtitle
  * @param rowNo       position inside the batch
  * @param rowCount    number of active cases in the batch, for prev/next navigation
  * @param sections    grouped field rows
@@ -16,6 +17,7 @@ public record VerticalView(
         String caseId,
         String testCaseId,
         String productId,
+        String productName,
         int rowNo,
         int rowCount,
         List<VerticalSection> sections) {

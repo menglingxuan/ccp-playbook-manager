@@ -127,7 +127,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       }
       const rows = visible.map((row) => `
         <div class="vrow ${row.key ? 'is-key' : ''}">
-          <div class="vkey">${ui.escapeHtml(row.header)}<div class="mono-sm">${ui.escapeHtml(row.fieldKey)}</div></div>
+          <div class="vkey">${ui.escapeHtml(row.header)}</div>
           <div class="vval ${row.value === '' ? 'blank' : ''}">${row.value === '' ? '—' : ui.escapeHtml(row.value)}</div>
           <div class="vformula">${row.formula ? `ƒ ${ui.escapeHtml(row.formula)}` : ''}</div>
         </div>`).join('');
@@ -283,13 +283,9 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   /** Editors with mode, meta set and value/formula controls, like the bulk update dialog. */
   function advancedRow(row, role) {
     const formulaOption = role === 'trade' && !row.key ? '<option value="FORMULA">设置为公式</option>' : '';
-    const meta = role === 'trade'
-      ? `${row.type}${row.key ? ' · 唯一键' : ''}`
-      : 'TEXT · 管理字段';
     return `<div class="vrow adv-row" data-mark-row data-adv-row data-role="${role}"
         data-key="${ui.escapeHtml(row.fieldKey)}" data-header="${ui.escapeHtml(row.header)}">
         <div class="vkey">${editMark()}${ui.escapeHtml(row.header)}
-          <div class="mono-sm">${ui.escapeHtml(row.fieldKey)} · ${ui.escapeHtml(meta)}</div>
           ${row.formula ? `<div class="vformula">ƒ ${ui.escapeHtml(row.formula)}</div>` : ''}</div>
         <div class="adv-controls">
           <select class="adv-mode" aria-label="方式">
@@ -300,7 +296,8 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
           <input class="adv-input" type="text" hidden value="${ui.escapeHtml(row.value)}">
           <select class="adv-items" hidden aria-label="集合取值"></select>
         </div>
-        <div class="mono-sm">${ui.escapeHtml(role === 'trade' ? row.type : 'TEXT')}</div>
+        <div class="mono-sm">${ui.escapeHtml(role === 'trade' ? row.type : 'TEXT')}${row.key
+    ? ' · 唯一键' : ''}</div>
       </div>`;
   }
 

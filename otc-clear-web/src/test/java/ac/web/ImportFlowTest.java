@@ -76,6 +76,8 @@ class ImportFlowTest extends AbstractIntegrationTest {
 
         var vertical = api.get("/api/cases/" + caseId + "/vertical");
         assertThat(vertical.ok()).isTrue();
+        // the vertical view labels the case with its product name
+        assertThat(vertical.json().get("productName").asString()).isEqualTo(productName(productCode));
         JsonNode sections = vertical.json().get("sections");
         JsonNode tradeSection = null;
         for (JsonNode section : sections) {

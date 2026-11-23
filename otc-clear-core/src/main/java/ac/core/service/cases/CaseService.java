@@ -154,8 +154,8 @@ public class CaseService {
             sections.add(new VerticalView.VerticalSection("extras", "未映射列", extraRows));
         }
         int rowCount = repository.countByBatch(tenantId, record.batchId());
-        return new VerticalView(record.id(), record.testCaseId(), record.productId(), record.rowNo(),
-                rowCount, sections);
+        return new VerticalView(record.id(), record.testCaseId(), record.productId(), schema.name(),
+                record.rowNo(), rowCount, sections);
     }
 
     @Transactional
