@@ -26,9 +26,10 @@
 
 ## 产品定义（平台 → 基产品 → 产品）
 
-平台为固定枚举（`MW`、`CFETS`）；**基产品代码不再与平台绑定**，可自由填写（`[A-Z0-9][A-Z0-9_.-]{0,63}`，
-同一平台内唯一，数量不限）。`IRS`、`OIS` 等只是出厂种子数据与输入建议。
-产品代码全局唯一，字段只能是所属基产品字段的子集。
+平台为固定枚举（`MW`、`CFETS`）；**基产品没有用户可填的代码**，内部 `id`（UUID，如 `aa5f6b6e-6a52-4a42-86cd-75220740b7ce`）
+由服务端在创建时生成，用户只维护 `name`（同一平台内唯一）与可选的 `nickName`（同一平台内唯一，跨平台可重名），数量不限。
+`IRS`、`OIS` 等只是出厂种子数据的**名称**；接口路径、字段引用与定义导出一律使用 `id`。
+产品代码（`code`）仍由用户填写、全局唯一，字段只能是所属基产品字段的子集。
 
 产品摘要与运行时产品视图都带 `definitionValid`：非严格模式（`strictMatch=false`）下业务字段列名重复时为 `false`，
 此时该产品不能导入（预览/导入返回 `409 PRODUCT_DEFINITION_INVALID`，`details.duplicateHeaders` 列出重复列名）。
@@ -38,11 +39,10 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/catalog` | 平台及其基产品（含字段数、产品数、`schemaHash`） |
-| GET | `/api/catalog/search?q=&platform=` | 全局搜索：基产品、产品、基产品字段、产品字段（列名/别名/标签/备注/名称/代码）；`platform` 可选，限定平台 |
-| GET | `/api/catalog/base-codes/suggestions` | 内置基产品代码建议（仅用于新建时的提示，代码可自由填写） |
-| POST | `/api/catalog/platforms/{platform}/base-products` | `{code, name, description}` |
+| GET | `/api/catalog/search?q=&platform=` | 全局搜索：基产品、产品、基产品字段、产品字段（列名/别名/标签/备注/基产品名称与别名/产品名称与代码）；`platform` 可选，限定平台 |
+| POST | `/api/catalog/platforms/{platform}/base-products` | `{name, nickName?, description?}`；返回体带服务端生成的 `id` |
 | GET | `/api/catalog/base-products/{id}` | 基产品 + 字段 + 衍生产品 |
-| PATCH | `/api/catalog/base-products/{id}` | `{name, description, sortOrder}` |
+| PATCH | `/api/catalog/base-products/{id}` | `{name, nickName, description, sortOrder}`；`nickName` 传 `null` 或空串表示清空 |
 | DELETE | `/api/catalog/base-products/{id}` | 存在产品时返回 409 |
 | POST | `/api/catalog/base-products/{id}/fields` | 字段定义，见下 |
 | POST | `/api/catalog/base-products/{id}/fields/from-headers` | `{headers:[...]}`：按 CSV 首行批量建字段（文本 / 业务字段 / 必填），已存在的列名跳过 |
@@ -67,19 +67,21 @@
   "header": "Rate",
   "displayName": "内部显示名（不在列表展示）",
   "aliases": ["Floating Rate"],
-  "valueTypeCode": "DECIMAL",
-  "roleCode": "BUSINESS",
-  "tags": ["CLEARING"],
+  "valueTypeId": "20000000-0000-4000-8000-000000000003",
+  "roleId": "30000000-0000-4000-8000-000000000001",
+  "tags": ["5435864a-6c33-4c12-83ff-0b41fb3bc3eb"],
   "required": true,
   "remark": "备注",
   "sortOrder": 7
 }
 ```
 
-`valueTypeCode` 与 `roleCode` 必须是 `VALUE_TYPE` / `FIELD_ROLE` 中已启用的枚举值；
-`tags` 取自 `FIELD_TAG`。值类型可以是枚举引用的类型（如 `CONV_METHOD`），导入时按被引用集合的取值校验。
+`valueTypeId` / `roleId` / `tags` 都是**枚举值的 `id`**（取自 `/api/meta/options`）：值类型必须是 `VALUE_TYPE`、
+角色必须是 `FIELD_ROLE` 中已启用的取值，标签取自内置标签字典（`FIELD_TAG`，id 固定为
+`10000000-0000-4000-8000-000000000003`）中已启用的取值，未知 ID 返回 400。
+值类型可以引用另一个集合（枚举字段），导入时按被引用集合的取值校验。
 
-`roleCode` 只有两项：`BUSINESS`（业务字段，参与交易块映射与必填校验）、`MANAGED`（管理字段，可选或必填，
+`roleId` 只有两项内置取值：业务字段（参与交易块映射与必填校验）与管理字段（可选或必填，
 只有声明过的管理字段才会被识别为管理列）。业务键（Trade ID）由内部 `key_flag` 标记维护，不再作为角色出现。
 
 派生产品继承全部字段，`required` 以基产品为准：基产品必填的字段在派生产品中只能是必填（改为选填返回 `409`），
@@ -105,23 +107,31 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION`），枚举值含 `content` / `ruleType` / `severity` |
-| GET | `/api/meta/tags` | 所有 `TAG` 集合的启用枚举值去重后的标签文本（`content` 优先，缺省用取值名称），供批次标签输入提示；忽略集合名 |
-| GET | `/api/meta/options` | 按集合分组的启用枚举值（字段编辑器使用） |
-| GET | `/api/meta/rules` | 所有 `VALIDATION` 集合的启用规则（`code` / `label` / `content` / `ruleType` / `severity`），字段编辑器用作规则码提示 |
-| POST | `/api/meta/rules/test` | `{expression, text}` → `{valid, matched, message, problems}`；编译并求值字段表达式（`AND` / `OR` / `NOT` / 括号，规则码） |
+| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION`），枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
+| GET | `/api/meta/tags` | 可作批次标签的文本：内置标签字典（`FIELD_TAG`）与所有 `TAG` 集合中已启用的取值，按 `content` 优先、缺省用取值名称，忽略集合名 |
+| GET | `/api/meta/options` | 字段编辑器使用的字典：`{valueTypes: {id, name, type, items:[…]}, roles: {…}, tags: [{id, label, …}]}`，其中 `valueTypes` / `roles` 是集合视图（`id` 为对应内置集合的 id），`tags` 是标签取值数组 |
+| GET | `/api/meta/rules` | 所有 `VALIDATION` 集合的启用规则（`id` / `label` / `content` / `ruleType` / `severity`），字段编辑器用作规则提示（插入的是 `id`） |
+| POST | `/api/meta/rules/test` | `{expression, text}` → `{valid, matched, message, problems}`；编译并求值字段表达式（`AND` / `OR` / `NOT` / 括号，叶子是规则 `id`） |
 | POST | `/api/meta/rules/match` | `{ruleType, expression, text}` → `{valid, matched, message}`；编译单条规则并与文本做全匹配，供规则编辑器即时测试。表达式长度上限 300 字符、样本文本上限 4000 字符（超出时 `valid=true, matched=false` 并在 `message` 说明），且拒绝「在已含 `*`/`+`/`{m,}` 的分组上再加重词」的写法（如 `(.*a){14}`、`(a+)+`），这类嵌套量词会指数级回溯 |
-| GET | `/api/meta/sets/{code}/items` | 单个集合的枚举值（批量更新对话框按集合取新值时使用）；返回值带 `readonly`，为 `true` 表示业务处理依赖该取值，界面不提供编辑 / 删除 |
-| POST | `/api/meta/sets` | `{code, name, description, sortOrder?, type?}`；`type` 缺省为 `VALUE`，`sortOrder` 省略时追加到末尾 |
-| PATCH | `/api/meta/sets/{code}` | 更新集合（含 `type`）；`sortOrder` / `type` 为 `null` 时保持原值 |
-| DELETE | `/api/meta/sets/{code}` | **内置集合**（仅 `VALUE_TYPE` / `FIELD_ROLE`）返回 400；被其他集合的取值通过「引用集合」指向、集合内任一取值被字段定义使用、或（`VALIDATION` 集合）规则被字段表达式引用时返回 409。`FIELD_TAG` / `CONV_METHOD` 是种子写入的示例字典，已标记为非内置，可改名或删除 |
-| POST | `/api/meta/sets/{code}/items` | `{code, label, refSetCode, sortOrder, enabled, remark, content, ruleType}`；`content` 为值文本（`VALUE`）、公式（`FORMULA`，须以 `=` 开头）或校验表达式（`VALIDATION`，`ruleType` 为 `REGEX` / `WILDCARD`，编译失败返回 400；`severity` 为 `WARN`（默认）/ `ERROR`，其他值返回 400，非 `VALIDATION` 集合恒为 `WARN`）；`sortOrder`/`enabled` 省略时追加、默认启用；序号重复或规则码已存在（跨 `VALIDATION` 集合唯一）返回 409 |
-| PATCH | `/api/meta/sets/{code}/items/{itemCode}` | 更新枚举值（含 `content` / `ruleType` / `severity`）；`sortOrder` / `enabled` 为 `null` 时保持原值，序号重复返回 409；`VALUE_TYPE` 的必须取值（`TEXT`/`INTEGER`/`DECIMAL`/`DATE`/`TIME`/`DATETIME`/`BOOLEAN`）与 `FIELD_ROLE` 的 `BUSINESS`/`MANAGED` 不可编辑，返回 409 |
-| DELETE | `/api/meta/sets/{code}/items/{itemCode}` | 被字段定义引用时返回 409（`FIELD_TAG` 的取值按「引用该标签的字段数」计数）；上面列出的必须取值同样返回 409 |
+| GET | `/api/meta/sets/{setId}/items` | 单个集合的枚举值（批量更新对话框按集合取新值时使用）；返回值带 `readonly`，为 `true` 表示业务处理依赖该取值，界面不提供编辑 / 删除 |
+| POST | `/api/meta/sets` | `{name, nickName?, description?, sortOrder?, type?}`；`id` 由服务端生成（UUID）；`name` 租户内唯一、`nickName` 租户内唯一（忽略大小写，空串按未设置处理，冲突返回 409）；`type` 缺省为 `VALUE`，`sortOrder` 省略时追加到末尾 |
+| PATCH | `/api/meta/sets/{setId}` | 更新集合（含 `type`）；`sortOrder` / `type` 为 `null` 时保持原值，`nickName` 传 `null`/空串表示清空 |
+| DELETE | `/api/meta/sets/{setId}` | **内置集合**（仅值类型与角色类型）返回 400；被其他集合的取值通过「引用集合」指向、集合内任一取值被字段定义使用、或（`VALIDATION` 集合）规则被字段表达式引用时返回 409。标签字典与示例枚举集合是种子写入的示例数据，已标记为非内置，可改名或删除 |
+| POST | `/api/meta/sets/{setId}/items` | `{label, nickName?, refSetId, sortOrder, enabled, remark, content, ruleType}`；`id` 由服务端生成（UUID）；`label` 同一集合内唯一、`nickName` 同一集合内唯一（忽略大小写，冲突返回 409）；`content` 为值文本（`VALUE`）、公式（`FORMULA`，须以 `=` 开头）或校验表达式（`VALIDATION`，`ruleType` 为 `REGEX` / `WILDCARD`，编译失败返回 400；`severity` 为 `WARN`（默认）/ `ERROR`，其他值返回 400，非 `VALIDATION` 集合恒为 `WARN`）；`sortOrder`/`enabled` 省略时追加、默认启用；序号重复返回 409 |
+| PATCH | `/api/meta/sets/{setId}/items/{itemId}` | 更新枚举值（含 `label` / `nickName` / `content` / `ruleType` / `severity`）；`sortOrder` / `enabled` 为 `null` 时保持原值，序号重复返回 409；内置的必须取值（值类型的 7 个类型与角色的 2 个取值，`readonly=true`）不可编辑，返回 409 |
+| DELETE | `/api/meta/sets/{setId}/items/{itemId}` | 被字段定义引用时返回 409（标签按「引用该标签的字段数」计数）；上面列出的必须取值同样返回 409 |
 
 ## 定义备份与还原
 
 两个范围：`scope=PRODUCT`（平台 / 基产品 / 基产品字段 / 产品 / 产品字段）与 `scope=META`（集合与枚举值）。
+集合、枚举值与基产品的可写列都包含 `nick_name`（别名），留空即无别名；导入时该列参与差异比较，
+因此导出的文件原样回灌始终是 `UNCHANGED`。
+
+业务键（文件的一行如何对应库里的定义）：集合 = `id`；枚举值 = `set_id` + `id`；基产品 = `platform_code` + `id`；
+基产品字段 = `platform_code` + `base_id` + `field_key`；产品 = `code`；产品字段 = `product_code` + `field_key`。
+集合 / 枚举值 / 基产品的 `id` 是系统生成的 UUID：导出写出、回灌时原样匹配，新行留空即由服务端生成。
+字段上的引用列同样是 ID：`BASE_FIELD.value_type_id` / `role_id` / `tags`、`PRODUCT_FIELD` 的同名列，
+以及 `validation_expr` 里的规则 `id`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -131,7 +141,7 @@
 | DELETE | `/api/definitions/import/{planId}` | 放弃预检结果 |
 | GET | `/api/definitions/import/{planId}` | 读取仍有效的预检结果 |
 
-预检分类规则：`ADD` = 业务键不存在；`CONFLICT` = 同键已存在且可写字段不同（平台 / 基产品 / 字段 / 产品 / 集合 / 枚举值各自比较各自可写列，产品改挂基产品视为无效）；`UNCHANGED` = 完全一致；`INVALID` = 缺必填、引用不存在（平台 / 基产品 / 产品 / 集合 / 值类型 / 角色）、文件内键重复、产品字段在基产品中无对应字段、校验表达式编译失败、规则码跨集合重复、必须取值被修改。无效行不写入，其余行照常导入。
+预检分类规则：`ADD` = 业务键不存在；`CONFLICT` = 同键已存在且可写字段不同（平台 / 基产品 / 字段 / 产品 / 集合 / 枚举值各自比较各自可写列，产品改挂基产品视为无效）；`UNCHANGED` = 完全一致；`INVALID` = 缺必填、引用不存在（平台 / 基产品 / 产品 / 集合 / 值类型 / 角色 / 标签）、文件内键重复、产品字段在基产品中无对应字段、校验表达式编译失败、必须取值被修改。无效行不写入，其余行照常导入。
 
 ## 上传与向导
 
@@ -197,7 +207,7 @@
 导入会把工作簿（`xlsx` / `xls`）复制一份不可变基线到
 `data-root/tenants/{tenant}/batches/{batchId}/source.{ext}`，用于导出时重算公式；CSV 不产生基线。
 基线只写一次、读取时校验 `sha256` 与批次记录一致，复制失败时导入结果给 `BASELINE_MISSING` 警告但不阻断导入。
-| GET | `/api/tasks` | 分页：`product`（基产品，匹配该任务任一批次产品的基产品）、`q`（源文件名 / 任务 ID / 任务名称 / 基产品）、`from` / `to`（创建日期，`yyyy-MM-dd`，含首尾，按展示时区解释）、`sort=created|name|batches|rows|invalid|duration`（可加 `_asc` / `_desc`，缺省按创建时间倒序）、`page`、`size`；返回项含 `name`（任务名称）、`batchCount`（批次数）、`baseProducts`（关联批次的基产品码）、`sourcePath`（服务端文件位置）、`sourceExists`（文件是否仍在磁盘上） |
+| GET | `/api/tasks` | 分页：`product`（基产品名称或基产品 `id`，匹配该任务任一批次产品的基产品）、`q`（源文件名 / 任务 ID / 任务名称 / 基产品）、`from` / `to`（创建日期，`yyyy-MM-dd`，含首尾，按展示时区解释）、`sort=created\|name\|batches\|rows\|invalid\|duration`（可加 `_asc` / `_desc`，缺省按创建时间倒序）、`page`、`size`；返回项含 `name`（任务名称）、`batchCount`（批次数）、`baseProducts`（关联批次的基产品名称）、`sourcePath`（服务端文件位置）、`sourceExists`（文件是否仍在磁盘上） |
 | PATCH | `/api/tasks/{id}/note` | `{note}`：设置或清除任务备注（最多 2000 字、支持多行），返回 `{id, note}` |
 | PATCH | `/api/tasks/{id}/name` | 重命名任务：`name` 去空白后非空、≤256 字符、租户内唯一；重名返回 `409 CONFLICT` |
 | GET | `/api/tasks/summary` | 各状态任务数：`RUNNING` / `SUCCEEDED` / `PARTIAL` / `FAILED`（恒返回，无数据为 0；**没有 `PENDING`** —— 导入是单事务，排队态不可观测）：支持与列表相同的 `kind` / `product` / `q` / `from` / `to` 过滤，但**忽略 `status`**——每张卡片报的就是「点它之后列表的总数」，两者可逐一核对 |
@@ -219,7 +229,7 @@
 | PATCH | `/api/batches/{id}/name` | `{name}`；去空白后 1~256 字符，同一任务内重名返回 409 |
 | PATCH | `/api/batches/{id}/meta` | `{name?, favorite?, pinned?, tags?, note?}`，缺省字段保持原值；批次名称同 `/name` 规则（任务内唯一、≤256）；标签去空白/去重、≤10 个且每个 ≤32 字符、不得含逗号（可为 `TAG` 集合的预定义值或自由标签），备注与行内备注同字段、同规则（≤2000 字符、统一换行） |
 | DELETE | `/api/batches/{id}` | 软删批次与其用例（任务删除时这些行会被一并物理清除） |
-| GET | `/api/batches/{id}/validation` | 批次字段值校验（不落库、不拦截）：`ignoreCase`（忽略大小写，默认 `false`）、`skipBlank`（不校验空值，默认 `true`）；按产品字段上绑定的校验规则逐行检查，返回 `scope=BATCH` / `ignoreCase` / `skipBlank` / `rowsChecked` / `rowsFailed` / `rowsBlocked`（存在错误级失败的用例行数）/ `failures`（每条含 `caseId` / `rowNo` / `testCaseId` / `blocked` 与失败字段 `fieldKey` / `header` / `value` / `expression` / `failedRules` / `severity`）/ `fields`（字段统计：`fieldKey` / `header` / `scope` / `ruled` / `implicit`（覆盖来自值类型引用的集合，`expression` 记为 `SET:<集合码>`）/ `expression` / `checked` / `failed` / `blocked`）/ `unruledFields`（完全没有规则的字段列名）/ `truncated`（单次最多校验 2000 行） |
+| GET | `/api/batches/{id}/validation` | 批次字段值校验（不落库、不拦截）：`ignoreCase`（忽略大小写，默认 `false`）、`skipBlank`（不校验空值，默认 `true`）；按产品字段上绑定的校验规则逐行检查，返回 `scope=BATCH` / `ignoreCase` / `skipBlank` / `rowsChecked` / `rowsFailed` / `rowsBlocked`（存在错误级失败的用例行数）/ `failures`（每条含 `caseId` / `rowNo` / `testCaseId` / `blocked` 与失败字段 `fieldKey` / `header` / `value` / `expression` / `failedRules` / `severity`）/ `fields`（字段统计：`fieldKey` / `header` / `scope` / `ruled` / `implicit`（覆盖来自值类型引用的集合，`expression` 记为 `SET:<集合名称>`）/ `expression` / `checked` / `failed` / `blocked`）/ `unruledFields`（完全没有规则的字段列名）/ `truncated`（单次最多校验 2000 行） |
 | POST | `/api/batches/{id}/compare` | 批次对比（只返回结果、不落库）：`{rightBatchId, mode=FIELDS\|VALUES, align=KEY\|ROW\|TESTCASE, compareOrder?}`；`FIELDS` 只比字段清单，`VALUES` 再逐用例比字段值与公式——值比较与用例对比同一套语义（交易字段与管理列都取**原始文本**，**逐字符比较**，`1000` 与 `1,000.00` 视为不同）；`align` 决定用例对齐方式（唯一键 / 行号 / 用例 ID），`compareOrder=true` 时字段顺序与用例行顺序也计入差异；每侧最多比较 1000 行（超出置 `truncated`）；与自身对比、未知模式/对齐方式返回 400，批次不存在返回 404 |
 | GET | `/api/batches/{id}/cases` | `q`、`hasFormula`、`sort=row\|testcase\|key\|formulas\|updated`（可加 `_asc` / `_desc`，缺省原始顺序升序）、`withSummary`（默认 true，返回 `summary.total` / `summary.withFormula`）、`page`、`size`；另返回 `duplicates.{business,core}`（本批次内重复的 Business / Core Business Record Id，仅提示不拦截） |
 | POST | `/api/batches/{id}/cases/bulk-update` | 批量改写批次内某个字段：`{fieldKey, mode=VALUE\|FORMULA\|CLEAR, value?, formula?, valueSet?, valueItem?, query?, hasFormula?, caseIds?, scope?, dryRun?}`。`caseIds` 非空时只更新这些用例，否则按 `query` / `hasFormula` 过滤整批；**两者都没有时必须显式声明 `scope=BATCH`**（默认值不存在，避免字段名写错时静默改写整批，缺失返回 400）；`scope` 可取值 `BATCH` / `FILTER` / `SELECTION`，须与负载一致；`valueSet` + `valueItem` 表示新值/公式取自【元数据】集合（集合类型须与模式一致，取枚举值的 `content`，为空时回退到 `code`）；`dryRun=true` 只返回 `matched` 与前后对照样例。写入时提交的 `value` 文本成为该字段**新的原始文本**（保留空格/千分位等写法），并同步刷新归一化副本，`CLEAR` 时两者一并删除。唯一键字段批量设同值返回 409，单次上限 `app.limits.max-bulk-field-update`（默认 5000）超限返回 413 |
