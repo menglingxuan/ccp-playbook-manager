@@ -98,7 +98,7 @@ function rowHtml(item) {
       <td class="mono" title="${ui.escapeHtml(item.fileName)}">
         <button class="link-btn mono exp-file" data-detail="${ui.escapeHtml(item.id)}" title="查看数据详情：${ui.escapeHtml(item.fileName)}">${ui.escapeHtml(item.fileName)}</button>
       </td>
-      <td>${ui.escapeHtml(item.productCode || '')}</td>
+      <td>${ui.escapeHtml(item.productName || '')}</td>
       <td class="exp-scope-cell">${scope}</td>
       <td class="num">${item.rowCount}</td>
       <td class="num">${ui.bytes(item.fileSize)}</td>
@@ -360,7 +360,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     <div class="exp-meta">
       <div class="exp-meta-item"><div class="k">导出时间</div><div class="v mono">${ui.escapeHtml(item.createdAt)}</div></div>
       <div class="exp-meta-item"><div class="k">导出 ID</div><div class="v mono">${ui.escapeHtml(item.id)}</div></div>
-      <div class="exp-meta-item"><div class="k">产品</div><div class="v">${ui.escapeHtml(item.productCode || '—')}</div></div>
+      <div class="exp-meta-item"><div class="k">产品</div><div class="v">${ui.escapeHtml(item.productName || '—')}</div></div>
       <div class="exp-meta-item"><div class="k">范围</div><div class="v">${item.scopeType === 'BATCH' && item.batchId
     ? `<a class="mono" href="/batches/${encodeURIComponent(item.batchId)}">批次 ${ui.escapeHtml(ui.shortId(item.batchId, 8))}</a>`
     : '按用例选择'}</div></div>
@@ -546,7 +546,7 @@ async function loadProductOptions() {
   try {
     const ctx = await get('/api/context');
     select.innerHTML = '<option value="">全部产品</option>' + ctx.products
-      .map((product) => `<option value="${ui.escapeHtml(product.code)}">${ui.escapeHtml(product.code)}</option>`)
+      .map((product) => `<option value="${ui.escapeHtml(product.id)}">${ui.escapeHtml(product.name)}</option>`)
       .join('');
   } catch (error) {
     ui.showError(error);

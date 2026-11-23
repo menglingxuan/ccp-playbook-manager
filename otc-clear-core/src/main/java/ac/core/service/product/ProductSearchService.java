@@ -15,8 +15,8 @@ import org.springframework.stereotype.Service;
 /**
  * Global search across the product catalogue: base products, derived products and their fields.
  *
- * <p>Matches column headers, aliases, tags, remarks, base product names and aliases, and product
- * names and codes. The result is a flat
+ * <p>Matches column headers, aliases, tags, remarks, and the names and aliases of base products and
+ * products. The result is a flat
  * list ordered by kind so the UI can group it without a second round trip.
  */
 @Service
@@ -46,7 +46,7 @@ public class ProductSearchService {
 
     /** Attributes a hit was matched on. */
     public enum Match {
-        NAME, CODE, HEADER, ALIAS, TAG, REMARK
+        NAME, NICK_NAME, HEADER, ALIAS, TAG, REMARK
     }
 
     /**
@@ -57,8 +57,8 @@ public class ProductSearchService {
      * @param baseProductId   owning base product id
      * @param baseProductName owning base product name
      * @param productId       product id, only for product kinds
-     * @param productCode     product code, only for product kinds
      * @param productName     product name, only for product kinds
+     * @param productNickName product nickname, only for product kinds
      * @param fieldId         field id, only for field kinds
      * @param header          column header, only for field kinds
      * @param tags            field tags, only for field kinds
@@ -66,8 +66,8 @@ public class ProductSearchService {
      * @param snippet         text around the match, already collapsed
      */
     public record Hit(Kind kind, String platformCode, String baseProductId,
-            String baseProductName, String productId, String productCode, String productName, String fieldId,
-            String header, List<String> tags, Match matchedIn, String snippet) {
+            String baseProductName, String productId, String productName, String productNickName,
+            String fieldId, String header, List<String> tags, Match matchedIn, String snippet) {
 
         public Hit {
             tags = tags == null ? List.of() : List.copyOf(tags);
@@ -153,13 +153,14 @@ public class ProductSearchService {
     }
 
     private void collectProduct(BaseProductRow base, ProductRow product, String q, List<Hit> sink) {
-        Match match = matchNameOrCode(product.name(), product.code(), q);
+        Match match = matchNameOrCode(product.name(), product.nickName(), q);
         if (match == null) {
             return;
         }
-        String source = match == Match.NAME ? product.name() : product.code();
+        String source = match == Match.NAME ? product.name() : product.nickName();
         sink.add(new Hit(Kind.PRODUCT, base.platformCode(), base.id(), base.name(),
-                product.id(), product.code(), product.name(), null, null, List.of(), match, snippet(source, q)));
+                product.id(), product.name(), product.nickName(), null, null, List.of(), match,
+                snippet(source, q)));
     }
 
     private void collectField(BaseFieldRow field, String q, Map<String, String> tagLabels,
@@ -169,8 +170,9 @@ public class ProductSearchService {
             return;
         }
         sink.add(new Hit(kind, base.platformCode(), base.id(), base.name(),
-                product == null ? null : product.id(), product == null ? null : product.code(),
-                product == null ? null : product.name(), field.id(), field.header(), field.tags(), match,
+                product == null ? null : product.id(), product == null ? null : product.name(),
+                product == null ? null : product.nickName(), field.id(), field.header(), field.tags(),
+                match,
                 snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
                         q, tagLabels), q)));
     }
@@ -182,17 +184,18 @@ public class ProductSearchService {
             return;
         }
         sink.add(new Hit(Kind.PRODUCT_FIELD, base.platformCode(), base.id(), base.name(),
-                product.id(), product.code(), product.name(), field.id(), field.header(), field.tags(), match,
+                product.id(), product.name(), product.nickName(), field.id(), field.header(), field.tags(),
+                match,
                 snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
                         q, tagLabels), q)));
     }
 
-    private static Match matchNameOrCode(String name, String code, String q) {
+    private static Match matchNameOrCode(String name, String nickName, String q) {
         if (contains(name, q)) {
             return Match.NAME;
         }
-        if (contains(code, q)) {
-            return Match.CODE;
+        if (contains(nickName, q)) {
+            return Match.NICK_NAME;
         }
         return null;
     }
@@ -225,7 +228,7 @@ public class ProductSearchService {
             case ALIAS -> firstContaining(aliases, q, null);
             case TAG -> tagText(tags, q, tagLabels);
             case REMARK -> remark;
-            case NAME, CODE -> header;
+            case NAME, NICK_NAME -> header;
         };
     }
 

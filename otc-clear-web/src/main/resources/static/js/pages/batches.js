@@ -312,7 +312,7 @@ function renderDock() {
   }
   const chips = state.panel.dock.map((batch) => {
     const active = batch.id === state.cases.batchId;
-    const label = `${batch.productCode} · ${batch.createdAt}`
+    const label = `${batch.productName || '—'} · ${batch.createdAt}`
       + (batch.tags && batch.tags.length ? ` · ${batch.tags.join(', ')}` : '')
       + (batch.note ? ` · ${batch.note}` : '');
     const { month, day } = shortLabel(batch);
@@ -465,7 +465,7 @@ function batchItemHtml(batch) {
         <button class="bp-open" data-open="${escapeHtml(batch.id)}"
                 title="加载该批次的用例与字段（源文件 ${escapeHtml(batch.sourceFilename)}）">${escapeHtml(batch.name || batch.sourceFilename)}</button>
         <span class="bp-kind">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind)}</span>
-        <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductName || batch.productCode)}</span>
+        <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductName || batch.productName || '—')}</span>
         <div class="bp-actions">
           <button class="bp-act${batch.favorite ? ' on' : ''}" data-favorite="${escapeHtml(batch.id)}"
                   title="${batch.favorite ? '取消收藏' : '收藏'}">★</button>
@@ -477,7 +477,7 @@ function batchItemHtml(batch) {
       <div class="bp-meta">
         <span class="mono" title="创建时间">${escapeHtml(batch.createdAt)}</span>
         <span class="bp-name" title="产品${batch.sheetName ? ` · Sheet ${escapeHtml(batch.sheetName)}` : ''}">${
-          escapeHtml(batch.productName || batch.productCode)}</span>
+          escapeHtml(batch.productName || '—')}</span>
       </div>
       <div class="bp-tags">${ui.statusTag(batch.status)}${tags}${note}${closing}</div>
     </div>`;
@@ -911,7 +911,7 @@ function renderSidebar() {
       const batch = findBatch(batchId);
       openValidationPanel(`/api/batches/${encodeURIComponent(batchId)}/validation`, {
         title: '批次字段值校验',
-        subtitle: `批次 ${(batch && batch.name) || batchId} · 产品 ${(batch && batch.productCode) || '—'}`,
+        subtitle: `批次 ${(batch && batch.name) || batchId} · 产品 ${(batch && batch.productName) || '—'}`,
       });
     });
   }
@@ -1083,7 +1083,7 @@ function detailRow() {
     ? {
       id: vertical.caseId,
       testCaseId: vertical.testCaseId,
-      productCode: vertical.productCode,
+      productName: vertical.productName || '—',
       rowNo: vertical.rowNo,
     }
     : null;
@@ -1160,7 +1160,7 @@ function renderDetail() {
       <span class="dh-id mono">${escapeHtml(row.testCaseId || row.id)}</span>
       ${row.keyValue ? `<span class="dh-key mono" title="唯一字段">${escapeHtml(row.keyValue)}</span>` : ''}
       <span class="dh-chip">#${row.rowNo}</span>
-      ${row.productCode ? `<span class="dh-chip">${escapeHtml(row.productCode)}</span>` : ''}
+      ${row.productName ? `<span class="dh-chip">${escapeHtml(row.productName)}</span>` : ''}
       ${batch ? `<span class="dh-file" title="源文件 ${escapeHtml(batch.sourceFilename)}">${escapeHtml(batch.name || batch.sourceFilename)}</span>` : ''}
     </div>
     <div class="dh-actions">
@@ -1187,7 +1187,7 @@ function renderDetail() {
     validateBtn.addEventListener('click', () => {
       openValidationPanel(`/api/batches/${encodeURIComponent(batch.id)}/validation`, {
         title: '批次字段值校验',
-        subtitle: `批次 ${batch.name || batch.id} · 产品 ${batch.productCode || '—'}`,
+        subtitle: `批次 ${batch.name || batch.id} · 产品 ${batch.productName || '—'}`,
       });
     });
   }
@@ -1322,7 +1322,7 @@ async function executeSearch(modal, expression) {
       <button class="gs-item" data-gs-batch="${escapeHtml(hit.batchId)}">
         <span class="gs-kind">批次</span>
         <span class="gs-title">${escapeHtml(hit.name || hit.sourceFilename)}</span>
-        <span class="gs-meta">${escapeHtml(hit.productCode)} · ${escapeHtml(hit.createdAt)}${
+        <span class="gs-meta">${escapeHtml(hit.productName || '—')} · ${escapeHtml(hit.createdAt)}${
           hit.tags && hit.tags.length ? ' · ' + escapeHtml(hit.tags.join(', ')) : ''}</span>
       </button>`).join('');
     const cases = (result.cases || []).map((hit) => `
@@ -1330,7 +1330,7 @@ async function executeSearch(modal, expression) {
         <span class="gs-kind">用例</span>
         <span class="gs-title">${escapeHtml(hit.testCaseId || ui.shortId(hit.caseId))}
           <span class="mono">${escapeHtml(hit.keyValue || '')}</span></span>
-        <span class="gs-meta">#${hit.rowNo} · ${escapeHtml(hit.productCode || '')}${
+        <span class="gs-meta">#${hit.rowNo} · ${escapeHtml(hit.productName || '')}${
           hit.formulaCount ? ' · ƒ' + hit.formulaCount : ''}</span>
       </button>`).join('');
     host.innerHTML = (batches || cases)

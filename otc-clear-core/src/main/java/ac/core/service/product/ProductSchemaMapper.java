@@ -22,7 +22,7 @@ public class ProductSchemaMapper {
                     field.roleId(), field.tags(), field.required(), field.businessKey(), field.keyFlag(),
                     field.sortOrder(), field.remark(), field.formatHint(), field.clonePattern(), lookup));
         }
-        return ProductSchema.assemble(product.code(), product.name(), product.description(),
+        return ProductSchema.assemble(product.id(), product.name(), product.description(),
                 product.strictMatch(), defs);
     }
 

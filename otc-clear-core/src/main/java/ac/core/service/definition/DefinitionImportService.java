@@ -342,7 +342,7 @@ public class DefinitionImportService {
         bundle.rows(DefinitionTable.BASE_FIELD).forEach(row -> plannedBaseFields.add(
                 row.get("platform_code") + "/" + row.get("base_id") + "/" + row.get("field_key")));
         Set<String> plannedProducts = new LinkedHashSet<>(snapshot.products().keySet());
-        bundle.rows(DefinitionTable.PRODUCT).forEach(row -> plannedProducts.add(row.get("code")));
+        bundle.rows(DefinitionTable.PRODUCT).forEach(row -> plannedProducts.add(row.get("id")));
         Map<String, String> ruleOwners = ruleOwners(snapshot, bundle, setTypes);
 
         for (DefinitionTable table : bundle.tables().keySet()) {
@@ -424,11 +424,11 @@ public class DefinitionImportService {
             }
         }
         Map<String, ProductRepository.ProductRow> products = new LinkedHashMap<>();
-        this.products.listAll(tenantId).forEach(row -> products.put(row.code(), row));
+        this.products.listAll(tenantId).forEach(row -> products.put(row.id(), row));
         Map<String, ProductRepository.ProductFieldRow> productFields = new LinkedHashMap<>();
         for (ProductRepository.ProductRow product : products.values()) {
             for (ProductRepository.ProductFieldRow field : this.products.listFields(tenantId, product.id())) {
-                productFields.put(product.code() + "/" + field.fieldKey(), field);
+                productFields.put(product.id() + "/" + field.fieldKey(), field);
             }
         }
         Set<String> valueTypes = new LinkedHashSet<>();
@@ -501,14 +501,14 @@ public class DefinitionImportService {
 
     private Checked checkProduct(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedBases,
             List<String> problems) {
-        requireColumns(row, List.of("platform_code", "base_id", "code", "name"), problems);
+        requireColumns(row, List.of("platform_code", "base_id", "id", "name"), problems);
         String baseKey = row.get("platform_code") + "/" + row.get("base_id");
         if (!plannedBases.contains(baseKey)) {
             problems.add("基产品 " + baseKey + " 不存在");
         }
-        ProductRepository.ProductRow stored = snapshot.products().get(row.get("code"));
+        ProductRepository.ProductRow stored = snapshot.products().get(row.get("id"));
         if (stored != null && !stored.baseProductId().equals(row.get("base_id"))) {
-            problems.add("产品 " + row.get("code") + " 已挂在基产品 " + stored.platformCode() + "/"
+            problems.add("产品 " + row.get("name") + " 已挂在基产品 " + stored.platformCode() + "/"
                     + stored.baseProductId() + "，不能改挂其他基产品");
         }
         boolean differs = problems.isEmpty() && stored != null && productDiffers(stored, row);
@@ -517,10 +517,10 @@ public class DefinitionImportService {
 
     private Checked checkProductField(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedBases,
             Set<String> plannedBaseFields, Set<String> plannedProducts, List<String> problems) {
-        requireColumns(row, List.of("product_code", "field_key", "header"), problems);
-        ProductRepository.ProductRow product = snapshot.products().get(row.get("product_code"));
-        if (product == null && !plannedProducts.contains(row.get("product_code"))) {
-            problems.add("产品 " + row.get("product_code") + " 不存在");
+        requireColumns(row, List.of("product_id", "field_key", "header"), problems);
+        ProductRepository.ProductRow product = snapshot.products().get(row.get("product_id"));
+        if (product == null && !plannedProducts.contains(row.get("product_id"))) {
+            problems.add("产品 " + row.get("product_id") + " 不存在");
         }
         String baseKey = product == null ? null
                 : product.platformCode() + "/" + product.baseProductId();
@@ -529,7 +529,7 @@ public class DefinitionImportService {
         }
         requireDictionary(row, snapshot, problems);
         ProductRepository.ProductFieldRow stored =
-                snapshot.productFields().get(row.get("product_code") + "/" + row.get("field_key"));
+                snapshot.productFields().get(row.get("product_id") + "/" + row.get("field_key"));
         boolean differs = problems.isEmpty() && stored != null && productFieldDiffers(stored, row);
         return new Checked(stored, differs);
     }
@@ -666,6 +666,7 @@ public class DefinitionImportService {
 
     private static boolean productDiffers(ProductRepository.ProductRow stored, DefinitionBundle.Row row) {
         return !sameText(stored.name(), row.get("name"))
+                || !sameText(stored.nickName(), row.get("nick_name"))
                 || !sameText(stored.description(), row.get("description"))
                 || stored.strictMatch() != row.getBoolean("strict_match", false);
     }
@@ -819,7 +820,8 @@ public class DefinitionImportService {
                 }
                 case PRODUCT -> {
                     ProductRepository.ProductRow stored = (ProductRepository.ProductRow) classified.existing();
-                    products.update(stored.id(), row.get("name", stored.name()), row.get("description"),
+                    products.update(stored.id(), row.get("name", stored.name()),
+                            row.get("nick_name", stored.nickName()), row.get("description"),
                             row.getBoolean("strict_match", false), now);
                 }
                 case PRODUCT_FIELD -> {
@@ -889,9 +891,9 @@ public class DefinitionImportService {
 
         private ProductRepository.ProductFieldRow productFieldRow(DefinitionBundle.Row row) {
             ProductRepository.ProductRow product =
-                    products.findByCode(tenantId, row.get("product_code"))
+                    products.findById(tenantId, row.get("product_id"))
                             .orElseThrow(() -> ApiException.invalid(
-                                    "产品 " + row.get("product_code") + " 不存在"));
+                                    "产品 " + row.get("product_id") + " 不存在"));
             String baseFieldId = findBaseFieldId(product, row.get("field_key"));
             return productFieldRow(Ids.newId(), product.id(), baseFieldId, row);
         }

@@ -48,7 +48,7 @@ class ImportDuplicateStopTest extends AbstractIntegrationTest {
         Map<String, Object> payload = new LinkedHashMap<>(flags);
         payload.put("uploadId", upload.json().get("uploadId").asString());
         payload.put("force", false);
-        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)));
+        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
         var imported = api.post("/api/imports", api.toJson(payload));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json();

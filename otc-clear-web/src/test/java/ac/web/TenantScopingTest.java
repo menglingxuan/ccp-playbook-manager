@@ -36,7 +36,7 @@ class TenantScopingTest extends AbstractIntegrationTest {
                 "notional", "notionalCurrency", "fixedRate", "direction"));
         var importResponse = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         String taskId = importResponse.json().get("taskId").asString();
         String batchId = importResponse.json().get("batches").get(0).get("batchId").asString();
         var cases = api.get("/api/batches/" + batchId + "/cases?page=1&size=10");

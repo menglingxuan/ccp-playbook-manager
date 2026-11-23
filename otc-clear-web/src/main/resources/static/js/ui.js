@@ -675,7 +675,7 @@ export async function initShell() {
     }
     const sub = byId('ctxSub');
     if (sub) {
-      const productNames = ctx.products.map((product) => product.code).join(' / ');
+      const productNames = ctx.products.map((product) => product.name).join(' / ');
       sub.textContent = `v${ctx.version} · ${t('shell.products')} ${productNames}`;
     }
     return ctx;

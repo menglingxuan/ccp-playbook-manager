@@ -18,7 +18,7 @@ public class ProductRepository {
 
     /** Concrete product row derived from a base product. */
     public record ProductRow(String id, String tenantId, String platformCode, String baseProductId,
-            String code, String name, String description, String status,
+            String name, String nickName, String description, String status,
             boolean strictMatch, String schemaHash, LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
@@ -30,7 +30,7 @@ public class ProductRepository {
     }
 
     private static final String PRODUCT_COLUMNS = """
-            id, tenant_id, platform_code, base_product_id, code, name, description, status,
+            id, tenant_id, platform_code, base_product_id, name, nick_name, description, status,
             strict_match, schema_hash, created_at, updated_at
             """;
 
@@ -42,28 +42,31 @@ public class ProductRepository {
 
     public void insert(ProductRow row) {
         jdbc.sql("""
-                        INSERT INTO product (id, tenant_id, platform_code, base_product_id, code,
-                            name, description, status, strict_match, schema_hash, created_at, updated_at)
-                        VALUES (:id, :tenantId, :platformCode, :baseProductId, :code, :name,
-                            :description, :status, :strictMatch, :schemaHash, :createdAt, :updatedAt)
+                        INSERT INTO product (id, tenant_id, platform_code, base_product_id,
+                            name, nick_name, description, status, strict_match, schema_hash,
+                            created_at, updated_at)
+                        VALUES (:id, :tenantId, :platformCode, :baseProductId,
+                            :name, :nickName, :description, :status, :strictMatch, :schemaHash,
+                            :createdAt, :updatedAt)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
                 .param("platformCode", row.platformCode()).param("baseProductId", row.baseProductId())
-                .param("code", row.code())
-                .param("name", row.name()).param("description", row.description()).param("status", row.status())
+                .param("name", row.name()).param("nickName", row.nickName())
+                .param("description", row.description()).param("status", row.status())
                 .param("strictMatch", row.strictMatch())
                 .param("schemaHash", row.schemaHash()).param("createdAt", row.createdAt())
                 .param("updatedAt", row.updatedAt()).update();
     }
 
-    public void update(String id, String name, String description, boolean strictMatch,
+    public void update(String id, String name, String nickName, String description, boolean strictMatch,
             LocalDateTime updatedAt) {
         jdbc.sql("""
-                        UPDATE product SET name = :name, description = :description, strict_match = :strictMatch,
-                            updated_at = :updatedAt
+                        UPDATE product SET name = :name, nick_name = :nickName, description = :description,
+                            strict_match = :strictMatch, updated_at = :updatedAt
                         WHERE id = :id
                         """)
-                .param("name", name).param("description", description).param("strictMatch", strictMatch)
+                .param("name", name).param("nickName", nickName).param("description", description)
+                .param("strictMatch", strictMatch)
                 .param("updatedAt", updatedAt).param("id", id).update();
     }
 
@@ -82,17 +85,20 @@ public class ProductRepository {
                 .param("tenantId", tenantId).param("id", id).query(this::mapProduct).optional();
     }
 
-    public Optional<ProductRow> findByCode(String tenantId, String code) {
+    public Optional<ProductRow> findByName(String tenantId, String baseProductId, String name) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
-                         FROM product WHERE tenant_id = :tenantId AND code = :code AND status = 'ACTIVE'
+                         FROM product
+                         WHERE tenant_id = :tenantId AND base_product_id = :baseProductId
+                             AND LOWER(name) = LOWER(:name) AND status = 'ACTIVE'
                         """)
-                .param("tenantId", tenantId).param("code", code).query(this::mapProduct).optional();
+                .param("tenantId", tenantId).param("baseProductId", baseProductId).param("name", name)
+                .query(this::mapProduct).optional();
     }
 
     public List<ProductRow> listByBaseProduct(String tenantId, String baseProductId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId AND base_product_id = :baseProductId
-                         ORDER BY code
+                         ORDER BY name
                         """)
                 .param("tenantId", tenantId).param("baseProductId", baseProductId)
                 .query(this::mapProduct).list();
@@ -101,7 +107,7 @@ public class ProductRepository {
     public List<ProductRow> listActive(String tenantId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId AND status = 'ACTIVE'
-                         ORDER BY platform_code, base_product_id, code
+                         ORDER BY platform_code, base_product_id, name
                         """)
                 .param("tenantId", tenantId).query(this::mapProduct).list();
     }
@@ -109,7 +115,7 @@ public class ProductRepository {
     public List<ProductRow> listAll(String tenantId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId
-                         ORDER BY platform_code, base_product_id, code
+                         ORDER BY platform_code, base_product_id, name
                         """)
                 .param("tenantId", tenantId).query(this::mapProduct).list();
     }
@@ -119,9 +125,29 @@ public class ProductRepository {
                 .param("id", baseProductId).query(Long.class).single();
     }
 
-    public boolean existsByCode(String tenantId, String code) {
-        return jdbc.sql("SELECT COUNT(*) FROM product WHERE tenant_id = :tenantId AND code = :code")
-                .param("tenantId", tenantId).param("code", code).query(Long.class).single() > 0;
+    /** True when another product of the base product already carries the name. */
+    public boolean nameTaken(String tenantId, String baseProductId, String name, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM product
+                        WHERE tenant_id = :tenantId AND base_product_id = :baseProductId
+                            AND LOWER(name) = LOWER(:name)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("baseProductId", baseProductId).param("name", name)
+                .param("excludeId", excludeId).query(Long.class).single() > 0;
+    }
+
+    /** True when another product of the base product already carries the nickname. */
+    public boolean nickNameTaken(String tenantId, String baseProductId, String nickName, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM product
+                        WHERE tenant_id = :tenantId AND base_product_id = :baseProductId
+                            AND LOWER(nick_name) = LOWER(:nickName)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("baseProductId", baseProductId)
+                .param("nickName", nickName).param("excludeId", excludeId)
+                .query(Long.class).single() > 0;
     }
 
     public void insertField(ProductFieldRow row, LocalDateTime now) {
@@ -204,8 +230,8 @@ public class ProductRepository {
 
     private ProductRow mapProduct(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
         return new ProductRow(rs.getString("id"), rs.getString("tenant_id"), rs.getString("platform_code"),
-                rs.getString("base_product_id"), rs.getString("code"),
-                rs.getString("name"), rs.getString("description"), rs.getString("status"),
+                rs.getString("base_product_id"), rs.getString("name"), rs.getString("nick_name"),
+                rs.getString("description"), rs.getString("status"),
                 rs.getBoolean("strict_match"), rs.getString("schema_hash"),
                 rs.getObject("created_at", LocalDateTime.class),
                 rs.getObject("updated_at", LocalDateTime.class));

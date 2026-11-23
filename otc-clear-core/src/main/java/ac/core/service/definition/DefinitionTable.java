@@ -27,11 +27,11 @@ public enum DefinitionTable {
                     "sort_order", "remark", "format_hint", "clone_pattern", "validation_expr")),
 
     PRODUCT(DefinitionScope.PRODUCT, "PRODUCT",
-            List.of("platform_code", "base_id", "code", "name", "description", "status", "strict_match",
-                    "schema_hash")),
+            List.of("platform_code", "base_id", "id", "name", "nick_name", "description", "status",
+                    "strict_match", "schema_hash")),
 
     PRODUCT_FIELD(DefinitionScope.PRODUCT, "PRODUCT_FIELD",
-            List.of("product_code", "field_key", "header", "display_name", "aliases", "value_type_id",
+            List.of("product_id", "field_key", "header", "display_name", "aliases", "value_type_id",
                     "role_id", "tags", "required", "business_key", "key_flag", "sort_order", "remark",
                     "format_hint", "clone_pattern", "validation_expr")),
 

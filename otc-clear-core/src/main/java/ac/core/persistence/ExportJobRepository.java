@@ -15,8 +15,15 @@ import org.springframework.stereotype.Repository;
 public class ExportJobRepository {
 
     private static final String COLUMNS = """
-            id, tenant_id, product_code, scope_type, batch_id, row_count, file_name, storage_path, file_size,
-            options_json, status, message, note, created_by, created_at
+            e.id, e.tenant_id, e.product_id, e.scope_type, e.batch_id, e.row_count, e.file_name,
+            e.storage_path, e.file_size, e.options_json, e.status, e.message, e.note, e.created_by,
+            e.created_at, p.name AS product_name
+            """;
+
+    /** The export row joined with its product, whose name labels the row. */
+    private static final String FROM = """
+            FROM export_job e
+            LEFT JOIN product p ON p.tenant_id = e.tenant_id AND p.id = e.product_id
             """;
 
     private final JdbcClient jdbc;
@@ -27,14 +34,14 @@ public class ExportJobRepository {
 
     public void insert(ExportJobRow row) {
         jdbc.sql("""
-                        INSERT INTO export_job (id, tenant_id, product_code, scope_type, batch_id, row_count,
+                        INSERT INTO export_job (id, tenant_id, product_id, scope_type, batch_id, row_count,
                             file_name, storage_path, file_size, options_json, status, message, note, created_by, created_at)
-                        VALUES (:id, :tenantId, :productCode, :scopeType, :batchId, :rowCount, :fileName,
+                        VALUES (:id, :tenantId, :productId, :scopeType, :batchId, :rowCount, :fileName,
                             :storagePath, :fileSize, :optionsJson, :status, :message, :note, :createdBy, :createdAt)
                         """)
                 .param("id", row.id())
                 .param("tenantId", row.tenantId())
-                .param("productCode", row.productCode())
+                .param("productId", row.productId())
                 .param("scopeType", row.scopeType())
                 .param("batchId", row.batchId())
                 .param("rowCount", row.rowCount())
@@ -50,7 +57,7 @@ public class ExportJobRepository {
     }
 
     public Optional<ExportJobRow> find(String tenantId, String id) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM export_job WHERE tenant_id = :tenantId AND id = :id")
+        return jdbc.sql("SELECT " + COLUMNS + FROM + " WHERE e.tenant_id = :tenantId AND e.id = :id")
                 .param("tenantId", tenantId).param("id", id).query(this::map).optional();
     }
 
@@ -64,7 +71,7 @@ public class ExportJobRepository {
         String where = whereClause(tenantId, filter, params);
         params.put("limit", filter.page().size());
         params.put("offset", filter.page().offset());
-        return jdbc.sql("SELECT " + COLUMNS + " FROM export_job e " + where + orderBy(filter.sort())
+        return jdbc.sql("SELECT " + COLUMNS + FROM + where + orderBy(filter.sort())
                 + " LIMIT :limit OFFSET :offset").params(params).query(this::map).list();
     }
 
@@ -75,7 +82,7 @@ public class ExportJobRepository {
     public long count(String tenantId, ExportFilter filter) {
         Map<String, Object> params = new LinkedHashMap<>();
         String where = whereClause(tenantId, filter, params);
-        return jdbc.sql("SELECT COUNT(*) FROM export_job e " + where).params(params)
+        return jdbc.sql("SELECT COUNT(*) " + FROM + where).params(params)
                 .query(Long.class).single();
     }
 
@@ -90,8 +97,8 @@ public class ExportJobRepository {
         if (batchIds == null || batchIds.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + COLUMNS + " FROM export_job WHERE tenant_id = :tenantId"
-                + " AND batch_id IN (:batchIds)")
+        return jdbc.sql("SELECT " + COLUMNS + FROM + " WHERE e.tenant_id = :tenantId"
+                + " AND e.batch_id IN (:batchIds)")
                 .param("tenantId", tenantId).param("batchIds", batchIds)
                 .query(this::map).list();
     }
@@ -106,8 +113,8 @@ public class ExportJobRepository {
         StringBuilder sql = new StringBuilder("WHERE e.tenant_id = :tenantId");
         params.put("tenantId", tenantId);
         if (filter.product() != null && !filter.product().isBlank()) {
-            sql.append(" AND e.product_code = :product");
-            params.put("product", filter.product().trim().toUpperCase(java.util.Locale.ROOT));
+            sql.append(" AND (LOWER(p.name) = LOWER(:product) OR e.product_id = :product)");
+            params.put("product", filter.product().trim());
         }
         if (filter.batchId() != null && !filter.batchId().isBlank()) {
             sql.append(" AND e.batch_id = :batchId");
@@ -122,7 +129,7 @@ public class ExportJobRepository {
             params.put("createdTo", utcStartOfDay(filter.to().plusDays(1)));
         }
         if (filter.query() != null && !filter.query().isBlank()) {
-            sql.append(" AND (LOWER(e.file_name) LIKE :query OR LOWER(e.product_code) LIKE :query")
+            sql.append(" AND (LOWER(e.file_name) LIKE :query OR LOWER(p.name) LIKE :query")
                     .append(" OR LOWER(e.batch_id) LIKE :query OR LOWER(e.id) LIKE :query)");
             params.put("query", "%" + filter.query().trim().toLowerCase(java.util.Locale.ROOT) + "%");
         }
@@ -151,7 +158,8 @@ public class ExportJobRepository {
         return new ExportJobRow(
                 rs.getString("id"),
                 rs.getString("tenant_id"),
-                rs.getString("product_code"),
+                rs.getString("product_id"),
+                rs.getString("product_name"),
                 rs.getString("scope_type"),
                 rs.getString("batch_id"),
                 rs.getInt("row_count"),

@@ -11,7 +11,7 @@ const state = {
   ctx: null,
   upload: null,
   sheetIndex: 0,
-  productCode: '',
+  productId: '',
   params: {},
   preview: null,
   raw: null,
@@ -112,11 +112,11 @@ function toggleAllSheets(select) {
 
 /** True when a product is chosen; without one the wizard only previews raw data. */
 function hasProduct() {
-  return Boolean(state.productCode);
+  return Boolean(state.productId);
 }
 
 function selectedProduct() {
-  return (state.ctx?.products || []).find((product) => product.code === state.productCode) || null;
+  return (state.ctx?.products || []).find((product) => product.id === state.productId) || null;
 }
 
 // ------------------------------------------------------------------ preview
@@ -191,7 +191,7 @@ async function loadProductPreview(useDetectedValues = false) {
   const inputs = currentInputs();
   const body = {
     sheetIndex: state.sheetIndex,
-    productCode: state.productCode || null,
+    productId: state.productId || null,
     headerRow: inputs.headerRow || null,
     tradeStartColumn: inputs.tradeStartColumn || null,
     dataStartRow: inputs.dataStartRow || null,
@@ -208,8 +208,8 @@ async function loadProductPreview(useDetectedValues = false) {
     state.preview = response.preview;
     state.headIssues = response.preview.issues || [];
     state.raw = null;
-    state.productCode = response.productCode;
-    ui.byId('productSelect').value = response.productCode;
+    state.productId = response.productId;
+    ui.byId('productSelect').value = response.productId;
     const layout = response.preview.layout;
     if (layout) {
       if (useDetectedValues || !inputs.headerRow) {
@@ -224,7 +224,8 @@ async function loadProductPreview(useDetectedValues = false) {
       state.params[state.sheetIndex] = currentInputs();
     }
     ui.byId('sheetTitle').textContent =
-      `${state.upload.sheets[state.sheetIndex].name || `Sheet ${state.sheetIndex + 1}`} · ${response.productCode}`;
+      `${state.upload.sheets[state.sheetIndex].name || `Sheet ${state.sheetIndex + 1}`} · ${
+      response.productName || '—'}`;
     updateProductHint();
     // the head preview carries the layout; the rows always come from the paging endpoint so the
     // pager knows the real row count and the window is exact
@@ -274,7 +275,7 @@ async function loadPageRows() {
     const page = await post(
       `/api/uploads/${encodeURIComponent(state.upload.uploadId)}/preview/rows`, {
         sheetIndex: state.sheetIndex,
-        productCode: state.productCode || null,
+        productId: state.productId || null,
         headerRow: inputs.headerRow || null,
         tradeStartColumn: inputs.tradeStartColumn || null,
         dataStartRow: inputs.dataStartRow || null,
@@ -668,7 +669,7 @@ async function submit() {
 function sheetSelection(sheetIndex, params) {
   return {
     sheetIndex,
-    productCode: state.productCode,
+    productId: state.productId,
     headerRow: params.headerRow || 0,
     tradeStartColumn: params.tradeStartColumn || 0,
     dataStartRow: params.dataStartRow || 0,
@@ -758,7 +759,7 @@ async function importSelected() {
       try {
         response = await post(`/api/uploads/${uploadId}/preview`, {
           sheetIndex,
-          productCode: state.productCode,
+          productId: state.productId,
           headerRow: params.headerRow || null,
           tradeStartColumn: params.tradeStartColumn || null,
           dataStartRow: params.dataStartRow || null,
@@ -781,7 +782,7 @@ async function importSelected() {
           warnings.push(entry);
         }
       });
-      selections.push({ sheetIndex, productCode: response.productCode || state.productCode, params });
+      selections.push({ sheetIndex, productId: response.productId || state.productId, params });
     }
   } finally {
     button.disabled = false;
@@ -863,7 +864,7 @@ function renderResult(result, failed) {
   const batchRows = batches.map((batch) => `
       <tr>
         <td class="mono">${ui.escapeHtml(String(batch.batchId || '').slice(0, 8))}</td>
-        <td>${ui.escapeHtml(batch.productCode)}</td>
+        <td>${ui.escapeHtml(batch.productName || '—')}</td>
         <td>${ui.escapeHtml(batch.sheetName)}</td>
         <td class="num">${batch.totalRows}</td>
         <td class="num">${batch.invalidRows}</td>
@@ -896,10 +897,10 @@ async function init() {
   state.ctx = await ui.initShell();
   if (state.ctx) {
     const options = state.ctx.products.map((product) =>
-      `<option value="${ui.escapeHtml(product.code)}">${ui.escapeHtml(product.code)} · ${
-        ui.escapeHtml(product.name)}${product.definitionValid === false ? '（无效）' : ''}</option>`).join('');
+      `<option value="${ui.escapeHtml(product.id)}">${ui.escapeHtml(product.name)}${
+        product.definitionValid === false ? '（无效）' : ''}</option>`).join('');
     ui.byId('productSelect').innerHTML = `<option value=""></option>${options}`;
-    state.productCode = '';
+    state.productId = '';
     issueList.configure(state.ctx.ui);
     ui.byId('issueInlineLimit').value = String(issueList.inlineLimit());
     updateProductHint();
@@ -931,7 +932,7 @@ async function init() {
   };
   ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => ui.on(id, 'input', schedule));
   ui.on('productSelect', 'change', (event) => {
-    state.productCode = event.target.value;
+    state.productId = event.target.value;
     // Another definition means the previous layout values are meaningless: let the server re-detect.
     ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
       ui.byId(id).value = '';

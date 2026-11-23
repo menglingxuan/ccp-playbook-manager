@@ -63,11 +63,12 @@ public class BatchController {
     private Map<String, Object> view(ImportBatchRow row) {
         Map<String, Object> view = new LinkedHashMap<>(ViewMapper.batch(row));
         String tenantId = tenantProvider.tenantId();
-        productRepository.findByCode(tenantId, row.productCode()).ifPresent(product -> {
-            view.put("productName", product.name());
-            baseRepository.findById(tenantId, product.baseProductId())
-                    .ifPresent(base -> view.put("baseProductName", base.name()));
-        });
+        if (row.productName() != null) {
+            view.put("productName", row.productName());
+        }
+        productRepository.findById(tenantId, row.productId()).ifPresent(product ->
+                baseRepository.findById(tenantId, product.baseProductId())
+                        .ifPresent(base -> view.put("baseProductName", base.name())));
         return view;
     }
 

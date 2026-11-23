@@ -56,7 +56,7 @@ class TaskSummaryTest extends AbstractIntegrationTest {
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         assertThat(imported.json().get("status").asString()).isEqualTo("SUCCEEDED");
         // a commit is one transaction, so no queued or running task can be observed afterwards
@@ -88,7 +88,7 @@ class TaskSummaryTest extends AbstractIntegrationTest {
         var failed = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(failed.ok()).as(failed.body()).isTrue();
         assertThat(failed.json().get("status").asString()).isEqualTo("FAILED");
         String taskId = failed.json().get("taskId").asString();

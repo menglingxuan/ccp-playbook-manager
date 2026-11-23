@@ -36,10 +36,10 @@ class ExcelImportTest extends AbstractIntegrationTest {
         assertThat(uploadJson.get("sheets")).hasSize(2);
 
         var preview = api.post("/api/uploads/" + uploadJson.get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 1, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 1, "productId", productCode)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode previewJson = preview.json();
-        assertThat(previewJson.get("productCode").asString()).isEqualTo(productCode);
+        assertThat(previewJson.get("productId").asString()).isEqualTo(productCode);
         JsonNode layout = previewJson.get("preview").get("layout");
         assertThat(layout.get("headerRow").asInt()).isEqualTo(3);
         assertThat(layout.get("tradeStartColumn").asInt()).isEqualTo(3);
@@ -52,8 +52,8 @@ class ExcelImportTest extends AbstractIntegrationTest {
                 "uploadId", uploadJson.get("uploadId").asString(),
                 "force", false,
                 "sheets", List.of(
-                        Map.of("sheetIndex", 0, "productCode", productCode),
-                        Map.of("sheetIndex", 1, "productCode", productCode)))));
+                        Map.of("sheetIndex", 0, "productId", productCode),
+                        Map.of("sheetIndex", 1, "productId", productCode)))));
         assertThat(importResponse.ok()).as(importResponse.body()).isTrue();
         JsonNode importJson = importResponse.json();
         assertThat(importJson.get("batchCount").asInt()).isEqualTo(1);

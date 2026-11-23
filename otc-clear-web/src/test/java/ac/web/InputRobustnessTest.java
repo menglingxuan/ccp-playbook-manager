@@ -54,7 +54,7 @@ class InputRobustnessTest extends AbstractIntegrationTest {
         String uploadId = upload.json().get("uploadId").asString();
 
         var preview = api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode sample = preview.json().get("preview").get("sampleRows").get(0);
         assertThat(sample.get("valid").asBoolean()).isFalse();
@@ -64,7 +64,7 @@ class InputRobustnessTest extends AbstractIntegrationTest {
 
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)),
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)),
                 "stopAtFirstError", false)));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         JsonNode reported = issueWithCode(imported.json().get("issues"), "TYPE_MISMATCH");

@@ -56,14 +56,14 @@ public class CaseSearchService {
      * @param testCaseId  test case id, may be generated
      * @param keyValue    value of the unique key field, {@code null} when the product has none
      * @param rowNo       row number inside the batch
-     * @param productCode product code
+     * @param productId   product id
      * @param productName product display name
      * @param batchId     owning batch
      * @param batchName   owning batch name
      * @param taskId      owning task, {@code null} for external output rows
      * @param taskName    owning task name
      */
-    public record Item(String id, String testCaseId, String keyValue, Integer rowNo, String productCode,
+    public record Item(String id, String testCaseId, String keyValue, Integer rowNo, String productId,
             String productName, String batchId, String batchName, String taskId, String taskName) {
     }
 
@@ -163,29 +163,29 @@ public class CaseSearchService {
         Map<String, String> productNames = new LinkedHashMap<>();
         List<Item> items = new ArrayList<>(records.size());
         for (TestCaseRecord record : records) {
-            String productName = productNames.computeIfAbsent(record.productCode(),
+            String productName = productNames.computeIfAbsent(record.productId(),
                     code -> productName(tenantId, code));
             ImportBatchRow batch = batches.get(record.batchId());
             String taskId = batch == null ? null : batch.taskId();
             items.add(new Item(record.id(), record.testCaseId(), record.keyValue(), record.rowNo(),
-                    record.productCode(), productName, record.batchId(),
+                    record.productId(), productName, record.batchId(),
                     batch == null ? record.batchId() : batch.name(),
                     taskId, taskId == null ? null : taskNames.get(taskId)));
         }
         return items;
     }
 
-    private String productName(String tenantId, String productCode) {
+    private String productName(String tenantId, String productId) {
         try {
-            return products.require(tenantId, productCode).name();
+            return products.require(tenantId, productId).name();
         } catch (ac.core.common.ApiException e) {
             if (e.code() != ac.core.common.ErrorCode.NOT_FOUND) {
-                log.warn("Cannot resolve the name of product {}", productCode, e);
+                log.warn("Cannot resolve the name of product {}", productId, e);
             }
-            return productCode;
+            return productId;
         } catch (RuntimeException e) {
-            log.warn("Cannot resolve the name of product {}", productCode, e);
-            return productCode;
+            log.warn("Cannot resolve the name of product {}", productId, e);
+            return productId;
         }
     }
 }

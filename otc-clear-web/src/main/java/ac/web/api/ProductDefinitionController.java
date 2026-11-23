@@ -149,7 +149,7 @@ public class ProductDefinitionController {
 
     @PostMapping("/base-products/{id}/products")
     public ProductSummary createProduct(@PathVariable String id, @RequestBody ProductCreateRequest request) {
-        return definitions.createProduct(tenantId(), id, request.code(), request.name(),
+        return definitions.createProduct(tenantId(), id, request.name(), request.nickName(),
                 request.description(), request.excludedFieldKeys());
     }
 
@@ -162,7 +162,8 @@ public class ProductDefinitionController {
 
     @PatchMapping("/products/{id}")
     public ProductDetail updateProduct(@PathVariable String id, @RequestBody ProductUpdate request) {
-        definitions.updateProduct(tenantId(), id, request.name(), request.description(), request.strictMatch());
+        definitions.updateProduct(tenantId(), id, request.name(), request.nickName(),
+                request.description(), request.strictMatch());
         return definitions.productDetail(tenantId(), id);
     }
 
@@ -241,7 +242,7 @@ public class ProductDefinitionController {
      * @param description        free form note
      * @param excludedFieldKeys  base field keys skipped while copying
      */
-    public record ProductCreateRequest(String code, String name, String description,
+    public record ProductCreateRequest(String name, String nickName, String description,
             List<String> excludedFieldKeys) {
 
         public ProductCreateRequest {
@@ -256,7 +257,7 @@ public class ProductDefinitionController {
      * @param description free form note; unchanged when {@code null}
      * @param strictMatch strict field order matching on import; unchanged when {@code null}
      */
-    public record ProductUpdate(String name, String description, Boolean strictMatch) {
+    public record ProductUpdate(String name, String nickName, String description, Boolean strictMatch) {
     }
 
     /**

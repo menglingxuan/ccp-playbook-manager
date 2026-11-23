@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Wizard preview payload.
  *
- * @param productCode resolved product code
+ * @param productId   resolved product id
  * @param valid       true when no blocking issue was found
  * @param issues      layout level issues
  * @param layout      resolved layout, {@code null} when resolution failed
@@ -15,7 +15,7 @@ import java.util.List;
  * @param stats       preview statistics
  */
 public record SheetPreview(
-        String productCode,
+        String productId,
         boolean valid,
         List<ValidationIssue> issues,
         SheetLayout layout,

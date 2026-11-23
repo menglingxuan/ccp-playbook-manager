@@ -161,21 +161,20 @@ public abstract class AbstractIntegrationTest {
      * <p>A derived product inherits the base field definitions, so partial import fixtures need a
      * product whose field set matches the file.
      *
-     * @return product code of the new product
+     * @return id of the new product
      */
     protected String productWithFields(String platformCode, String baseCode, List<String> keepFieldKeys) {
-        return productWithFields(platformCode, baseCode, keepFieldKeys,
-                baseCode + "_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+        return productWithFields(platformCode, baseCode, keepFieldKeys, "P_" + UUID.randomUUID()
+                .toString().substring(0, 8));
     }
 
     /**
-     * Creates a derived product with an explicit code, so a test can exercise the length limits of the
-     * columns that copy it.
+     * Creates a derived product with an explicit name.
      *
-     * @return product code of the new product
+     * @return id of the new product
      */
     protected String productWithFields(String platformCode, String baseCode, List<String> keepFieldKeys,
-            String code) {
+            String name) {
         String baseName = SEED_BASE_NAMES.getOrDefault(baseCode, baseCode);
         String baseId = null;
         for (JsonNode platform : api.get("/api/catalog").json()) {
@@ -199,15 +198,13 @@ public abstract class AbstractIntegrationTest {
             }
         }
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("code", code);
-        payload.put("name", code);
+        payload.put("name", name);
         payload.put("excludedFieldKeys", excluded);
         var created = api.post("/api/catalog/base-products/" + baseId + "/products", api.toJson(payload));
         if (!created.ok()) {
             throw new IllegalStateException("Cannot create product: " + created.body());
         }
-        CREATED_PRODUCTS.put(code, created.json().get("id").asString());
-        return code;
+        return created.json().get("id").asString();
     }
 
     /** Id of the base product of a platform, looked up by its seed key such as {@code IRS}. */
@@ -224,6 +221,23 @@ public abstract class AbstractIntegrationTest {
             }
         }
         throw new IllegalStateException("Base product " + platformCode + "/" + baseName + " not found");
+    }
+
+    /** Name of a product, read back from its definition. */
+    protected String productName(String productId) {
+        return api.get("/api/catalog/products/" + productId).json().get("product").get("name").asString();
+    }
+
+    /** Id of a product of a base product, looked up by the product name. */
+    protected String productId(String platformCode, String baseSeed, String productName) {
+        String baseId = baseProductId(platformCode, baseSeed);
+        for (JsonNode product : api.get("/api/catalog/base-products/" + baseId).json().get("products")) {
+            if (productName.equals(product.get("name").asString())) {
+                return product.get("id").asString();
+            }
+        }
+        throw new IllegalStateException(
+                "Product " + productName + " not found on " + platformCode + "/" + baseSeed);
     }
 
     /**
@@ -259,8 +273,8 @@ public abstract class AbstractIntegrationTest {
      * Creates a base product through the API.
      *
      * @param platformCode owning platform code
-     * @param payload request body without the code, which the server generates
-     * @return the created base product node, including the generated code
+     * @param payload request body without the id, which the server generates
+     * @return the created base product node, including the generated id
      */
     protected JsonNode createBaseProduct(String platformCode, Map<String, Object> payload) {
         ApiClient.Response created =
@@ -271,12 +285,8 @@ public abstract class AbstractIntegrationTest {
         return created.json();
     }
 
-    /** Id of a product created through {@link #productWithFields}. */
-    protected String productIdOf(String productCode) {
-        String id = CREATED_PRODUCTS.get(productCode);
-        if (id == null) {
-            throw new IllegalStateException("Product " + productCode + " was not created by this test");
-        }
-        return id;
+    /** Product id of a product the test already holds, kept for readable call sites. */
+    protected String productIdOf(String productId) {
+        return productId;
     }
 }

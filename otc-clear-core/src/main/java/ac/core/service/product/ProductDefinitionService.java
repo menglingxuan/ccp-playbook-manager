@@ -384,19 +384,24 @@ public class ProductDefinitionService {
     // ----------------------------------------------------------------- products
 
     @Transactional
-    public ProductSummary createProduct(String tenantId, String baseProductId, String code, String name,
-            String description, List<String> excludedFieldKeys) {
+    public ProductSummary createProduct(String tenantId, String baseProductId, String name,
+            String nickName, String description, List<String> excludedFieldKeys) {
         BaseProductRow base = requireBase(tenantId, baseProductId);
-        String productCode = requireProductCode(code);
-        if (productRepository.existsByCode(tenantId, productCode)) {
-            throw new ApiException(ErrorCode.CONFLICT, "Product code '" + productCode + "' already exists");
+        String displayName = MetaService.requireText(name, "Product name");
+        if (productRepository.nameTaken(tenantId, baseProductId, displayName, null)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Product '" + displayName + "' already exists on this base product");
+        }
+        String nick = MetaService.normalizeNickName(nickName);
+        if (nick != null && productRepository.nickNameTaken(tenantId, baseProductId, nick, null)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used on this base product");
         }
         Set<String> excluded = new LinkedHashSet<>(excludedFieldKeys == null ? List.of() : excludedFieldKeys);
 
         LocalDateTime now = time.nowUtc();
         ProductRow row = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
-                productCode, MetaService.requireText(name, "Product name"), description, "ACTIVE", false, null,
-                now, now);
+                displayName, nick, description, "ACTIVE", false, null, now, now);
         productRepository.insert(row);
 
         int order = 0;
@@ -409,19 +414,29 @@ public class ProductDefinitionService {
         }
         refreshProductHash(tenantId, row.id());
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, row.id(), "CREATE",
-                Map.of("baseProductId", baseProductId, "code", productCode));
+                Map.of("baseProductId", baseProductId, "name", displayName));
         return toSummary(tenantId, requireProduct(tenantId, row.id()));
     }
 
     @Transactional
-    public void updateProduct(String tenantId, String productId, String name, String description,
-            Boolean strictMatch) {
+    public void updateProduct(String tenantId, String productId, String name, String nickName,
+            String description, Boolean strictMatch) {
         ProductRow product = requireProduct(tenantId, productId);
         String newName = name == null || name.isBlank() ? product.name() : name.trim();
         String newDescription = description == null ? product.description() : description;
         boolean strict = strictMatch == null ? product.strictMatch() : strictMatch;
-        productRepository.update(productId, MetaService.requireText(newName, "Product name"), newDescription,
-                strict, time.nowUtc());
+        if (productRepository.nameTaken(tenantId, product.baseProductId(), newName, productId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Product '" + newName + "' already exists on this base product");
+        }
+        String newNick = nickName == null ? product.nickName() : MetaService.normalizeNickName(nickName);
+        if (newNick != null
+                && productRepository.nickNameTaken(tenantId, product.baseProductId(), newNick, productId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + newNick + "' is already used on this base product");
+        }
+        productRepository.update(productId, MetaService.requireText(newName, "Product name"), newNick,
+                newDescription, strict, time.nowUtc());
         refreshProductHash(tenantId, productId);
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId, "UPDATE",
                 Map.of("name", newName, "strictMatch", strict));
@@ -430,17 +445,18 @@ public class ProductDefinitionService {
     @Transactional
     public void deleteProduct(String tenantId, String productId) {
         ProductRow product = requireProduct(tenantId, productId);
-        long batches = batchRepository.countByProduct(tenantId, product.code());
-        long cases = caseRepository.countByProduct(tenantId, product.code());
+        long batches = batchRepository.countByProduct(tenantId, product.id());
+        long cases = caseRepository.countByProduct(tenantId, product.id());
         if (batches > 0 || cases > 0) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Product '" + product.code() + "' is referenced by " + batches + " batch(es) and "
+                    "Product '" + product.name() + "' is referenced by " + batches + " batch(es) and "
                             + cases + " case(s)",
                     Map.of("batches", batches, "cases", cases));
         }
         productRepository.delete(productId);
-        catalog.invalidate(tenantId, product.code());
-        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId, "DELETE", Map.of("code", product.code()));
+        catalog.invalidate(tenantId, product.id());
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId, "DELETE",
+                Map.of("name", product.name()));
     }
 
     @Transactional
@@ -712,7 +728,7 @@ public class ProductDefinitionService {
         for (ProductRow product : productRepository.listByBaseProduct(tenantId, baseProductId)) {
             for (ProductFieldRow copy : productRepository.listFields(tenantId, product.id())) {
                 if (baseField.id().equals(copy.baseFieldId()) && !copy.required()) {
-                    optionalIn.add(product.code());
+                    optionalIn.add(product.name());
                     break;
                 }
             }
@@ -775,7 +791,7 @@ public class ProductDefinitionService {
         ProductSchema schema = schemaMapper.toSchema(product,
                 productRepository.listFields(tenantId, productId), metaLookup.load(tenantId));
         productRepository.updateSchemaHash(productId, schema.schemaHash(), time.nowUtc());
-        catalog.invalidate(tenantId, product.code());
+        catalog.invalidate(tenantId, product.id());
     }
 
     private BaseProductRow requireBase(String tenantId, String baseProductId) {
@@ -791,10 +807,6 @@ public class ProductDefinitionService {
     private static PlatformCode requirePlatform(String value) {
         return PlatformCode.find(value)
                 .orElseThrow(() -> ApiException.invalid("Unknown platform '" + value + "'"));
-    }
-
-    private static String requireProductCode(String value) {
-        return requireCode(value, "Product code");
     }
 
     /** Normalizes a code and validates it against {@link #PRODUCT_CODE}. */
@@ -824,11 +836,11 @@ public class ProductDefinitionService {
 
     private ProductSummary toSummary(String tenantId, ProductRow row) {
         List<ProductFieldRow> fields = productRepository.listFields(tenantId, row.id());
-        long caseCount = caseRepository.countByProduct(tenantId, row.code());
+        long caseCount = caseRepository.countByProduct(tenantId, row.id());
         boolean definitionValid = row.strictMatch() || !hasDuplicateTradeHeaders(fields);
-        return new ProductSummary(row.id(), row.platformCode(), row.baseProductId(), row.code(), row.name(),
-                row.description(), row.status(), row.strictMatch(), fields.size(), caseCount,
-                row.schemaHash(), definitionValid);
+        return new ProductSummary(row.id(), row.platformCode(), row.baseProductId(), row.name(),
+                row.nickName(), row.description(), row.status(), row.strictMatch(), fields.size(),
+                caseCount, row.schemaHash(), definitionValid);
     }
 
     /** True when two non managed fields of the product declare the same column name. */

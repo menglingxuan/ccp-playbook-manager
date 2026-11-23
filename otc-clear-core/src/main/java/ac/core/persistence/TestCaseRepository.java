@@ -15,11 +15,17 @@ import org.springframework.stereotype.Repository;
 public class TestCaseRepository {
 
     private static final String COLUMNS = """
-            id, tenant_id, batch_id, product_code, origin, row_no, source_row, test_case_id,
-            test_case_id_source, original_record_id, business_record_id, core_business_record_id, key_value,
-            data_json, managed_json, raw_json,
-            formula_json, extras_json, formula_count, search_text, status, version, cloned_from,
-            created_at, updated_at
+            c.id, c.tenant_id, c.batch_id, c.product_id, c.origin, c.row_no, c.source_row, c.test_case_id,
+            c.test_case_id_source, c.original_record_id, c.business_record_id, c.core_business_record_id,
+            c.key_value, c.data_json, c.managed_json, c.raw_json,
+            c.formula_json, c.extras_json, c.formula_count, c.search_text, c.status, c.version, c.cloned_from,
+            c.created_at, c.updated_at, p.name AS product_name
+            """;
+
+    /** The case row joined with its product, whose name labels the row. */
+    private static final String FROM = """
+            FROM test_case c
+            LEFT JOIN product p ON p.tenant_id = c.tenant_id AND p.id = c.product_id
             """;
 
     private final JdbcClient jdbc;
@@ -30,12 +36,12 @@ public class TestCaseRepository {
 
     public void insert(TestCaseRecord row) {
         jdbc.sql("""
-                        INSERT INTO test_case (id, tenant_id, batch_id, product_code, origin, row_no, source_row,
+                        INSERT INTO test_case (id, tenant_id, batch_id, product_id, origin, row_no, source_row,
                             test_case_id, test_case_id_source, original_record_id, business_record_id,
                             core_business_record_id, key_value,
                             data_json, managed_json, raw_json, formula_json, extras_json, formula_count,
                             search_text, status, version, cloned_from, created_at, updated_at)
-                        VALUES (:id, :tenantId, :batchId, :productCode, :origin, :rowNo, :sourceRow,
+                        VALUES (:id, :tenantId, :batchId, :productId, :origin, :rowNo, :sourceRow,
                             :testCaseId, :testCaseIdSource, :originalRecordId, :businessRecordId,
                             :coreBusinessRecordId, :keyValue,
                             :dataJson, :managedJson, :rawJson, :formulaJson, :extrasJson, :formulaCount,
@@ -44,7 +50,7 @@ public class TestCaseRepository {
                 .param("id", row.id())
                 .param("tenantId", row.tenantId())
                 .param("batchId", row.batchId())
-                .param("productCode", row.productCode())
+                .param("productId", row.productId())
                 .param("origin", row.origin())
                 .param("rowNo", row.rowNo())
                 .param("sourceRow", row.sourceRow())
@@ -76,7 +82,7 @@ public class TestCaseRepository {
     }
 
     public Optional<TestCaseRecord> find(String tenantId, String id) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM test_case WHERE tenant_id = :tenantId AND id = :id")
+        return jdbc.sql("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId AND c.id = :id")
                 .param("tenantId", tenantId).param("id", id).query(this::map).optional();
     }
 
@@ -84,15 +90,15 @@ public class TestCaseRepository {
         if (ids == null || ids.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM test_case WHERE tenant_id = :tenantId AND id IN (:ids) AND status = 'ACTIVE'
-                         ORDER BY product_code, row_no
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE c.tenant_id = :tenantId AND c.id IN (:ids) AND c.status = 'ACTIVE'
+                         ORDER BY p.name, c.row_no
                         """)
                 .param("tenantId", tenantId).param("ids", ids).query(this::map).list();
     }
 
     public List<TestCaseRecord> page(String tenantId, CaseFilter filter) {
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM test_case c WHERE c.tenant_id = :tenantId");
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("tenantId", tenantId);
         appendFilters(sql, params, filter);
@@ -111,9 +117,9 @@ public class TestCaseRepository {
     }
 
     public List<TestCaseRecord> listForExport(String tenantId, String batchId) {
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM test_case WHERE tenant_id = :tenantId AND batch_id = :batchId
-                           AND status = 'ACTIVE' ORDER BY row_no
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE c.tenant_id = :tenantId AND c.batch_id = :batchId
+                           AND c.status = 'ACTIVE' ORDER BY c.row_no
                         """)
                 .param("tenantId", tenantId).param("batchId", batchId).query(this::map).list();
     }
@@ -166,7 +172,7 @@ public class TestCaseRepository {
      */
     public List<TestCaseRecord> listForBulkUpdate(String tenantId, String batchId, String query,
             Boolean hasFormula, int limit) {
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM test_case c WHERE c.tenant_id = :tenantId");
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("tenantId", tenantId);
         appendFilters(sql, params, new CaseFilter(batchId, query, hasFormula, "row", null));
@@ -184,7 +190,7 @@ public class TestCaseRepository {
      */
     public List<TestCaseRecord> pageInBatches(String tenantId, Collection<String> batchIds, String query,
             PageQuery page) {
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM test_case c WHERE c.tenant_id = :tenantId");
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("tenantId", tenantId);
         appendFilters(sql, params, new CaseFilter(null, query, null, "updated_desc", null));
@@ -207,9 +213,9 @@ public class TestCaseRepository {
      * @param limit maximum number of rows to return
      */
     public List<TestCaseRecord> listMissingCoreBusinessId(int limit) {
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM test_case WHERE core_business_record_id IS NULL
-                         ORDER BY created_at LIMIT :limit
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE c.core_business_record_id IS NULL
+                         ORDER BY c.created_at LIMIT :limit
                         """)
                 .param("limit", limit).query(this::map).list();
     }
@@ -226,9 +232,9 @@ public class TestCaseRepository {
      * @param afterId last id of the previous page, empty for the first page
      */
     public List<TestCaseRecord> pageForIdentity(String tenantId, String afterId, int limit) {
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM test_case WHERE tenant_id = :tenantId AND id > :afterId
-                         ORDER BY id LIMIT :limit
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE c.tenant_id = :tenantId AND c.id > :afterId
+                         ORDER BY c.id LIMIT :limit
                         """)
                 .param("tenantId", tenantId)
                 .param("afterId", afterId == null ? "" : afterId)
@@ -346,16 +352,16 @@ public class TestCaseRepository {
     }
 
     /** Existing key values of a product, used to detect duplicate keys before an import or clone. */
-    public List<String> existingKeys(String tenantId, String productCode, Collection<String> keys) {
+    public List<String> existingKeys(String tenantId, String productId, Collection<String> keys) {
         if (keys == null || keys.isEmpty()) {
             return List.of();
         }
         return jdbc.sql("""
                         SELECT key_value FROM test_case
-                        WHERE tenant_id = :tenantId AND product_code = :productCode AND status = 'ACTIVE'
+                        WHERE tenant_id = :tenantId AND product_id = :productId AND status = 'ACTIVE'
                           AND key_value IN (:keys)
                         """)
-                .param("tenantId", tenantId).param("productCode", productCode).param("keys", keys)
+                .param("tenantId", tenantId).param("productId", productId).param("keys", keys)
                 .query(String.class).list();
     }
 
@@ -376,12 +382,12 @@ public class TestCaseRepository {
     }
 
     /** Active cases of one product; deleted rows no longer block a product delete. */
-    public long countByProduct(String tenantId, String productCode) {
+    public long countByProduct(String tenantId, String productId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM test_case
-                        WHERE tenant_id = :tenantId AND product_code = :productCode AND status = 'ACTIVE'
+                        WHERE tenant_id = :tenantId AND product_id = :productId AND status = 'ACTIVE'
                         """)
-                .param("tenantId", tenantId).param("productCode", productCode).query(Long.class).single();
+                .param("tenantId", tenantId).param("productId", productId).query(Long.class).single();
     }
 
     private void appendFilters(StringBuilder sql, Map<String, Object> params, CaseFilter filter) {
@@ -433,7 +439,8 @@ public class TestCaseRepository {
                 rs.getString("id"),
                 rs.getString("tenant_id"),
                 rs.getString("batch_id"),
-                rs.getString("product_code"),
+                rs.getString("product_id"),
+                rs.getString("product_name"),
                 rs.getString("origin"),
                 rs.getInt("row_no"),
                 rs.getObject("source_row", Integer.class),

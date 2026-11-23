@@ -202,7 +202,7 @@ public class ExportService {
         CsvFormatOptions options = resolved.options();
 
         LocalDate today = LocalDate.now(TimeProvider.DISPLAY_ZONE);
-        String fileName = "%s_%s_%s.csv".formatted(selection.schema().code(),
+        String fileName = "%s_%s_%s.csv".formatted(fileSlug(selection.schema().name()),
                 Ids.shortId(request.batchId() != null ? request.batchId() : Ids.newId()),
                 LocalDateTime.now(TimeProvider.DISPLAY_ZONE).format(FILE_STAMP));
         Path directory = dataLayout.exportsDir(tenantId, today);
@@ -243,7 +243,8 @@ public class ExportService {
         if (!overrides.isEmpty()) {
             storedOptions.put("overrides", overrides);
         }
-        ExportJobRow job = new ExportJobRow(exportId, tenantId, selection.schema().code(),
+        ExportJobRow job = new ExportJobRow(exportId, tenantId, selection.schema().id(),
+                selection.schema().name(),
                 request.batchId() != null ? "BATCH" : "SELECTION", scopeBatchId, rows.size(), fileName,
                 relativePath, size, json.toJson(storedOptions),
                 "COMPLETED", null, null, "system", time.nowUtc());
@@ -418,22 +419,23 @@ public class ExportService {
         } else {
             throw ApiException.invalid("Choose a batch or select at least one case");
         }
-        Set<String> productCodes = new LinkedHashSet<>();
-        records.forEach(record -> productCodes.add(record.productCode()));
-        if (productCodes.size() > 1) {
+        Set<String> productIds = new LinkedHashSet<>();
+        records.forEach(record -> productIds.add(record.productId()));
+        if (productIds.size() > 1) {
             throw ApiException.invalid("Selected cases must belong to the same product");
         }
-        ProductSchema schema = products.require(tenantId, productCodes.isEmpty()
-                ? batchProduct(tenantId, request) : productCodes.iterator().next());
+        ProductSchema schema = products.require(tenantId, productIds.isEmpty()
+                ? batchProduct(tenantId, request) : productIds.iterator().next());
         return new Selection(schema, records);
     }
 
+    /** Product id of the batch behind the export, used when no case carries it. */
     private String batchProduct(String tenantId, ExportRequest request) {
         if (request.batchId() == null) {
             throw ApiException.invalid("No cases selected");
         }
         return batchRepository.find(tenantId, request.batchId())
-                .map(batch -> batch.productCode())
+                .map(batch -> batch.productId())
                 .orElseThrow(() -> ApiException.notFound("Batch does not exist"));
     }
 
@@ -733,6 +735,15 @@ public class ExportService {
     private record Recalculated(Map<String, Map<String, String>> values) {
 
         static final Recalculated NONE = new Recalculated(Map.of());
+    }
+
+    /** Product name reduced to characters that are safe in a file name. */
+    private static String fileSlug(String name) {
+        if (name == null || name.isBlank()) {
+            return "product";
+        }
+        String slug = name.trim().replaceAll("[^A-Za-z0-9._-]+", "_");
+        return slug.length() > 60 ? slug.substring(0, 60) : slug;
     }
 
     private record MappingEntry(int column, String fieldKey, String managedKey) {

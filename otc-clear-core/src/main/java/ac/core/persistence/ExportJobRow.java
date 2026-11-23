@@ -10,7 +10,8 @@ import java.time.LocalDateTime;
 public record ExportJobRow(
         String id,
         String tenantId,
-        String productCode,
+        String productId,
+        String productName,
         String scopeType,
         String batchId,
         int rowCount,

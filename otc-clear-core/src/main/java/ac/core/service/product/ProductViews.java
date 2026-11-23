@@ -34,9 +34,9 @@ public final class ProductViews {
     }
 
     /** Concrete product summary. */
-    public record ProductSummary(String id, String platformCode, String baseProductId, String code, String name,
-            String description, String status, boolean strictMatch, int fieldCount, long caseCount,
-            String schemaHash, boolean definitionValid) {
+    public record ProductSummary(String id, String platformCode, String baseProductId, String name,
+            String nickName, String description, String status, boolean strictMatch, int fieldCount,
+            long caseCount, String schemaHash, boolean definitionValid) {
     }
 
     /**

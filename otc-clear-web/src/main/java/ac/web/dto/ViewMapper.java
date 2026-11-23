@@ -42,7 +42,8 @@ public final class ViewMapper {
         view.put("name", row.name());
         view.put("kind", row.kind());
         view.put("parentBatchId", row.parentBatchId());
-        view.put("productCode", row.productCode());
+        view.put("productId", row.productId());
+        view.put("productName", row.productName());
         view.put("sourceFilename", row.sourceFilename());
         view.put("sheetName", row.sheetName());
         view.put("sourceType", row.sourceType());
@@ -64,7 +65,8 @@ public final class ViewMapper {
     public static Map<String, Object> exportJob(ExportJobRow row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", row.id());
-        view.put("productCode", row.productCode());
+        view.put("productId", row.productId());
+        view.put("productName", row.productName());
         view.put("scopeType", row.scopeType());
         view.put("batchId", row.batchId());
         view.put("rowCount", row.rowCount());

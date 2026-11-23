@@ -91,10 +91,11 @@ public final class DefinitionSqlWriter {
                     + text(tenantId) + " AND b.platform_code = " + text(row.get("platform_code"))
                     + " AND b.id = " + text(row.get("base_id")) + ";";
             case PRODUCT -> "INSERT INTO product (id, tenant_id, platform_code, base_product_id, "
-                    + "code, name, description, status, strict_match, schema_hash, "
-                    + "created_at, updated_at) SELECT " + id() + ", " + text(tenantId) + ", "
+                    + "name, nick_name, description, status, strict_match, schema_hash, "
+                    + "created_at, updated_at) SELECT " + text(row.get("id")) + ", " + text(tenantId) + ", "
                     + text(row.get("platform_code")) + ", b.id, "
-                    + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
+                    + text(row.get("name", "")) + ", " + text(row.get("nick_name")) + ", "
+                    + text(row.get("description")) + ", "
                     + text(row.get("description")) + ", " + text(row.get("status", "ACTIVE")) + ", "
                     + bool(row.getBoolean("strict_match", false)) + ", " + text(row.get("schema_hash"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
@@ -116,7 +117,7 @@ public final class DefinitionSqlWriter {
                     + ", " + text(row.get("remark")) + ", " + text(row.get("format_hint")) + ", "
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM product p WHERE p.tenant_id = "
-                    + text(tenantId) + " AND p.code = " + text(row.get("product_code")) + ";";
+                    + text(tenantId) + " AND p.id = " + text(row.get("product_id")) + ";";
             case META_SET -> "INSERT INTO meta_set (id, tenant_id, name, nick_name, description, built_in, "
                     + "sort_order, set_type, created_at, updated_at) VALUES (" + text(row.get("id")) + ", "
                     + text(tenantId) + ", " + text(row.get("name", "")) + ", "

@@ -66,7 +66,7 @@ public class BatchService {
         long total = batchRepository.count(tenantId, unpolarized);
         long favorite = batchRepository.count(tenantId, unpolarized.withFavorite(Boolean.TRUE));
         long pinned = batchRepository.count(tenantId, unpolarized.withPinned(Boolean.TRUE));
-        List<FacetCount> products = toCounts(batchRepository.countByColumn(tenantId, filter, "product_code"));
+        List<FacetCount> products = toCounts(batchRepository.countByColumn(tenantId, filter, "product"));
         List<FacetCount> kinds = toCounts(batchRepository.countByColumn(tenantId, filter, "kind"));
         List<FacetCount> statuses = toCounts(batchRepository.countByColumn(tenantId, filter, "status"));
         List<FacetCount> tags = tagCounts(batchRepository.tagColumn(tenantId, filter));

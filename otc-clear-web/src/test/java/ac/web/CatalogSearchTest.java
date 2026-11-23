@@ -31,7 +31,7 @@ class CatalogSearchTest extends AbstractIntegrationTest {
         JsonNode productHits = byProductName.json().get("hits");
         assertThat(hasKind(productHits, "PRODUCT")).isTrue();
         JsonNode product = firstOfKind(productHits, "PRODUCT");
-        assertThat(product.get("productCode").asString()).isEqualTo("IRS_SIMPLE");
+        assertThat(product.get("productName").asString()).isEqualTo("IRS Simple");
         assertThat(product.get("productId").asString()).isNotBlank();
 
         assertThat(hasKind(fieldHits, "PRODUCT_FIELD")).isTrue();

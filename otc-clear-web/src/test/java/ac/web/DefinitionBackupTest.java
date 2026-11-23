@@ -145,14 +145,11 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
     @Test
     void productDefinitionsRoundTripThroughTheWorkbook() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String productCode = "BKPP_" + suffix;
-        JsonNode base = createBaseProduct("MW", Map.of("name", "BKP_" + suffix));
-        String baseCode = base.get("id").asString();
-        String baseId = base.get("id").asString();
+        String baseId = createBaseProduct("MW", Map.of("name", "BKP_" + suffix)).get("id").asString();
         addField(baseId, "testCaseId", "_TestCaseId", "TEXT", "MANAGED", true);
         addField(baseId, "tradeId", "Trade ID", "TEXT", "BUSINESS", true);
-        api.post("/api/catalog/base-products/" + baseId + "/products", api.toJson(Map.of(
-                "code", productCode, "name", productCode)));
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products", api.toJson(Map.of(
+                "name", "BKPP_" + suffix))).json().get("id").asString();
 
         byte[] export = api.getBytes("/api/definitions/export?scope=PRODUCT");
         JsonNode plan = preview("PRODUCT", export);
@@ -172,7 +169,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
             }
         });
         assertThat(conflicts).as(conflictPlan.toString())
-                .containsExactly("MW/" + baseCode + "/tradeId", productCode + "/tradeId");
+                .containsExactly("MW/" + baseId + "/tradeId", productId + "/tradeId");
         JsonNode applied = api.post("/api/definitions/import/" + conflictPlan.get("planId").asString(),
                 api.toJson(Map.of("mode", "MERGE_OVERWRITE"))).json();
         assertThat(applied.get("updated").asInt()).isEqualTo(2);

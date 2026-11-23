@@ -67,7 +67,7 @@ public class ValidationService {
      *
      * @param scope         {@code CASE} or {@code BATCH}
      * @param targetId      case id or batch id
-     * @param productCode   product of the checked rows
+     * @param productId     product of the checked rows
      * @param ignoreCase    true when rules were matched case-insensitively
      * @param skipBlank     true when blank values were left unchecked
      * @param rowsChecked   rows inspected
@@ -78,7 +78,7 @@ public class ValidationService {
      * @param unruledFields headers of the fields without any rule
      * @param truncated     true when only the first {@link #MAX_CASES} rows were checked
      */
-    public record Result(String scope, String targetId, String productCode, boolean ignoreCase,
+    public record Result(String scope, String targetId, String productId, String productName, boolean ignoreCase,
             boolean skipBlank, int rowsChecked, int rowsFailed, int rowsBlocked, List<RowResult> failures,
             List<FieldStat> fields, List<String> unruledFields, boolean truncated) {
         public Result {
@@ -107,7 +107,7 @@ public class ValidationService {
     public Result validateCase(String tenantId, String caseId, ValidationOptions options) {
         TestCaseRecord record = cases.find(tenantId, caseId)
                 .orElseThrow(() -> ApiException.notFound("Case " + caseId + " does not exist"));
-        return validate(tenantId, "CASE", caseId, record.productCode(), List.of(record), false, options);
+        return validate(tenantId, "CASE", caseId, record.productId(), List.of(record), false, options);
     }
 
     /** Validates every active case of one batch; unknown batches answer 404. */
@@ -120,14 +120,14 @@ public class ValidationService {
         if (truncated) {
             rows = rows.subList(0, MAX_CASES);
         }
-        return validate(tenantId, "BATCH", batchId, batch.productCode(), rows, truncated, options);
+        return validate(tenantId, "BATCH", batchId, batch.productId(), rows, truncated, options);
     }
 
-    private Result validate(String tenantId, String scope, String targetId, String productCode,
+    private Result validate(String tenantId, String scope, String targetId, String productId,
             List<TestCaseRecord> rows, boolean truncated, ValidationOptions options) {
         ValidationOptions effective = options == null ? ValidationOptions.DEFAULT : options;
-        ProductSchema schema = products.require(tenantId, productCode);
-        FieldRules.Plan plan = fieldRules.plan(tenantId, productCode, schema);
+        ProductSchema schema = products.require(tenantId, productId);
+        FieldRules.Plan plan = fieldRules.plan(tenantId, productId, schema);
 
         Map<String, int[]> counters = new LinkedHashMap<>();
         plan.bindings().forEach(binding -> counters.put(binding.fieldKey(), new int[3]));
@@ -170,7 +170,8 @@ public class ValidationService {
                     check.implicit(), check.expression(), counter[0], counter[1], counter[2]));
         }
         List<String> unruled = stats.stream().filter(stat -> !stat.ruled()).map(FieldStat::header).toList();
-        return new Result(scope, targetId, productCode, effective.ignoreCase(), effective.skipBlank(),
+        return new Result(scope, targetId, productId, schema.name(), effective.ignoreCase(),
+                effective.skipBlank(),
                 rows.size(), failed, blocked, failures, stats, unruled, truncated);
     }
 

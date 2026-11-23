@@ -70,7 +70,7 @@ function panelHtml(result, options, settings) {
           <span class="chip muted">${ui.escapeHtml(t('validation.panel.ruledFields', stat))}</span>
           <span class="chip ${unruledFree ? 'muted' : 'warn'}">${ui.escapeHtml(
     t('validation.panel.unruledCount', result.unruledFields.length))}</span>
-          <span class="chip muted">${ui.escapeHtml(result.productCode || '')} · ${ui.escapeHtml(result.scope)}</span>
+          <span class="chip muted">${ui.escapeHtml(result.productName || '')} · ${ui.escapeHtml(result.scope)}</span>
           ${result.ignoreCase
     ? `<span class="chip info">${ui.escapeHtml(t('validation.panel.ignoreCase'))}</span>` : ''}
           ${result.skipBlank

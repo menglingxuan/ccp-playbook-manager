@@ -70,7 +70,7 @@ public class PreviewService {
             throw ApiException.invalid("Sheet index " + sheetIndex + " does not exist");
         }
         RawTable table = loadPreviewSheet(upload, sheetIndex);
-        ProductSchema schema = resolveSchema(tenantId, request.productCode(), table);
+        ProductSchema schema = resolveSchema(tenantId, request.productId(), table);
 
         PreviewOptions options = new PreviewOptions(
                 value(request.headerRow()),
@@ -85,7 +85,8 @@ public class PreviewService {
         }
         SheetPreview annotated = applyRules(tenantId, schema, preview);
         return new PreviewResponse(new UploadView(upload.uploadId(), upload.fileName(), upload.sourceType(),
-                upload.sha256(), upload.sizeBytes(), sheets), sheetIndex, schema.code(), annotated);
+                upload.sha256(), upload.sizeBytes(), sheets), sheetIndex, schema.id(), schema.name(),
+                annotated);
     }
 
     /**
@@ -95,7 +96,7 @@ public class PreviewService {
      * {@code ERROR} makes the row invalid, a {@code WARN} rule only flags the cell.
      */
     private SheetPreview applyRules(String tenantId, ProductSchema schema, SheetPreview preview) {
-        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.code(), schema);
+        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.id(), schema);
         if (plan.empty() || preview.sampleRows().isEmpty()) {
             return preview;
         }
@@ -120,7 +121,7 @@ public class PreviewService {
             rows.add(new SampleRow(row.row(), row.values(), row.formulas(), row.managed(),
                     row.extras(), row.rawTexts(), rowIssues, valid));
         }
-        return new SheetPreview(preview.productCode(), preview.valid(), issues, preview.layout(), rows,
+        return new SheetPreview(preview.productId(), preview.valid(), issues, preview.layout(), rows,
                 preview.stats());
     }
 
@@ -152,14 +153,14 @@ public class PreviewService {
      * One page of converted rows of a sheet.
      *
      * @param sheetIndex  resolved sheet index
-     * @param productCode product used to convert the rows
+     * @param productId   product used to convert the rows
      * @param offset      zero based offset inside the data rows
      * @param limit       requested page size
      * @param totalRows   number of data rows below the header
      * @param rows        converted rows of this page
      * @param issues      issues of this page, cell level ones carry their row number
      */
-    public record PreviewPage(int sheetIndex, String productCode, int offset, int limit, int totalRows,
+    public record PreviewPage(int sheetIndex, String productId, int offset, int limit, int totalRows,
             List<SampleRow> rows, List<ValidationIssue> issues) {
 
         public PreviewPage {
@@ -188,12 +189,12 @@ public class PreviewService {
             throw ApiException.invalid("Sheet index " + sheetIndex + " does not exist");
         }
         RawTable head = loadPreviewSheet(upload, sheetIndex);
-        ProductSchema schema = resolveSchema(tenantId, request.productCode(), head);
+        ProductSchema schema = resolveSchema(tenantId, request.productId(), head);
         PreviewOptions options = new PreviewOptions(value(request.headerRow()),
                 value(request.tradeStartColumn()), value(request.dataStartRow()), value(request.dataEndRow()));
         SheetAnalyzer.LayoutResolution resolution = SheetAnalyzer.resolveLayout(schema, head, options);
         if (resolution.layout().isEmpty()) {
-            return new PreviewPage(sheetIndex, schema.code(), 0, 0, 0, List.of(), resolution.issues());
+            return new PreviewPage(sheetIndex, schema.id(), 0, 0, 0, List.of(), resolution.issues());
         }
         SheetLayout layout = resolution.layout().get();
         int dataStart = layout.dataStartRow();
@@ -206,7 +207,7 @@ public class PreviewService {
         int offset = request.resolvedSampleOffset();
         List<ValidationIssue> issues = new ArrayList<>(resolution.issues());
         if (offset >= totalRows) {
-            return new PreviewPage(sheetIndex, schema.code(), offset, limit, totalRows, List.of(), issues);
+            return new PreviewPage(sheetIndex, schema.id(), offset, limit, totalRows, List.of(), issues);
         }
         RawTable page = readPage(upload, sheetIndex, dataStart - 1 + offset, limit);
         ConversionContext context = new ConversionContext(schema, layout, upload.fileName(),
@@ -224,7 +225,7 @@ public class PreviewService {
             issues.addAll(sample.issues());
         }
         List<SampleRow> checked = applyRulesToRows(tenantId, schema, rows, issues);
-        return new PreviewPage(sheetIndex, schema.code(), offset, limit, totalRows, checked, issues);
+        return new PreviewPage(sheetIndex, schema.id(), offset, limit, totalRows, checked, issues);
     }
 
     /** Points the row issues of a converted page row at its sheet row. */
@@ -262,7 +263,7 @@ public class PreviewService {
     /** Applies the field rules to an already converted page and marks the invalid rows. */
     private List<SampleRow> applyRulesToRows(String tenantId, ProductSchema schema, List<SampleRow> rows,
             List<ValidationIssue> issues) {
-        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.code(), schema);
+        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.id(), schema);
         if (plan.empty() || rows.isEmpty()) {
             return rows;
         }
@@ -340,9 +341,9 @@ public class PreviewService {
         return dot > 0 ? fileName.substring(0, dot) : fileName;
     }
 
-    private ProductSchema resolveSchema(String tenantId, String requestedCode, RawTable table) {
-        if (requestedCode != null && !requestedCode.isBlank()) {
-            return products.requireImportable(tenantId, requestedCode);
+    private ProductSchema resolveSchema(String tenantId, String requestedId, RawTable table) {
+        if (requestedId != null && !requestedId.isBlank()) {
+            return products.requireImportable(tenantId, requestedId);
         }
         return guesser.guess(tenantId, table);
     }
@@ -367,7 +368,7 @@ public class PreviewService {
     }
 
     /** Field definition lookup used by the wizard to render type hints. */
-    public List<FieldDef> fields(String tenantId, String productCode) {
-        return products.require(tenantId, productCode).fields();
+    public List<FieldDef> fields(String tenantId, String productId) {
+        return products.require(tenantId, productId).fields();
     }
 }

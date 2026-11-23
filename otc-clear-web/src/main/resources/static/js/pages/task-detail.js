@@ -104,7 +104,7 @@ async function load() {
       <tr>
         <td class="mono"><a href="/batches/${encodeURIComponent(batch.id)}">${batch.id.slice(0, 8)}</a></td>
         <td>${nameCell(batch)}</td>
-        <td>${ui.escapeHtml(batch.productCode)}</td>
+        <td>${ui.escapeHtml(batch.productName || '—')}</td>
         <td>${ui.escapeHtml(batch.sheetName || '—')}</td>
         <td class="num">${batch.headerRow}</td>
         <td class="mono">${batch.tradeStartColumn} – ${batch.tradeEndColumn}</td>
@@ -262,8 +262,8 @@ function renderCompare(result) {
             <span class="chip muted">仅右 ${summary.casesRightOnly}</span>` : ''}
           ${result.compareOrder ? `<span class="chip muted">比对顺序${summary.orderDifferent ? '：不一致' : '：一致'}</span>` : ''}
           ${result.truncated ? '<span class="chip warn">仅对比前 1000 行</span>' : ''}
-          <span class="chip muted">${ui.escapeHtml(result.left.productName || result.left.productCode)}
-            ${result.left.caseCount} 行 ↔ ${ui.escapeHtml(result.right.productName || result.right.productCode)}
+          <span class="chip muted">${ui.escapeHtml(result.left.productName || '—')}
+            ${result.left.caseCount} 行 ↔ ${ui.escapeHtml(result.right.productName || '—')}
             ${result.right.caseCount} 行</span>
         </div>
         <h4 class="cmp-section">字段对比

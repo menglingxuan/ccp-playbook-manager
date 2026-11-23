@@ -53,7 +53,7 @@ class HardeningTest extends AbstractIntegrationTest {
         assertThat(sheet.get("rowCount").asInt()).isEqualTo(421);
 
         var preview = api.post("/api/uploads/" + upload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("productCode", productCode, "sampleLimit", 5)));
+                api.toJson(Map.of("productId", productCode, "sampleLimit", 5)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode stats = preview.json().get("preview").get("stats");
         // only the first rows are held in memory, but the reported row count is the real one
@@ -120,7 +120,7 @@ class HardeningTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json().get("batches").get(0).get("batchId").asString();
     }

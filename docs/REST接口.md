@@ -21,15 +21,16 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/context` | 模式、租户、租户标识开关（`showTenant`，来自 `app.ui.show-tenant`，默认 `false`）、数据目录、版本、数据库产品与版本（`database`）、配置档（`profiles`）、审计开关（`auditEnabled`）、限制、界面偏好（`ui`：`issueInlineLimit` / `issuePreviewRows`）、导出默认值、产品列表 |
-| GET | `/api/products` | 运行时产品列表（含字段顺序与重名标记） |
-| GET | `/api/products/{code}` | 单个产品的运行时字段定义 |
+| GET | `/api/products` | 运行时产品列表（含字段顺序与重名标记）；每项含 `id`、`name`，不含用户可填的代码 |
+| GET | `/api/products/{id}` | 单个产品的运行时字段定义（`{id}` 为产品内部 ID） |
 
 ## 产品定义（平台 → 基产品 → 产品）
 
 平台为固定枚举（`MW`、`CFETS`）；**基产品没有用户可填的代码**，内部 `id`（UUID，如 `aa5f6b6e-6a52-4a42-86cd-75220740b7ce`）
 由服务端在创建时生成，用户只维护 `name`（同一平台内唯一）与可选的 `nickName`（同一平台内唯一，跨平台可重名），数量不限。
 `IRS`、`OIS` 等只是出厂种子数据的**名称**；接口路径、字段引用与定义导出一律使用 `id`。
-产品代码（`code`）仍由用户填写、全局唯一，字段只能是所属基产品字段的子集。
+**产品同样没有用户可填的代码**：内部 `id`（UUID）由服务端生成，用户只维护 `name`（同一基产品内唯一）
+与可选的 `nickName`（同一基产品内唯一，跨基产品可重名），字段只能是所属基产品字段的子集。
 
 产品摘要与运行时产品视图都带 `definitionValid`：非严格模式（`strictMatch=false`）下业务字段列名重复时为 `false`，
 此时该产品不能导入（预览/导入返回 `409 PRODUCT_DEFINITION_INVALID`，`details.duplicateHeaders` 列出重复列名）。
@@ -50,9 +51,9 @@
 | PATCH | `/api/catalog/base-products/{id}/fields/{fieldId}` | 同上（全量覆盖） |
 | DELETE | `/api/catalog/base-products/{id}/fields/{fieldId}` | 级联删除产品中的同名副本，返回 `removedProductFields` |
 | POST | `/api/catalog/base-products/{id}/fields/reorder` | `{fieldIds:[...]}` |
-| POST | `/api/catalog/base-products/{id}/products` | `{code, name, description, excludedFieldKeys}`；`excludedFieldKeys` 省略即继承全部字段 |
+| POST | `/api/catalog/base-products/{id}/products` | `{name, nickName?, description?, excludedFieldKeys}`；返回体带服务端生成的 `id`；`excludedFieldKeys` 省略即继承全部字段；名称或别名与同基产品的其他产品重复返回 `409` |
 | GET | `/api/catalog/products/{id}` | 产品 + 字段（含是否继承必填） |
-| PATCH | `/api/catalog/products/{id}` | `{name, description, strictMatch}`；字段为 `null` 时保持原值 |
+| PATCH | `/api/catalog/products/{id}` | `{name, nickName, description, strictMatch}`；`nickName` 传 `null` 或空串表示清空，字段为 `null` 时保持原值 |
 | DELETE | `/api/catalog/products/{id}` | 被有效批次或用例引用时返回 409（软删的批次与用例不计入占用） |
 | PATCH | `/api/catalog/products/{id}/fields/{fieldId}` | `{required, sortOrder, tags, remark, validationExpr}`；`required=false` 只在基产品同名字段也是选填时允许（否则 `409`），`required=true` 始终允许；`validationExpr` 为 `null` 时保持原值、空串表示恢复继承基产品的表达式 |
 | DELETE | `/api/catalog/products/{id}/fields/{fieldId}` | 从产品中移除该字段 |
@@ -128,7 +129,7 @@
 因此导出的文件原样回灌始终是 `UNCHANGED`。
 
 业务键（文件的一行如何对应库里的定义）：集合 = `id`；枚举值 = `set_id` + `id`；基产品 = `platform_code` + `id`；
-基产品字段 = `platform_code` + `base_id` + `field_key`；产品 = `code`；产品字段 = `product_code` + `field_key`。
+基产品字段 = `platform_code` + `base_id` + `field_key`；产品 = `id`；产品字段 = `product_id` + `field_key`。
 集合 / 枚举值 / 基产品的 `id` 是系统生成的 UUID：导出写出、回灌时原样匹配，新行留空即由服务端生成。
 字段上的引用列同样是 ID：`BASE_FIELD.value_type_id` / `role_id` / `tags`、`PRODUCT_FIELD` 的同名列，
 以及 `validation_expr` 里的规则 `id`。
@@ -149,8 +150,8 @@
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `file`，返回 `uploadId` 与 sheet 画像 |
 | GET | `/api/uploads/{id}` | 当前画像 |
-| POST | `/api/uploads/{id}/preview` | 传 `{sheetIndex, productCode, headerRow, tradeStartColumn, dataStartRow, dataEndRow, sampleLimit, sampleOffset}`，返回布局、列分配、当前页行、问题列表 |
-| POST | `/api/uploads/{id}/preview/rows` | 同上参数，只返回**一页**数据行：`{sheetIndex, productCode, offset, limit, totalRows, rows, issues}`。向导翻页条用它浏览整份文件，`sampleOffset` 为页首行的偏移，`totalRows` 是表头以下的数据行数，越界时 `rows` 为空 |
+| POST | `/api/uploads/{id}/preview` | 传 `{sheetIndex, productId, headerRow, tradeStartColumn, dataStartRow, dataEndRow, sampleLimit, sampleOffset}`，返回布局、列分配、当前页行、问题列表 |
+| POST | `/api/uploads/{id}/preview/rows` | 同上参数，只返回**一页**数据行：`{sheetIndex, productId, offset, limit, totalRows, rows, issues}`。向导翻页条用它浏览整份文件，`sampleOffset` 为页首行的偏移，`totalRows` 是表头以下的数据行数，越界时 `rows` 为空 |
 | GET | `/api/uploads/{id}/sheets/{index}/raw?rows=20&offset=0` | 原始单元格（含公式）。未选择产品时向导用它做纯数据预览，不做字段映射；`offset` 为按 sheet 行跳过的行数，响应带 `rows`（每项 `row` 为 sheet 行号）/ `totalRows`（整张 sheet 行数）/ `offset` |
 
 `sampleLimit` 为每页行数（上限 500，0 表示服务端默认），`sampleOffset` 为页首偏移（负数按 0 处理）；
@@ -171,7 +172,8 @@
 {
   "upload": { "uploadId": "...", "fileName": "cases.xlsx", "sheets": [ ... ] },
   "sheetIndex": 1,
-  "productCode": "IRS",
+  "productId": "bdb856a8-b05d-443d-8a3b-acdd3cdce133",
+  "productName": "CCSIRS Standard",
   "preview": {
     "valid": true,
     "issues": [ { "level": "WARN", "code": "DUPLICATE_HEADER_MAPPING", "message": "..." } ],
@@ -187,7 +189,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/imports` | `{uploadId, sheets:[{sheetIndex, productCode, headerRow, tradeStartColumn, dataStartRow, dataEndRow}], force, includeManagedColumns, includeUnmappedColumns, stopAtEmptyRow, stopAtFirstError, taskName}`；`taskName` 可选：先按**任务 ID** 查找，再按**任务名**（忽略大小写）查找，命中时本次批次**并入该任务**（不新建任务，仅累加 `sheet_count` / `batch_count` / `total_rows` / `invalid_rows`，源文件不变，状态重新落定为最终值，不会停留在 `RUNNING`）；形如 36 位 UUID 但不存在的值返回 404（不会被当作任务名）；任务删除是硬删，名称随之释放可再次使用；空值沿用默认命名（`Untitled` / `Untitled N`）；响应新增 `taskName` 与 `joined` 标记是否并入了已有任务 | |
+| POST | `/api/imports` | `{uploadId, sheets:[{sheetIndex, productId, headerRow, tradeStartColumn, dataStartRow, dataEndRow}], force, includeManagedColumns, includeUnmappedColumns, stopAtEmptyRow, stopAtFirstError, taskName}`；`taskName` 可选：先按**任务 ID** 查找，再按**任务名**（忽略大小写）查找，命中时本次批次**并入该任务**（不新建任务，仅累加 `sheet_count` / `batch_count` / `total_rows` / `invalid_rows`，源文件不变，状态重新落定为最终值，不会停留在 `RUNNING`）；形如 36 位 UUID 但不存在的值返回 404（不会被当作任务名）；任务删除是硬删，名称随之释放可再次使用；空值沿用默认命名（`Untitled` / `Untitled N`）；响应含 `taskName`、`productName` 与 `joined` 标记是否并入了已有任务 | |
 
 `includeManagedColumns` 默认 `true`：是否把已声明管理列的取值写入 `managed_json`。
 `includeUnmappedColumns` 默认 `false`：是否把未映射列的取值写入 `extras`。关闭时对应列的公式也一并丢弃
@@ -221,7 +223,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/batches` | `product`、`q`（源文件 / Sheet / 备注 / 标签 / 产品 / 批次 ID）、`kind`、`status`、`tag`、`favorite`、`pinned`、`from` / `to`（创建日期，含首尾）、`sort=created\|name\|rows\|invalid\|product`（可加 `_asc` / `_desc`，缺省创建时间倒序）、`includeDeleted`、`includeExternal`、`page`、`size`；返回项含 `favorite`、`pinned`、`tags` |
+| GET | `/api/batches` | `product`（产品名称或产品 `id`）、`q`（源文件 / Sheet / 备注 / 标签 / 产品 / 批次 ID）、`kind`、`status`、`tag`、`favorite`、`pinned`、`from` / `to`（创建日期，含首尾）、`sort=created\|name\|rows\|invalid\|product`（可加 `_asc` / `_desc`，缺省创建时间倒序）、`includeDeleted`、`includeExternal`、`page`、`size`；返回项含 `productId` / `productName`（产品内部 ID 与名称）、`favorite`、`pinned`、`tags` |
 | GET | `/api/batches/facets` | 与列表同样的筛选参数；返回 `total` / `favorite` / `pinned` 与 `products` / `kinds` / `statuses` / `tags` 各维度计数（每个维度按其余筛选条件统计） |
 | GET | `/api/batches/dock` | `limit`（默认 12，≤30，置顶优先再按时间倒序）、`includeDeleted`，供控制台停靠栏使用 |
 | GET | `/api/batches/{id}` | 批次详情（含 `activeCases`） |
@@ -236,7 +238,7 @@
 | GET | `/api/cases/{id}` | 用例详情：`data` 是归一化副本（**仅**日期 / 时间 / 日期时间 / 布尔 / 数值类型，供排序、搜索、筛选），`values` 是全部交易字段的**原始文本**（展示用），`managed` 为管理列原文；另含 `formulas` / `extras` / `version` / `originalRecordId` / `businessRecordId`（含管理列原文）/ `coreBusinessRecordId`（仅交易字段原文）。业务处理一律使用原始文本（存于 `raw_json`） |
 | GET | `/api/cases/{id}/vertical` | 纵向视图（`identity` / `trade` / `managed` / `extras` 分组；`identity` 含 Original / Business / Core Business Record Id） |
 | PATCH | `/api/cases/{id}` | `{version, values, managed, formulas}`，版本不匹配返回 409；`values` / `managed` 中的字符串同时成为该字段**新的原始文本**（保留前后空格、千分位与原始日期写法），并同步刷新归一化副本（仅日期 / 时间 / 日期时间 / 布尔 / 数值）；`formulas` 为字段到公式的映射：非空值覆盖该字段公式（须以 `=` 开头），空串删除公式（静态值保留）；管理列与唯一键字段不接受公式（400 / 409）；保存后按原文重算 `businessRecordId`（改管理列也会变）与 `coreBusinessRecordId`（仅交易字段变化才变） |
-| GET | `/api/cases/search` | 全租户用例搜索，供「用例对比」挑选对手用例：`q`（自由文本匹配 Test Case Id / Trade ID / 备注 / 任意字段值；若为 **用例 ID** 则精确定位该条，若为 **批次 ID** 则列出该批次用例，若为 **任务 ID** 则列出该任务下各批次用例）、`page`、`size`；返回 `match`（`TEXT` / `CASE` / `BATCH` / `TASK` / `NONE`）、`items`（每条含 `id` / `testCaseId` / `keyValue` / `rowNo` / `productCode` / `productName` / `batchId` / `batchName` / `taskId` / `taskName`）、`total`、`totalPages` |
+| GET | `/api/cases/search` | 全租户用例搜索，供「用例对比」挑选对手用例：`q`（自由文本匹配 Test Case Id / Trade ID / 备注 / 任意字段值；若为 **用例 ID** 则精确定位该条，若为 **批次 ID** 则列出该批次用例，若为 **任务 ID** 则列出该任务下各批次用例）、`page`、`size`；返回 `match`（`TEXT` / `CASE` / `BATCH` / `TASK` / `NONE`）、`items`（每条含 `id` / `testCaseId` / `keyValue` / `rowNo` / `productId` / `productName` / `batchId` / `batchName` / `taskId` / `taskName`）、`total`、`totalPages` |
 | POST | `/api/cases/{id}/compare` | 用例对比（只返回结果、不落库）：`{rightCaseId}`；结果为两例的并集字段清单，每项含 `fieldKey` / `header` / `scope`（`TRADE` / `MANAGED`）/ 左右取值 / 左右公式 / `status`（`SAME` / `DIFFERENT` / `LEFT_ONLY` / `RIGHT_ONLY`，与自身对比 400、用例不存在 404）；取值**按存储文本逐字符比较**（`1000` 与 `1000.00` 视为不同），公式也按原文比较 |
 | DELETE | `/api/cases/{id}` | **硬删**（不可恢复）：删除该用例行，并清除 `cloned_from` 与 `external_job_case` 中对它的引用 |
 | GET | `/api/cases/{id}/validation` | 单用例字段值校验（不落库、不拦截）：`ignoreCase`、`skipBlank` 与批次端点同义，返回结构相同，`scope=CASE` |
@@ -259,7 +261,7 @@
 | POST | `/api/exports/precheck` | 返回 `valid`、`rowCount`、`headers`、`sampleRow`、`issues`；`sampleRow` 已应用 `overrides` 并重算公式 |
 | POST | `/api/exports` | 生成 CSV 并**存档为记录**（返回 `exportId`、`fileName`、`rowCount`、`size`、`warnings`、`overrides`），前端不再自动下载 |
 | PATCH | `/api/exports/{id}/note` | `{note}`：设置或清除导出记录备注（空串或 `null` 清除），最多 2000 字、支持多行；返回 `{id, note}` |
-| GET | `/api/exports` | 导出记录：`q`（文件名 / 产品 / 批次 ID / 导出 ID）、`product`、`batchId`、`from` / `to`、`sort=created\|rows\|size`（可加 `_asc` / `_desc`）、`page`、`size`；返回项含 `options`（含 `overrides` 明细）、`fileExists`、`downloadUrl` |
+| GET | `/api/exports` | 导出记录：`q`（文件名 / 产品 / 批次 ID / 导出 ID）、`product`（产品名称或产品 `id`）、`batchId`、`from` / `to`、`sort=created\|rows\|size`（可加 `_asc` / `_desc`）、`page`、`size`；返回项含 `options`（含 `overrides` 明细）、`fileExists`、`downloadUrl` |
 | GET | `/api/exports/{id}/preview` | 导出数据预览：`?limit=`（默认 100，上限 500），返回 `fileName` / `rowCount` / `shownRows` / `truncated` / `headers` / `rows`；按存档文件的分隔符与引号解析，行数超限时截断而非报错；文件缺失返回 404 |
 | GET | `/api/exports/{id}/download` | 下载存档文件（`Content-Disposition` 带 UTF-8 文件名） |
 | DELETE | `/api/exports/{id}` | 删除导出记录并删除存档文件 |

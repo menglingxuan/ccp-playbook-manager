@@ -7,8 +7,10 @@ import ac.domain.analysis.SheetPreview;
  *
  * @param upload      upload summary
  * @param sheetIndex  resolved sheet index
- * @param productCode product used for the preview
+ * @param productId   product used for the preview
+ * @param productName name of the previewed product
  * @param preview     analysed sheet
  */
-public record PreviewResponse(UploadView upload, int sheetIndex, String productCode, SheetPreview preview) {
+public record PreviewResponse(UploadView upload, int sheetIndex, String productId, String productName,
+        SheetPreview preview) {
 }

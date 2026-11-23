@@ -35,7 +35,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(uploadJson.get("sheets")).hasSize(1);
 
         var preview = api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode previewJson = preview.json().get("preview");
         assertThat(previewJson.get("valid").asBoolean()).isTrue();
@@ -49,7 +49,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         var importResponse = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId,
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode, "headerRow", 1,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode, "headerRow", 1,
                         "tradeStartColumn", 3, "dataStartRow", 2)))));
         assertThat(importResponse.ok()).as(importResponse.body()).isTrue();
         JsonNode importJson = importResponse.json();
@@ -180,7 +180,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         var upload = api.upload("/api/uploads", "twice_" + suffix + ".csv", csv.getBytes(StandardCharsets.UTF_8));
         String uploadId = upload.json().get("uploadId").asString();
         Map<String, Object> payload = Map.of("uploadId", uploadId, "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
 
         assertThat(api.post("/api/imports", api.toJson(payload)).json().get("status").asString())
                 .isEqualTo("SUCCEEDED");
@@ -226,7 +226,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
 
         // header row 1, data starts at row 2: ending at row 3 keeps the first two data rows
         var preview = api.post("/api/uploads/" + uploadId + "/preview", api.toJson(Map.of(
-                "sheetIndex", 0, "productCode", productCode, "dataStartRow", 2, "dataEndRow", 3)));
+                "sheetIndex", 0, "productId", productCode, "dataStartRow", 2, "dataEndRow", 3)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode sheet = preview.json().get("preview");
         assertThat(sheet.get("stats").get("dataRows").asInt()).isEqualTo(2);
@@ -234,7 +234,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
 
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode,
                         "dataStartRow", 2, "dataEndRow", 3)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         assertThat(imported.json().get("totalRows").asInt()).isEqualTo(2);
@@ -251,7 +251,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
                 """.formatted(suffix)).getBytes(StandardCharsets.UTF_8));
 
         var preview = api.post("/api/uploads/" + upload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode,
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode,
                         "dataStartRow", 5, "dataEndRow", 3)));
 
         assertThat(preview.json().get("preview").get("valid").asBoolean()).isFalse();
@@ -265,7 +265,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         return api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
     }
 
     @Test
@@ -300,7 +300,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         Map<String, Object> payload = new java.util.LinkedHashMap<>(flags);
         payload.put("uploadId", upload.json().get("uploadId").asString());
         payload.put("force", false);
-        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)));
+        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
         var imported = api.post("/api/imports", api.toJson(payload));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         String batchId = imported.json().get("batches").get(0).get("batchId").asString();
@@ -324,12 +324,12 @@ class ImportFlowTest extends AbstractIntegrationTest {
         String uploadId = upload.json().get("uploadId").asString();
 
         JsonNode firstPage = api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode))).json().get("preview");
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode))).json().get("preview");
         assertThat(firstPage.get("sampleRows")).hasSize(20);
         assertThat(firstPage.get("stats").get("dataRows").asInt()).isEqualTo(30);
 
         JsonNode secondPage = api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode, "sampleLimit", 40)))
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode, "sampleLimit", 40)))
                 .json().get("preview");
         assertThat(secondPage.get("sampleRows")).hasSize(30);
     }
@@ -382,23 +382,24 @@ class ImportFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void longProductCodesFitTheBatchAndCaseColumns() {
-        // product.code allows 64 characters, so the columns that copy it have to hold the same value
+    void longProductNamesFitTheBatchAndCaseColumns() {
+        // the product name is the label every batch and case row keeps
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase(java.util.Locale.ROOT);
-        String code = "LONG_" + suffix + "X".repeat(53);
-        assertThat(code).hasSize(64);
-        String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
-                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"), code);
+        String name = "LONG_" + suffix + "X".repeat(53);
+        assertThat(name).hasSize(64);
+        String productId = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
+                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"), name);
         String csv = CSV_TEMPLATE.formatted("LONG-" + suffix, "LONG-" + suffix);
 
-        JsonNode result = importSheet(csv, "long_" + suffix + ".csv", productCode, Map.of());
+        JsonNode result = importSheet(csv, "long_" + suffix + ".csv", productId, Map.of());
 
         assertThat(result.get("batchCount").asInt()).isEqualTo(1);
         assertThat(result.get("totalRows").asInt()).isEqualTo(2);
         String batchId = result.get("batches").get(0).get("batchId").asString();
-        assertThat(api.get("/api/batches/" + batchId).json().get("productCode").asString()).isEqualTo(code);
+        assertThat(api.get("/api/batches/" + batchId).json().get("productName").asString())
+                .isEqualTo(name);
         assertThat(api.get("/api/batches/" + batchId + "/cases").json().get("items").get(0)
-                .get("productCode").asString()).isEqualTo(code);
+                .get("productName").asString()).isEqualTo(name);
     }
 
     /** Uploads and imports the CSV with extra top level request flags, returning the import response. */
@@ -408,7 +409,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         Map<String, Object> payload = new java.util.LinkedHashMap<>(flags);
         payload.put("uploadId", upload.json().get("uploadId").asString());
         payload.put("force", false);
-        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)));
+        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
         var imported = api.post("/api/imports", api.toJson(payload));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json();
@@ -424,7 +425,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(), "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         String taskId = imported.json().get("taskId").asString();
 
@@ -537,8 +538,8 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(), "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", firstProduct),
-                        Map.of("sheetIndex", 0, "productCode", secondProduct)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", firstProduct),
+                        Map.of("sheetIndex", 0, "productId", secondProduct)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json().get("taskId").asString();
     }
@@ -554,7 +555,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(), "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json().get("taskId").asString();
     }
@@ -606,7 +607,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         var unknown = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", unknownUpload, "force", false,
                 "taskName", "00000000-0000-0000-0000-000000000000",
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(unknown.status()).isEqualTo(404);
 
         // deleting a task removes it for good, so its name is free again
@@ -615,7 +616,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         var uploadId = upload("join_c_" + suffix, "JTC-" + suffix, productCode);
         var reused = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", true, "taskName", taskName,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(reused.ok()).as(reused.body()).isTrue();
         assertThat(reused.json().get("joined").asBoolean()).isFalse();
         assertThat(reused.json().get("taskId").asString()).isNotEqualTo(taskId);
@@ -626,7 +627,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
     private JsonNode importNamed(String fileName, String tradeId, String productCode, String taskName) {
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload(fileName, tradeId, productCode), "force", false, "taskName", taskName,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         return imported.json();
     }
@@ -637,7 +638,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         String uploadId = upload.json().get("uploadId").asString();
         assertThat(api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode))).ok()).isTrue();
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode))).ok()).isTrue();
         return uploadId;
     }
 
@@ -660,7 +661,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         var importResponse = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId,
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(importResponse.ok()).as(importResponse.body()).isTrue();
         String batchId = importResponse.json().get("batches").get(0).get("batchId").asString();
         String taskId = importResponse.json().get("taskId").asString();

@@ -86,15 +86,16 @@ public class DefinitionExportService {
                 tables.get(DefinitionTable.PRODUCT).add(DefinitionBundle.Row.of(Map.of())
                         .put("platform_code", product.platformCode())
                         .put("base_id", product.baseProductId())
-                        .put("code", product.code())
+                        .put("id", product.id())
                         .put("name", product.name())
+                        .put("nick_name", product.nickName())
                         .put("description", product.description())
                         .put("status", product.status())
                         .put("strict_match", Boolean.toString(product.strictMatch()))
                         .put("schema_hash", product.schemaHash()));
                 for (ProductRepository.ProductFieldRow field : products.listFields(tenantId, product.id())) {
                     tables.get(DefinitionTable.PRODUCT_FIELD).add(DefinitionBundle.Row.of(Map.of())
-                            .put("product_code", product.code())
+                            .put("product_id", product.id())
                             .put("field_key", field.fieldKey())
                             .put("header", field.header())
                             .put("display_name", field.displayName())

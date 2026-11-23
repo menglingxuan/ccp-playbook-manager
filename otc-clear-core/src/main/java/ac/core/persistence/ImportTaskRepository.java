@@ -21,7 +21,7 @@ public class ImportTaskRepository {
     /** The task has at least one batch produced by a product of the given base product. */
     private static final String BASE_PRODUCT_EXISTS = """
             EXISTS (SELECT 1 FROM import_batch b
-                    JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code
+                    JOIN product p ON p.tenant_id = b.tenant_id AND p.id = b.product_id
                     JOIN base_product bp ON bp.id = p.base_product_id
                     WHERE b.task_id = t.id AND (bp.name = :product OR p.base_product_id = :product))""";
 
@@ -116,7 +116,7 @@ public class ImportTaskRepository {
         jdbc.sql("""
                         SELECT DISTINCT b.task_id, bp.name
                         FROM import_batch b
-                        JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code
+                        JOIN product p ON p.tenant_id = b.tenant_id AND p.id = b.product_id
                         JOIN base_product bp ON bp.id = p.base_product_id
                         WHERE b.tenant_id = :tenantId AND b.task_id IN (:taskIds) AND b.status <> 'DELETED'
                         ORDER BY b.task_id, bp.name
@@ -324,7 +324,7 @@ public class ImportTaskRepository {
             sql.append(" AND (LOWER(t.source_name) LIKE :query OR LOWER(t.id) LIKE :query")
                     .append(" OR LOWER(t.name) LIKE :query")
                     .append(" OR EXISTS (SELECT 1 FROM import_batch b")
-                    .append(" JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code")
+                    .append(" JOIN product p ON p.tenant_id = b.tenant_id AND p.id = b.product_id")
                     .append(" JOIN base_product bp ON bp.id = p.base_product_id")
                     .append(" WHERE b.task_id = t.id AND LOWER(bp.name) LIKE :query))");
             params.put("query", "%" + query.trim().toLowerCase(java.util.Locale.ROOT) + "%");

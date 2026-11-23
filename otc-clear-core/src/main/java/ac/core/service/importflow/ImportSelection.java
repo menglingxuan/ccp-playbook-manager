@@ -4,7 +4,7 @@ package ac.core.service.importflow;
  * One sheet selected in the import wizard.
  *
  * @param sheetIndex       zero based sheet index
- * @param productCode      product code
+ * @param productId        product id
  * @param headerRow        1-based header row, 0 or null means auto detect
  * @param tradeStartColumn 1-based trade block start, 0 or null means auto detect
  * @param dataStartRow     1-based first data row, 0 or null means header row plus one
@@ -12,7 +12,7 @@ package ac.core.service.importflow;
  */
 public record ImportSelection(
         Integer sheetIndex,
-        String productCode,
+        String productId,
         Integer headerRow,
         Integer tradeStartColumn,
         Integer dataStartRow,

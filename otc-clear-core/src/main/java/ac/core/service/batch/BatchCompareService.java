@@ -90,11 +90,11 @@ public class BatchCompareService {
      *
      * @param id          batch id
      * @param name        batch name
-     * @param productCode product code
+     * @param productId   product id
      * @param productName product display name
      * @param caseCount   active case rows
      */
-    public record Side(String id, String name, String productCode, String productName, int caseCount) {
+    public record Side(String id, String name, String productId, String productName, int caseCount) {
     }
 
     /**
@@ -209,8 +209,8 @@ public class BatchCompareService {
         Align align = Align.of(request.align());
         boolean compareOrder = Boolean.TRUE.equals(request.compareOrder());
 
-        ProductSchema leftSchema = products.require(tenantId, left.productCode());
-        ProductSchema rightSchema = products.require(tenantId, right.productCode());
+        ProductSchema leftSchema = products.require(tenantId, left.productId());
+        ProductSchema rightSchema = products.require(tenantId, right.productId());
         List<FieldDiff> fields = fields(leftSchema, rightSchema, compareOrder);
 
         List<TestCaseRecord> leftRows = caseRepository.listForExport(tenantId, leftBatchId);
@@ -240,7 +240,7 @@ public class BatchCompareService {
     }
 
     private static Side side(ImportBatchRow row, ProductSchema schema, int caseCount) {
-        return new Side(row.id(), row.name(), row.productCode(), schema.name(), caseCount);
+        return new Side(row.id(), row.name(), row.productId(), schema.name(), caseCount);
     }
 
     /** Union of both field lists, left order first, right-only fields appended. */

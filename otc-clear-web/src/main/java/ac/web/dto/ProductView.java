@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Runtime product schema view used by import, export and the context banner.
  *
- * @param code              product code
+ * @param id                product id
  * @param name              display name
  * @param description       description
  * @param schemaHash        definition fingerprint
@@ -16,7 +16,7 @@ import java.util.List;
  * @param fields            ordered fields
  */
 public record ProductView(
-        String code,
+        String id,
         String name,
         String description,
         String schemaHash,
@@ -66,7 +66,7 @@ public record ProductView(
     }
 
     public static ProductView of(ProductSchema schema) {
-        return new ProductView(schema.code(), schema.name(), schema.description(), schema.schemaHash(),
+        return new ProductView(schema.id(), schema.name(), schema.description(), schema.schemaHash(),
                 schema.hasDuplicateHeaders(), schema.definitionValid(),
                 schema.fields().stream().map(FieldView::of).toList());
     }

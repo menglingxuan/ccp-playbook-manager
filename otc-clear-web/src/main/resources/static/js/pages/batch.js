@@ -24,7 +24,8 @@ async function loadBatch() {
   try {
     const batch = await get(`/api/batches/${encodeURIComponent(batchId)}`);
     state.batch = batch;
-    ui.byId('batchTitle').textContent = `${batch.productCode} · ${batch.sheetName || '批次 ' + batch.id.slice(0, 8)}`;
+    ui.byId('batchTitle').textContent =
+      `${batch.productName || '—'} · ${batch.sheetName || '批次 ' + batch.id.slice(0, 8)}`;
     ui.byId('batchSubtitle').textContent =
       `${batch.sourceFilename} · 创建于 ${batch.createdAt} · 模式 ${batch.kind}`;
   } catch (error) {
@@ -656,8 +657,8 @@ function renderCaseCompare(result) {
           <span class="chip muted">仅左 ${summary.fieldsLeftOnly}</span>
           <span class="chip muted">仅右 ${summary.fieldsRightOnly}</span>
           ${summary.formulaDifferent ? `<span class="chip warn">公式不同 ${summary.formulaDifferent}</span>` : ''}
-          <span class="chip muted">${ui.escapeHtml(result.left.productName || result.left.productCode)}
-            ↔ ${ui.escapeHtml(result.right.productName || result.right.productCode)}</span>
+          <span class="chip muted">${ui.escapeHtml(result.left.productName || '—')}
+            ↔ ${ui.escapeHtml(result.right.productName || '—')}</span>
         </div>
         <h4 class="cmp-section">字段对比
           <label class="setting"><input type="checkbox" id="ccOnlyDiff">仅差异</label></h4>
@@ -916,19 +917,19 @@ function renderBulkResult(root, result) {
  *
  * @returns {Promise<{fields: Array, sets: Array}>}
  */
-const editorCache = { productCode: null, fields: [], sets: [] };
+const editorCache = { productId: null, fields: [], sets: [] };
 
 async function loadEditorData() {
-  const productCode = state.batch && state.batch.productCode;
-  if (!productCode) {
+  const productId = state.batch && state.batch.productId;
+  if (!productId) {
     throw new Error('批次信息尚未加载完成');
   }
-  if (editorCache.productCode === productCode) {
+  if (editorCache.productId === productId) {
     return editorCache;
   }
-  const product = await get(`/api/products/${encodeURIComponent(productCode)}`);
+  const product = await get(`/api/products/${encodeURIComponent(productId)}`);
   const sets = (await get('/api/meta/sets')).map((entry) => ({ ...entry.set, itemCount: entry.set.itemCount }));
-  editorCache.productCode = productCode;
+  editorCache.productId = productId;
   editorCache.fields = product.fields.filter((field) => !BULK_READ_ONLY.has(field.key));
   editorCache.sets = sets;
   return editorCache;
@@ -1205,7 +1206,7 @@ async function init() {
     const batch = state.batch || {};
     openValidationPanel(`/api/batches/${encodeURIComponent(batchId)}/validation`, {
       title: '批次字段值校验',
-      subtitle: `批次 ${batch.name || batchId} · 产品 ${batch.productCode || '—'}`,
+      subtitle: `批次 ${batch.name || batchId} · 产品 ${batch.productName || '—'}`,
     });
   });
   ui.on('backToListBtn', 'click', () => { window.location.href = '/batches'; });

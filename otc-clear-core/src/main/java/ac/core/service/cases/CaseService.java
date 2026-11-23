@@ -69,8 +69,8 @@ public class CaseService {
         List<CaseSummary> items = new ArrayList<>(records.size());
         Map<String, ProductSchema> schemas = new LinkedHashMap<>();
         for (TestCaseRecord record : records) {
-            ProductSchema schema = schemas.computeIfAbsent(record.productCode(),
-                    code -> products.require(tenantId, code));
+            ProductSchema schema = schemas.computeIfAbsent(record.productId(),
+                    productId -> products.require(tenantId, productId));
             items.add(toSummary(record, schema));
         }
         return new PageResult<>(items, filter.page().page(), filter.page().size(), total);
@@ -96,7 +96,8 @@ public class CaseService {
 
     public CaseDetail toDetail(TestCaseRecord record) {
         CellTexts texts = codec.texts(record);
-        return new CaseDetail(record.id(), record.batchId(), record.productCode(), record.origin(),
+        return new CaseDetail(record.id(), record.batchId(), record.productId(), record.productName(),
+                record.origin(),
                 record.rowNo(), record.sourceRow(), record.testCaseId(), record.testCaseIdSource(),
                 record.originalRecordId(), record.businessRecordId(), record.coreBusinessRecordId(),
                 record.keyValue(), record.version(),
@@ -110,7 +111,7 @@ public class CaseService {
 
     public VerticalView vertical(String tenantId, String caseId) {
         TestCaseRecord record = require(tenantId, caseId);
-        ProductSchema schema = products.require(tenantId, record.productCode());
+        ProductSchema schema = products.require(tenantId, record.productId());
         CellTexts texts = codec.texts(record);
         Map<String, String> extras = toStringMap(json.toMapOrEmpty(record.extrasJson()));
         Map<String, String> formulas = codec.tradeFormulas(record.formulaJson());
@@ -153,14 +154,14 @@ public class CaseService {
             sections.add(new VerticalView.VerticalSection("extras", "未映射列", extraRows));
         }
         int rowCount = repository.countByBatch(tenantId, record.batchId());
-        return new VerticalView(record.id(), record.testCaseId(), record.productCode(), record.rowNo(),
+        return new VerticalView(record.id(), record.testCaseId(), record.productId(), record.rowNo(),
                 rowCount, sections);
     }
 
     @Transactional
     public CaseDetail update(String tenantId, String caseId, UpdateCaseRequest request) {
         TestCaseRecord record = require(tenantId, caseId);
-        ProductSchema schema = products.require(tenantId, record.productCode());
+        ProductSchema schema = products.require(tenantId, record.productId());
         CaseValidator.CaseValidation validation = CaseValidator.validate(schema, request.values());
         if (!validation.valid()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Some values are invalid",
@@ -285,11 +286,11 @@ public class CaseService {
                     List.of(), List.of());
         }
 
-        ProductSchema schema = products.require(tenantId, records.get(0).productCode());
+        ProductSchema schema = products.require(tenantId, records.get(0).productId());
         FieldDef field = schema.byKey().get(fieldKey);
         if (field == null) {
             throw ApiException.invalid("Field '" + fieldKey + "' does not exist in product "
-                    + schema.code());
+                    + schema.name());
         }
         Object parsed = null;
         String rawValue = null;
@@ -541,7 +542,7 @@ public class CaseService {
             FieldDef field = schema.byKey().get(fieldKey);
             if (field == null) {
                 throw ApiException.invalid("Field '" + fieldKey + "' does not exist in product "
-                        + schema.code());
+                        + schema.name());
             }
             String text = entry.getValue() == null ? "" : entry.getValue().trim();
             if (text.isEmpty()) {
@@ -623,7 +624,8 @@ public class CaseService {
                     nullToEmpty(texts.trade(field.key())),
                     formulas.containsKey(field.key())));
         }
-        return new CaseSummary(record.id(), record.batchId(), record.productCode(), record.origin(),
+        return new CaseSummary(record.id(), record.batchId(), record.productId(), record.productName(),
+                record.origin(),
                 record.rowNo(), record.testCaseId(), record.originalRecordId(), record.businessRecordId(),
                 record.coreBusinessRecordId(), record.keyValue(), record.formulaCount(), record.version(),
                 preview);
@@ -667,7 +669,7 @@ public class CaseService {
 
     /** Re-validates stored values, used by export prechecks. */
     public List<ValidationIssue> validate(String tenantId, TestCaseRecord record) {
-        ProductSchema schema = products.require(tenantId, record.productCode());
+        ProductSchema schema = products.require(tenantId, record.productId());
         // the original texts carry every field, the normalized copies only a subset
         CellTexts texts = codec.texts(record);
         Map<String, String> raw = new LinkedHashMap<>(texts.managed());
@@ -713,7 +715,7 @@ public class CaseService {
         }
         FieldDef field = schema.byKey().get(fieldKey);
         if (field == null) {
-            throw ApiException.invalid("Field '" + fieldKey + "' does not exist in product " + schema.code());
+            throw ApiException.invalid("Field '" + fieldKey + "' does not exist in product " + schema.name());
         }
         Object parsed = null;
         String rawText = null;

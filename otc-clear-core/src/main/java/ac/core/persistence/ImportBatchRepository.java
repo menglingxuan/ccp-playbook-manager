@@ -17,10 +17,17 @@ public class ImportBatchRepository {
     public static final String DEFAULT_NAME = "Untitled";
 
     private static final String COLUMNS = """
-            id, tenant_id, task_id, name, upload_id, kind, parent_batch_id, product_code, source_filename,
-            source_sha256, source_type, sheet_name, header_row_index, trade_start_col, trade_end_col,
-            layout_json, column_mapping, schema_hash, status, total_rows, invalid_rows, note, favorite,
-            pinned, tags, created_by, created_at, updated_at, deleted_at
+            b.id, b.tenant_id, b.task_id, b.name, b.upload_id, b.kind, b.parent_batch_id, b.product_id,
+            b.source_filename, b.source_sha256, b.source_type, b.sheet_name, b.header_row_index,
+            b.trade_start_col, b.trade_end_col, b.layout_json, b.column_mapping, b.schema_hash, b.status,
+            b.total_rows, b.invalid_rows, b.note, b.favorite, b.pinned, b.tags, b.created_by, b.created_at,
+            b.updated_at, b.deleted_at, p.name AS product_name
+            """;
+
+    /** The batch row joined with its product, whose name labels the row. */
+    private static final String FROM = """
+            FROM import_batch b
+            LEFT JOIN product p ON p.tenant_id = b.tenant_id AND p.id = b.product_id
             """;
 
     private final JdbcClient jdbc;
@@ -32,12 +39,12 @@ public class ImportBatchRepository {
     public void insert(ImportBatchRow row) {
         jdbc.sql("""
                         INSERT INTO import_batch (id, tenant_id, task_id, name, upload_id, kind, parent_batch_id,
-                            product_code, source_filename, source_sha256, source_type, sheet_name,
+                            product_id, source_filename, source_sha256, source_type, sheet_name,
                             header_row_index, trade_start_col, trade_end_col, layout_json, column_mapping,
                             schema_hash, status, total_rows, invalid_rows, note, favorite, pinned, tags,
                             created_by, created_at, updated_at, deleted_at)
                         VALUES (:id, :tenantId, :taskId, :name, :uploadId, :kind, :parentBatchId,
-                            :productCode, :sourceFilename, :sourceSha256, :sourceType, :sheetName,
+                            :productId, :sourceFilename, :sourceSha256, :sourceType, :sheetName,
                             :headerRowIndex, :tradeStartCol, :tradeEndCol, :layoutJson, :columnMapping,
                             :schemaHash, :status, :totalRows, :invalidRows, :note, :favorite, :pinned, :tags,
                             :createdBy, :createdAt, :updatedAt, :deletedAt)
@@ -49,7 +56,7 @@ public class ImportBatchRepository {
                 .param("uploadId", row.uploadId())
                 .param("kind", row.kind())
                 .param("parentBatchId", row.parentBatchId())
-                .param("productCode", row.productCode())
+                .param("productId", row.productId())
                 .param("sourceFilename", row.sourceFilename())
                 .param("sourceSha256", row.sourceSha256())
                 .param("sourceType", row.sourceType())
@@ -101,15 +108,16 @@ public class ImportBatchRepository {
     }
 
     public Optional<ImportBatchRow> find(String tenantId, String id) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM import_batch WHERE tenant_id = :tenantId AND id = :id")
+        return jdbc.sql("SELECT " + COLUMNS + FROM
+                        + " WHERE b.tenant_id = :tenantId AND b.id = :id")
                 .param("tenantId", tenantId).param("id", id)
                 .query(this::map).optional();
     }
 
     public List<ImportBatchRow> listByTask(String tenantId, String taskId) {
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM import_batch WHERE tenant_id = :tenantId AND task_id = :taskId
-                           AND status <> 'DELETED' ORDER BY created_at, sheet_name
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE b.tenant_id = :tenantId AND b.task_id = :taskId
+                           AND b.status <> 'DELETED' ORDER BY b.created_at, b.sheet_name
                         """)
                 .param("tenantId", tenantId).param("taskId", taskId)
                 .query(this::map).list();
@@ -120,20 +128,20 @@ public class ImportBatchRepository {
         if (ids == null || ids.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM import_batch WHERE tenant_id = :tenantId AND id IN (:ids)
-                        """)
+        return jdbc.sql("SELECT " + COLUMNS + FROM
+                        + " WHERE b.tenant_id = :tenantId AND b.id IN (:ids)")
                 .param("tenantId", tenantId).param("ids", ids)
                 .query(this::map).list();
     }
 
-    /** Batches of several tasks at once, oldest first, used to resolve source file locations. */    public List<ImportBatchRow> listByTaskIds(String tenantId, List<String> taskIds) {
+    /** Batches of several tasks at once, oldest first, used to resolve source file locations. */
+    public List<ImportBatchRow> listByTaskIds(String tenantId, List<String> taskIds) {
         if (taskIds.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM import_batch WHERE tenant_id = :tenantId AND task_id IN (:taskIds)
-                           AND status <> 'DELETED' ORDER BY created_at, sheet_name
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE b.tenant_id = :tenantId AND b.task_id IN (:taskIds)
+                           AND b.status <> 'DELETED' ORDER BY b.created_at, b.sheet_name
                         """)
                 .param("tenantId", tenantId).param("taskIds", taskIds)
                 .query(this::map).list();
@@ -144,7 +152,7 @@ public class ImportBatchRepository {
         String where = whereClause(tenantId, filter, params, null);
         params.put("limit", filter.page().size());
         params.put("offset", filter.page().offset());
-        return jdbc.sql("SELECT " + COLUMNS + " FROM import_batch b " + where + orderBy(filter.sort())
+        return jdbc.sql("SELECT " + COLUMNS + FROM + where + orderBy(filter.sort())
                 + " LIMIT :limit OFFSET :offset")
                 .params(params).query(this::map).list();
     }
@@ -152,7 +160,7 @@ public class ImportBatchRepository {
     public long count(String tenantId, BatchFilter filter) {
         Map<String, Object> params = new LinkedHashMap<>();
         String where = whereClause(tenantId, filter, params, null);
-        return jdbc.sql("SELECT COUNT(*) FROM import_batch b " + where).params(params)
+        return jdbc.sql("SELECT COUNT(*) " + FROM + where).params(params)
                 .query(Long.class).single();
     }
 
@@ -161,7 +169,8 @@ public class ImportBatchRepository {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("tenantId", tenantId);
         params.put("limit", limit);
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM import_batch b WHERE b.tenant_id = :tenantId");
+        StringBuilder sql = new StringBuilder(
+                "SELECT " + COLUMNS + FROM + " WHERE b.tenant_id = :tenantId");
         if (!includeDeleted) {
             sql.append(" AND b.status <> 'DELETED'");
         }
@@ -174,9 +183,10 @@ public class ImportBatchRepository {
         Map<String, Object> params = new LinkedHashMap<>();
         // the facet is counted with every filter applied except its own dimension
         String where = whereClause(tenantId, filter, params, column);
+        String expression = "product".equals(column) ? "p.name" : "b." + column;
         Map<String, Long> counts = new LinkedHashMap<>();
-        jdbc.sql("SELECT " + column + " AS k, COUNT(*) AS c FROM import_batch b " + where
-                        + " GROUP BY " + column + " ORDER BY c DESC")
+        jdbc.sql("SELECT " + expression + " AS k, COUNT(*) AS c " + FROM + where
+                        + " GROUP BY " + expression + " ORDER BY c DESC")
                 .params(params)
                 .query(rs -> {
                     String key = rs.getString("k");
@@ -218,9 +228,9 @@ public class ImportBatchRepository {
             sql.append(" AND b.kind = :kind");
             params.put("kind", filter.kind().trim().toUpperCase(java.util.Locale.ROOT));
         }
-        if (!"product_code".equals(skipColumn) && filter.product() != null && !filter.product().isBlank()) {
-            sql.append(" AND b.product_code = :product");
-            params.put("product", filter.product().trim().toUpperCase(java.util.Locale.ROOT));
+        if (!"product".equals(skipColumn) && filter.product() != null && !filter.product().isBlank()) {
+            sql.append(" AND (LOWER(p.name) = LOWER(:product) OR b.product_id = :product)");
+            params.put("product", filter.product().trim());
         }
         if (!"tags".equals(skipColumn) && filter.tag() != null && !filter.tag().isBlank()) {
             sql.append(" AND LOWER(b.tags) LIKE :tag");
@@ -246,7 +256,7 @@ public class ImportBatchRepository {
             sql.append(" AND (LOWER(b.name) LIKE :query")
                     .append(" OR LOWER(b.source_filename) LIKE :query OR LOWER(b.sheet_name) LIKE :query")
                     .append(" OR LOWER(b.note) LIKE :query OR LOWER(b.tags) LIKE :query")
-                    .append(" OR LOWER(b.product_code) LIKE :query OR LOWER(b.id) LIKE :query)");
+                    .append(" OR LOWER(p.name) LIKE :query OR LOWER(b.id) LIKE :query)");
             params.put("query", "%" + filter.query().trim().toLowerCase(java.util.Locale.ROOT) + "%");
         }
         return sql.toString();
@@ -267,7 +277,7 @@ public class ImportBatchRepository {
             case "name" -> " ORDER BY b.pinned DESC, LOWER(b.source_filename)" + direction + ", b.created_at DESC";
             case "rows" -> " ORDER BY b.pinned DESC, b.total_rows" + direction + ", b.created_at DESC";
             case "invalid" -> " ORDER BY b.pinned DESC, b.invalid_rows" + direction + ", b.created_at DESC";
-            case "product" -> " ORDER BY b.pinned DESC, LOWER(b.product_code)" + direction + ", b.created_at DESC";
+            case "product" -> " ORDER BY b.pinned DESC, LOWER(p.name)" + direction + ", b.created_at DESC";
             default -> " ORDER BY b.pinned DESC, b.created_at" + direction + ", b.id";
         };
     }
@@ -327,9 +337,9 @@ public class ImportBatchRepository {
      * @return the batches in creation order
      */
     public List<ImportBatchRow> listByTaskForPurge(String tenantId, String taskId) {
-        return jdbc.sql("SELECT " + COLUMNS + """
-                         FROM import_batch WHERE tenant_id = :tenantId AND task_id = :taskId
-                         ORDER BY created_at, sheet_name
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE b.tenant_id = :tenantId AND b.task_id = :taskId
+                         ORDER BY b.created_at, b.sheet_name
                         """)
                 .param("tenantId", tenantId).param("taskId", taskId)
                 .query(this::map).list();
@@ -358,12 +368,12 @@ public class ImportBatchRepository {
     }
 
     /** Active batches of one product; deleted batches no longer block a product delete. */
-    public long countByProduct(String tenantId, String productCode) {
+    public long countByProduct(String tenantId, String productId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM import_batch
-                        WHERE tenant_id = :tenantId AND product_code = :productCode AND status <> 'DELETED'
+                        WHERE tenant_id = :tenantId AND product_id = :productId AND status <> 'DELETED'
                         """)
-                .param("tenantId", tenantId).param("productCode", productCode).query(Long.class).single();
+                .param("tenantId", tenantId).param("productId", productId).query(Long.class).single();
     }
 
 
@@ -376,7 +386,8 @@ public class ImportBatchRepository {
                 rs.getString("upload_id"),
                 rs.getString("kind"),
                 rs.getString("parent_batch_id"),
-                rs.getString("product_code"),
+                rs.getString("product_id"),
+                rs.getString("product_name"),
                 rs.getString("source_filename"),
                 rs.getString("source_sha256"),
                 rs.getString("source_type"),

@@ -105,7 +105,7 @@ class CaseEditTest extends AbstractIntegrationTest {
         String uploadId = upload.json().get("uploadId").asString();
         var importResponse = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(importResponse.ok()).as(importResponse.body()).isTrue();
         return importResponse.json().get("batches").get(0).get("batchId").asString();
     }

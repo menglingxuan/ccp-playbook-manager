@@ -68,7 +68,7 @@ public final class SheetAnalyzer {
             int sampleLimit) {
         LayoutResolution resolution = resolveLayout(schema, table, options);
         if (resolution.layout().isEmpty()) {
-            return new SheetPreview(schema.code(), false, resolution.issues(), null, List.of(),
+            return new SheetPreview(schema.id(), false, resolution.issues(), null, List.of(),
                     new PreviewStats(0, 0, 0, 0));
         }
         SheetLayout layout = resolution.layout().get();
@@ -99,7 +99,7 @@ public final class SheetAnalyzer {
                 : countNonEmptyRows(table, layout.dataStartRow(), lastRow);
         PreviewStats stats = new PreviewStats(dataRows, layout.mappedTradeColumnCount(),
                 layout.managedColumnCount(), sampleInvalid);
-        return new SheetPreview(schema.code(), resolution.valid(), resolution.issues(), layout, samples, stats);
+        return new SheetPreview(schema.id(), resolution.valid(), resolution.issues(), layout, samples, stats);
     }
 
     public static SheetAnalysis analyze(ProductSchema schema, RawTable table, PreviewOptions options,

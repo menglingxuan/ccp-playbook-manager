@@ -130,7 +130,7 @@ public class RecordIdentityBackfill implements ApplicationRunner {
 
     /** Rewrites both ids of one row when they differ; returns 1 when the row was touched. */
     private int refresh(TestCaseRecord row) {
-        Optional<ProductSchema> schema = products.find(row.tenantId(), row.productCode());
+        Optional<ProductSchema> schema = products.find(row.tenantId(), row.productId());
         if (schema.isEmpty()) {
             return 0;
         }

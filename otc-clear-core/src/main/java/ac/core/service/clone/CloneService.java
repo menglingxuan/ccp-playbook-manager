@@ -77,7 +77,7 @@ public class CloneService {
                                         row.data().get(plan.schema().uniqueField().key())),
                         row.originalRecordId()))
                 .toList();
-        return new ClonePreview(plan.schema().code(), plan.sourceCount(), request.copies(),
+        return new ClonePreview(plan.schema().id(), plan.sourceCount(), request.copies(),
                 plan.rows().size(), sample, plan.conflicts());
     }
 
@@ -97,7 +97,8 @@ public class CloneService {
                 .orElse(null);
         ImportBatchRow batch = new ImportBatchRow(batchId, tenantId, taskId,
                 batchRepository.nextDefaultName(tenantId, taskId), null, "CLONE", plan.parentBatchId(),
-                plan.schema().code(), "clone-" + plan.schema().code(), null, "CLONE", null, 0, 0, 0, null, null,
+                plan.schema().id(), plan.schema().name(), "clone-" + plan.schema().name(), null, "CLONE",
+                null, 0, 0, 0, null, null,
                 plan.schema().schemaHash(), "ACTIVE", plan.rows().size(), 0, request.note(), false, false, null,
                 "system", now, now, null);
         batchRepository.insert(batch);
@@ -108,7 +109,8 @@ public class CloneService {
         for (PlannedRow row : plan.rows()) {
             rowNo++;
             TestCaseRecord source = row.source();
-            records.add(new TestCaseRecord(Ids.newId(), tenantId, batchId, plan.schema().code(), "CLONE",
+            records.add(new TestCaseRecord(Ids.newId(), tenantId, batchId, plan.schema().id(),
+                plan.schema().name(), "CLONE",
                     rowNo, source.sourceRow(), row.testCaseId(), TestCaseIdSource.CLONE.name(),
                     row.originalRecordId(), row.businessRecordId(), row.coreBusinessRecordId(), row.keyValue(),
                     codec.dataJson(plan.schema(), row.data()),
@@ -137,15 +139,15 @@ public class CloneService {
         }
 
         List<TestCaseRecord> sources = caseService.requireAll(tenantId, request.caseIds());
-        Set<String> productCodes = new LinkedHashSet<>();
-        sources.forEach(source -> productCodes.add(source.productCode()));
-        if (productCodes.size() != 1) {
+        Set<String> productIds = new LinkedHashSet<>();
+        sources.forEach(source -> productIds.add(source.productId()));
+        if (productIds.size() != 1) {
             throw ApiException.invalid("Selected cases must belong to the same product");
         }
-        ProductSchema schema = products.require(tenantId, productCodes.iterator().next());
+        ProductSchema schema = products.require(tenantId, productIds.iterator().next());
         FieldDef keyField = schema.uniqueField();
         if (keyField == null) {
-            throw ApiException.invalid("Product " + schema.code() + " has no unique field to rewrite");
+            throw ApiException.invalid("Product " + schema.name() + " has no unique field to rewrite");
         }
 
         String template = resolveTemplate(request.template(), keyField);
@@ -199,7 +201,7 @@ public class CloneService {
         }
 
         List<String> conflicts = new ArrayList<>();
-        List<String> existing = caseRepository.existingKeys(tenantId, schema.code(), plannedKeys);
+        List<String> existing = caseRepository.existingKeys(tenantId, schema.id(), plannedKeys);
         existing.stream().limit(20).forEach(key -> conflicts.add("Trade id '" + key + "' already exists"));
         if (plannedKeys.size() < rows.size()) {
             Set<String> seen = new HashSet<>();

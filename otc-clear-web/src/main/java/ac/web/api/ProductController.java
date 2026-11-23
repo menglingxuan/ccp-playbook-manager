@@ -27,8 +27,8 @@ public class ProductController {
         return products.all(tenantProvider.tenantId()).stream().map(ProductView::of).toList();
     }
 
-    @GetMapping("/{code}")
-    public ProductView detail(@PathVariable String code) {
-        return ProductView.of(products.require(tenantProvider.tenantId(), code));
+    @GetMapping("/{id}")
+    public ProductView detail(@PathVariable String id) {
+        return ProductView.of(products.require(tenantProvider.tenantId(), id));
     }
 }

@@ -159,7 +159,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
 
         JsonNode preview = api.post("/api/uploads/" + upload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", product))).json();
+                api.toJson(Map.of("sheetIndex", 0, "productId", product))).json();
         JsonNode rows = preview.get("preview").get("sampleRows");
         assertThat(rows).hasSize(2);
         List<String> warnFields = new ArrayList<>();
@@ -317,11 +317,12 @@ class FieldValidationTest extends AbstractIntegrationTest {
         addField(baseId, "convMethod", "Conv Method", "CONV_METHOD", "BUSINESS", false);
 
         String product = "SEVBASE_" + suffix;
-        var created = api.post("/api/catalog/base-products/" + baseId + "/products", api.toJson(Map.of(
-                "code", product, "name", product)));
+        var created = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", product)));
         assertThat(created.ok()).as(created.body()).isTrue();
+        String productId = created.json().get("id").asString();
 
-        String batchId = importCsv(product, "enum_" + suffix, "_TestCaseId,_Remarks,Trade ID,Conv Method\n"
+        String batchId = importCsv(productId, "enum_" + suffix, "_TestCaseId,_Remarks,Trade ID,Conv Method\n"
                 + "TC-1,,TD-1,Modified Following\n");
         JsonNode result = api.get("/api/batches/" + batchId + "/validation").json();
         assertThat(texts(result.get("unruledFields"))).doesNotContain("Conv Method");
@@ -515,7 +516,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(), "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         assertThat(imported.json().get("batches").size()).as(imported.body()).isPositive();
         return imported.json().get("batches").get(0).get("batchId").asString();

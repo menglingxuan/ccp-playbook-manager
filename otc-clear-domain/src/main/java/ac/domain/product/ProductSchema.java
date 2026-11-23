@@ -14,7 +14,7 @@ import java.util.Set;
 /**
  * Resolved product schema: ordered fields plus lookup helpers.
  *
- * @param code        product code, unique within the tenant
+ * @param id          product id, the identity of the definition inside the tenant
  * @param name        display name
  * @param description free form description shown in the UI
  * @param strictMatch when true, imports must match the business field order exactly
@@ -24,7 +24,7 @@ import java.util.Set;
  * @param schemaHash  deterministic fingerprint of the definition
  */
 public record ProductSchema(
-        String code,
+        String id,
         String name,
         String description,
         boolean strictMatch,
@@ -44,9 +44,9 @@ public record ProductSchema(
      *
      * @throws IllegalStateException when keys or the business key field are invalid
      */
-    public static ProductSchema assemble(String code, String name, String description,
+    public static ProductSchema assemble(String id, String name, String description,
             List<FieldDef> rawFields) {
-        return assemble(code, name, description, false, rawFields);
+        return assemble(id, name, description, false, rawFields);
     }
 
     /**
@@ -54,10 +54,10 @@ public record ProductSchema(
      *
      * @throws IllegalStateException when keys or the business key field are invalid
      */
-    public static ProductSchema assemble(String code, String name, String description, boolean strictMatch,
+    public static ProductSchema assemble(String id, String name, String description, boolean strictMatch,
             List<FieldDef> rawFields) {
-        if (code == null || code.isBlank()) {
-            throw new IllegalStateException("Product code is required");
+        if (id == null || id.isBlank()) {
+            throw new IllegalStateException("Product id is required");
         }
         List<FieldDef> sorted = new ArrayList<>(rawFields == null ? List.of() : rawFields);
         sorted.sort(Comparator.comparingInt(FieldDef::order));
@@ -69,7 +69,7 @@ public record ProductSchema(
 
         for (FieldDef field : sorted) {
             if (!keys.add(field.key())) {
-                throw new IllegalStateException("Duplicate field key '" + field.key() + "' in " + code);
+                throw new IllegalStateException("Duplicate field key '" + field.key() + "' in " + id);
             }
             int occurrence = headerCounts.merge(ColumnNames.key(field.header()), 1, Integer::sum);
 
@@ -79,10 +79,10 @@ public record ProductSchema(
 
             if (def.isKey()) {
                 if (uniqueField != null) {
-                    throw new IllegalStateException("Product " + code + " declares more than one key field");
+                    throw new IllegalStateException("Product " + id + " declares more than one key field");
                 }
                 if (def.type() != FieldType.TEXT) {
-                    throw new IllegalStateException("Key field '" + def.key() + "' must be TEXT in " + code);
+                    throw new IllegalStateException("Key field '" + def.key() + "' must be TEXT in " + id);
                 }
                 uniqueField = def;
             }
@@ -93,14 +93,14 @@ public record ProductSchema(
         for (FieldDef def : resolved) {
             byKey.put(def.key(), def);
         }
-        return new ProductSchema(code, name, description, strictMatch, resolved, byKey, uniqueField,
-                Hashing.sha256Hex(canonicalForm(code, name, strictMatch, resolved)));
+        return new ProductSchema(id, name, description, strictMatch, resolved, byKey, uniqueField,
+                Hashing.sha256Hex(canonicalForm(id, name, strictMatch, resolved)));
     }
 
-    private static String canonicalForm(String code, String name, boolean strictMatch,
+    private static String canonicalForm(String id, String name, boolean strictMatch,
             List<FieldDef> fields) {
         StringBuilder sb = new StringBuilder();
-        sb.append(code).append('|').append(name).append('|').append(strictMatch).append('\n');
+        sb.append(id).append('|').append(name).append('|').append(strictMatch).append('\n');
         for (FieldDef field : fields) {
             sb.append(field.key()).append('|')
                     .append(field.order()).append('|')
@@ -126,7 +126,7 @@ public record ProductSchema(
     public FieldDef requireField(String key) {
         FieldDef def = byKey.get(key);
         if (def == null) {
-            throw new IllegalArgumentException("Unknown field '" + key + "' for product " + code);
+            throw new IllegalArgumentException("Unknown field '" + key + "' for product " + id);
         }
         return def;
     }

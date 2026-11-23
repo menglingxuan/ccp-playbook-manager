@@ -40,13 +40,13 @@ public class CaseCompareService {
      * @param keyValue    value of the unique key field, {@code null} when the product has none
      * @param batchId     owning batch
      * @param batchName   owning batch name
-     * @param productCode product code
+     * @param productId   product id
      * @param productName product display name
      * @param rowNo       row number inside the batch
      * @param sourceRow   row number inside the source sheet, {@code null} for cloned rows
      */
     public record Side(String caseId, String testCaseId, String keyValue, String batchId, String batchName,
-            String productCode, String productName, int rowNo, Integer sourceRow) {
+            String productId, String productName, int rowNo, Integer sourceRow) {
     }
 
     /**
@@ -119,8 +119,8 @@ public class CaseCompareService {
         }
         TestCaseRecord left = require(tenantId, leftCaseId);
         TestCaseRecord right = require(tenantId, rightCaseId);
-        ProductSchema leftSchema = products.require(tenantId, left.productCode());
-        ProductSchema rightSchema = products.require(tenantId, right.productCode());
+        ProductSchema leftSchema = products.require(tenantId, left.productId());
+        ProductSchema rightSchema = products.require(tenantId, right.productId());
 
         Map<String, Object> leftData = json.toMapOrEmpty(left.dataJson());
         Map<String, Object> rightData = json.toMapOrEmpty(right.dataJson());
@@ -178,7 +178,7 @@ public class CaseCompareService {
                 .map(ImportBatchRow::name)
                 .orElse(record.batchId());
         return new Side(record.id(), record.testCaseId(), record.keyValue(), record.batchId(), batchName,
-                record.productCode(), schema.name(), record.rowNo(), record.sourceRow());
+                record.productId(), schema.name(), record.rowNo(), record.sourceRow());
     }
 
     /** Union of both trade field lists, left order first, right-only fields appended. */

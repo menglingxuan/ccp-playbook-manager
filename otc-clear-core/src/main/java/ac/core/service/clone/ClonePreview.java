@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * Result of planning a clone run.
  *
- * @param productCode product code
+ * @param productId   product id
  * @param sourceCount number of source cases
  * @param copies      copies per source case
  * @param totalRows   planned total rows
@@ -13,7 +13,7 @@ import java.util.List;
  * @param conflicts   duplicate keys that block the clone
  */
 public record ClonePreview(
-        String productCode,
+        String productId,
         int sourceCount,
         int copies,
         int totalRows,

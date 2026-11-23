@@ -50,7 +50,7 @@ class PageRenderTest extends AbstractIntegrationTest {
 
     @Test
     void productApiMarksDuplicateHeaders() {
-        var response = api.get("/api/products/IRS");
+        var response = api.get("/api/products/" + productId("MW", "IRS", "IRS Standard"));
         assertThat(response.ok()).isTrue();
         String body = response.body();
         assertThat(body).contains("\"header\":\"Rate\"");

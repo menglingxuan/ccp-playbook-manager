@@ -202,8 +202,9 @@ function renderProductRows() {
   host.innerHTML = base.products
     .map((product) => `
       <tr data-product="${product.id}">
-        <td class="mono">${ui.escapeHtml(product.code)}</td>
         <td>${ui.escapeHtml(product.name)}</td>
+        <td>${product.nickName ? ui.escapeHtml(product.nickName)
+    : '<span class="muted">—</span>'}</td>
         <td class="num">${product.fieldCount}</td>
         <td class="num">${product.caseCount}</td>
         <td>${product.definitionValid
@@ -739,11 +740,12 @@ function openProductCreator() {
   const modal = ui.openModal(t('products.btn.newProduct'), `
     <div class="hint" style="margin-bottom:10px">${ui.escapeHtml(base.baseProduct.name)}</div>
     <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('products.form.productCode'))}</label>
-        <input id="prCode" type="text" placeholder="IRS_SIMPLE"></div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
+      <div class="field"><label>${ui.escapeHtml(t('common.name'))}</label>
         <input id="prName" type="text">
         <div class="hint">${ui.escapeHtml(t('products.form.productNameHint'))}</div></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="prNick" type="text">
+        <div class="hint">${ui.escapeHtml(t('products.form.productNickNameHint'))}</div></div>
     </div>
     <div class="field"><label>${ui.escapeHtml(t('products.form.description'))}</label>
       <input id="prDesc" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}">
@@ -754,21 +756,20 @@ function openProductCreator() {
 
   modal.root.querySelector('#prCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#prSave').addEventListener('click', async () => {
-    const code = modal.root.querySelector('#prCode').value.trim().toUpperCase();
     const name = modal.root.querySelector('#prName').value.trim();
-    if (!code) {
-      ui.toast(t('products.toast.codeRequired'), 'error');
+    if (!name) {
+      ui.toast(t('products.toast.productNameRequired'), 'error');
       return;
     }
     try {
       const created = await api.post(`/api/catalog/base-products/${base.baseProduct.id}/products`, {
-        code,
-        name: name || code,
+        name,
+        nickName: modal.root.querySelector('#prNick').value.trim() || null,
         description: modal.root.querySelector('#prDesc').value.trim() || null,
         excludedFieldKeys: [],
       });
       modal.close();
-      ui.toast(t('products.toast.productCreated', created.code), 'ok');
+      ui.toast(t('products.toast.productCreated', created.name), 'ok');
       await refreshBaseKeepingLock(base.baseProduct.id);
     } catch (error) {
       ui.showError(error);
@@ -777,11 +778,14 @@ function openProductCreator() {
 }
 
 function openProductEditor(product) {
-  const modal = ui.openModal(`${t('common.edit')} · ${product.code}`, `
+  const modal = ui.openModal(`${t('common.edit')} · ${product.name}`, `
     <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
+      <div class="field"><label>${ui.escapeHtml(t('common.name'))}</label>
         <input id="peName" type="text" value="${ui.escapeHtml(product.name)}">
         <div class="hint">${ui.escapeHtml(t('products.form.productNameHint'))}</div></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="peNick" type="text" value="${ui.escapeHtml(product.nickName || '')}">
+        <div class="hint">${ui.escapeHtml(t('products.form.productNickNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.strict'))}</label>
         <label class="switch ${product.strictMatch ? 'on' : ''}">
           <input type="checkbox" id="peStrict" ${product.strictMatch ? 'checked' : ''}>
@@ -807,6 +811,7 @@ function openProductEditor(product) {
     try {
       await api.patch(`/api/catalog/products/${product.id}`, {
         name: modal.root.querySelector('#peName').value.trim(),
+        nickName: modal.root.querySelector('#peNick').value.trim() || null,
         description: modal.root.querySelector('#peDesc').value.trim() || null,
         strictMatch: strictInput.checked,
       });
@@ -820,7 +825,7 @@ function openProductEditor(product) {
 }
 
 async function deleteProduct(product) {
-  if (!window.confirm(t('products.confirm.deleteProduct', product.code))) {
+  if (!window.confirm(t('products.confirm.deleteProduct', product.name))) {
     return;
   }
   try {
@@ -879,7 +884,8 @@ function renderDrawer(detail) {
     <div class="drawer wide" role="dialog" aria-modal="true">
       <div class="drawer-head">
         <div class="panel-title-block">
-          <h3>${ui.escapeHtml(product.code)} · ${ui.escapeHtml(product.name)}</h3>
+          <h3>${ui.escapeHtml(product.name)}${
+  product.nickName ? ` · ${ui.escapeHtml(product.nickName)}` : ''}</h3>
           <div class="panel-sub">${ui.escapeHtml(t('common.fields'))} ${product.fieldCount}
             · ${ui.escapeHtml(t('common.cases'))} ${product.caseCount}${
   product.definitionValid ? '' : ` · <span class="badge fail">${ui.escapeHtml(
@@ -1110,14 +1116,14 @@ const SEARCH_GROUPS = ['BASE_PRODUCT', 'PRODUCT', 'BASE_FIELD', 'PRODUCT_FIELD']
 
 function searchRow(hit, query) {
   const platform = `<span class="chip muted">${ui.escapeHtml(hit.platformCode)}</span>`;
-  const base = `<span class="mono">${ui.escapeHtml(hit.baseProductCode)}</span>`;
+  const base = `<span class="mono">${ui.escapeHtml(hit.baseProductName || '')}</span>`;
   const isField = hit.kind === 'BASE_FIELD' || hit.kind === 'PRODUCT_FIELD';
   const productPart = hit.kind === 'PRODUCT' || hit.kind === 'PRODUCT_FIELD'
-    ? `<span class="muted">›</span><span class="mono">${ui.escapeHtml(hit.productCode || '')}</span>`
+    ? `<span class="muted">›</span><span class="mono">${ui.escapeHtml(hit.productName || '')}</span>`
     : '';
   const title = isField
     ? ui.highlight(ui.escapeHtml(hit.header || ''), query)
-    : ui.highlight(ui.escapeHtml(hit.baseProductName || hit.baseProductCode), query);
+    : ui.highlight(ui.escapeHtml(hit.productName || hit.baseProductName), query);
   const matchBadge = `<span class="chip warn">${ui.escapeHtml(t(`search.match.${hit.matchedIn}`))}</span>`;
   const tagBadges = (hit.tags || [])
     .map((tag) => {

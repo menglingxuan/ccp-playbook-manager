@@ -57,7 +57,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private static final String STANDARD_NAME = "Standard";
 
     /** Deliberately invalid starter product used to exercise the definition validation. */
-    private static final String DRAFT_PRODUCT_CODE = "IRS_DUP_DRAFT";
+    /** Name of the invalid starter product. */
+    private static final String DRAFT_PRODUCT_NAME = "IRS Duplicate Draft";
 
     /** System managed columns every starter product declares, mirroring the CCSIRS template. */
     private static final List<SeedField> SYSTEM_MANAGED_FIELDS = List.of(
@@ -542,8 +543,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                 }
             }
             if (strict != product.strictMatch()) {
-                productRepository.update(product.id(), product.name(), product.description(), strict,
-                        time.nowUtc());
+                productRepository.update(product.id(), product.name(), product.nickName(),
+                        product.description(), strict, time.nowUtc());
             }
             refreshSchemaHash(tenantId, product);
         }
@@ -554,11 +555,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private void ensureDraftProduct(String tenantId) {
         baseRepository.findByName(tenantId, PlatformCode.MW.name(), BaseProductCode.IRS.displayName())
                 .ifPresent(base -> {
-                    if (productRepository.findByCode(tenantId, DRAFT_PRODUCT_CODE).isPresent()) {
+                    if (productRepository.findByName(tenantId, base.id(), DRAFT_PRODUCT_NAME).isPresent()) {
                         return;
                     }
                     insertDraftProduct(tenantId, base);
-                    log.info("Created invalid starter product {}", DRAFT_PRODUCT_CODE);
+                    log.info("Created invalid starter product {}", DRAFT_PRODUCT_NAME);
                 });
     }
 
@@ -798,15 +799,16 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         for (BaseProductRow base : mwBases) {
             switch (base.name()) {
                 case "Interest Rate Swap" -> {
-                    insertProduct(tenantId, base, "IRS", "IRS Standard", "Full IRS field set", Set.of());
-                    insertProduct(tenantId, base, "IRS_SIMPLE", "IRS Simple",
+                    insertProduct(tenantId, base, "IRS Standard", "Full IRS field set", Set.of());
+                    insertProduct(tenantId, base, "IRS Simple",
                             "Derived from IRS, drops reporting and portfolio fields",
                             Set.of("upi", "reportingParty", "portfolio", "usPerson", "novationDate",
                                     "counterparty"));
                     insertDraftProduct(tenantId, base);
                 }
-                case "Overnight Index Swap" -> insertProduct(tenantId, base, "OIS", "OIS Standard", "Full OIS field set", Set.of());
-                case "Cross Currency Swap" -> insertProduct(tenantId, base, "CCSIRS", "CCSIRS Standard",
+                case "Overnight Index Swap" ->
+                        insertProduct(tenantId, base, "OIS Standard", "Full OIS field set", Set.of());
+                case "Cross Currency Swap" -> insertProduct(tenantId, base, "CCSIRS Standard",
                         "Full CCSIRS field set", Set.of());
                 default -> {
                     // no starter product for the remaining base products
@@ -835,17 +837,17 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         return baseRepository.findById(tenantId, row.id()).orElseThrow();
     }
 
-    private void insertProduct(String tenantId, BaseProductRow base, String code, String name,
+    private void insertProduct(String tenantId, BaseProductRow base, String name,
             String description, Set<String> excludedFieldKeys) {
         List<BaseFieldRow> source = selectProductFields(tenantId, base, excludedFieldKeys, name);
         boolean strict = name.contains(STANDARD_NAME) && hasDuplicateBaseColumns(source);
-        insertProductRow(tenantId, base, code, name, description, source, strict);
+        insertProductRow(tenantId, base, name, null, description, source, strict);
     }
 
     /** Starter product that keeps duplicated column names and therefore stays invalid on purpose. */
     private void insertDraftProduct(String tenantId, BaseProductRow base) {
         List<BaseFieldRow> source = new ArrayList<>(baseRepository.listFields(tenantId, base.id()));
-        insertProductRow(tenantId, base, DRAFT_PRODUCT_CODE, "IRS Duplicate Draft",
+        insertProductRow(tenantId, base, DRAFT_PRODUCT_NAME, null,
                 "Non strict product that keeps duplicated column names, used to verify the invalid state",
                 source, false);
     }
@@ -873,11 +875,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         return selected;
     }
 
-    private void insertProductRow(String tenantId, BaseProductRow base, String code, String name,
+    private void insertProductRow(String tenantId, BaseProductRow base, String name, String nickName,
             String description, List<BaseFieldRow> fields, boolean strictMatch) {
         LocalDateTime now = time.nowUtc();
         ProductRow product = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
-                code, name, description, "ACTIVE", strictMatch, null, now, now);
+                name, nickName, description, "ACTIVE", strictMatch, null, now, now);
         productRepository.insert(product);
         int order = 0;
         for (BaseFieldRow field : fields) {

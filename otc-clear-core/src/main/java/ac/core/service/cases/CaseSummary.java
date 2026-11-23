@@ -7,7 +7,8 @@ import java.util.List;
  *
  * @param id                case id
  * @param batchId           owning batch
- * @param productCode       product code
+ * @param productId         product id
+ * @param productName       product name
  * @param origin            {@code IMPORT}, {@code CLONE} or {@code EXTERNAL_OUTPUT}
  * @param rowNo             position inside the batch
  * @param testCaseId        test case id
@@ -22,7 +23,8 @@ import java.util.List;
 public record CaseSummary(
         String id,
         String batchId,
-        String productCode,
+        String productId,
+        String productName,
         String origin,
         int rowNo,
         String testCaseId,

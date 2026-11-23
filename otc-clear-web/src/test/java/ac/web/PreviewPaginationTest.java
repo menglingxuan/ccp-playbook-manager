@@ -42,7 +42,7 @@ class PreviewPaginationTest extends AbstractIntegrationTest {
     private JsonNode pageRows(String uploadId, int sheetIndex, String productCode, int limit, int offset) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sheetIndex", sheetIndex);
-        body.put("productCode", productCode);
+        body.put("productId", productCode);
         body.put("sampleLimit", limit);
         body.put("sampleOffset", offset);
         var response = api.post("/api/uploads/" + uploadId + "/preview/rows", api.toJson(body));

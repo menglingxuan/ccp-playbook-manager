@@ -18,7 +18,8 @@ import java.util.Map;
 public record CaseDetail(
         String id,
         String batchId,
-        String productCode,
+        String productId,
+        String productName,
         String origin,
         int rowNo,
         Integer sourceRow,

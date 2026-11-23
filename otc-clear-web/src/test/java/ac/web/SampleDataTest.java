@@ -43,10 +43,10 @@ class SampleDataTest extends AbstractIntegrationTest {
         assertThat(wideIndex).as("IRS_Wide sheet must exist").isGreaterThanOrEqualTo(0);
 
         var preview = api.post("/api/uploads/" + upload.json().get("uploadId").asString() + "/preview",
-                api.toJson(java.util.Map.of("sheetIndex", wideIndex, "productCode", productCode)));
+                api.toJson(java.util.Map.of("sheetIndex", wideIndex, "productId", productCode)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode body = preview.json();
-        assertThat(body.get("productCode").asString()).isEqualTo(productCode);
+        assertThat(body.get("productName").asString()).isEqualTo(productName(productCode));
 
         JsonNode sheetPreview = body.get("preview");
         assertThat(sheetPreview.get("valid").asBoolean()).isTrue();
@@ -72,7 +72,7 @@ class SampleDataTest extends AbstractIntegrationTest {
         var imported = api.post("/api/imports", api.toJson(java.util.Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(java.util.Map.of("sheetIndex", wideIndex, "productCode", productCode)))));
+                "sheets", List.of(java.util.Map.of("sheetIndex", wideIndex, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         assertThat(imported.json().get("status").asString()).isEqualTo("SUCCEEDED");
         assertThat(imported.json().get("totalRows").asInt())
@@ -101,7 +101,7 @@ class SampleDataTest extends AbstractIntegrationTest {
         assertThat(sheetIndex).as("IRS.Standard sheet must exist").isGreaterThanOrEqualTo(0);
 
         var preview = api.post("/api/uploads/" + upload.json().get("uploadId").asString() + "/preview",
-                api.toJson(java.util.Map.of("sheetIndex", sheetIndex, "productCode", productCode)));
+                api.toJson(java.util.Map.of("sheetIndex", sheetIndex, "productId", productCode)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode sheetPreview = preview.json().get("preview");
         assertThat(sheetPreview.get("valid").asBoolean()).as(preview.body()).isTrue();
@@ -131,7 +131,7 @@ class SampleDataTest extends AbstractIntegrationTest {
                 api.toJson(java.util.Map.of("sheetIndex", 0)));
         assertThat(preview.ok()).as(preview.body()).isTrue();
         JsonNode body = preview.json();
-        assertThat(body.get("productCode").asString()).isEqualTo("CCSIRS");
+        assertThat(body.get("productName").asString()).isEqualTo("CCSIRS Standard");
 
         JsonNode sheetPreview = body.get("preview");
         assertThat(sheetPreview.get("valid").asBoolean()).isTrue();
@@ -153,7 +153,8 @@ class SampleDataTest extends AbstractIntegrationTest {
         var imported = api.post("/api/imports", api.toJson(java.util.Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(java.util.Map.of("sheetIndex", 0, "productCode", "CCSIRS")))));
+                "sheets", List.of(java.util.Map.of("sheetIndex", 0, "productId",
+                        productId("MW", "CCSIRS", "CCSIRS Standard"))))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         assertThat(imported.json().get("status").asString()).as(imported.body()).isEqualTo("SUCCEEDED");
         assertThat(imported.json().get("totalRows").asInt())

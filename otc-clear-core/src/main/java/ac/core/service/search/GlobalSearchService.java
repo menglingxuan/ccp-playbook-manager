@@ -75,7 +75,8 @@ public class GlobalSearchService {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("batchId", hit.batchId());
             view.put("taskId", hit.taskId());
-            view.put("productCode", hit.productCode());
+            view.put("productId", hit.productId());
+            view.put("productName", hit.productName());
             view.put("sourceFilename", hit.sourceFilename());
             view.put("sheetName", hit.sheetName());
             view.put("note", hit.note());
@@ -89,7 +90,8 @@ public class GlobalSearchService {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("caseId", hit.caseId());
             view.put("batchId", hit.batchId());
-            view.put("productCode", hit.productCode());
+            view.put("productId", hit.productId());
+            view.put("productName", hit.productName());
             view.put("rowNo", hit.rowNo());
             view.put("testCaseId", hit.testCaseId());
             view.put("keyValue", hit.keyValue());

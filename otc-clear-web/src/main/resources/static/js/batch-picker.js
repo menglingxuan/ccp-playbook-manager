@@ -40,7 +40,7 @@ export function createBatchPicker(host, options = {}) {
   let resolveToken = 0;
 
   const label = (item) => `${item.name || 'Untitled'} (${item.id})`;
-  const productOf = (item) => item.productName || item.productCode || '';
+  const productOf = (item) => item.productName || '';
   const taskOf = (item) => taskNames.get(item.taskId) || '其它任务';
   const matched = (item, query) => [item.name, item.id, productOf(item), taskOf(item)]
     .some((text) => (text || '').toLowerCase().includes(query));

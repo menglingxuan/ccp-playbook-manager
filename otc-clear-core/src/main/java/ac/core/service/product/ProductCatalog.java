@@ -8,7 +8,6 @@ import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,25 +44,25 @@ public class ProductCatalog {
         return List.copyOf(schemas);
     }
 
-    public Optional<ProductSchema> find(String tenantId, String code) {
-        if (code == null || code.isBlank()) {
+    public Optional<ProductSchema> find(String tenantId, String productId) {
+        if (productId == null || productId.isBlank()) {
             return Optional.empty();
         }
-        String key = cacheKey(tenantId, code);
+        String key = cacheKey(tenantId, productId.trim());
         ProductSchema cached = cache.get(key);
         if (cached != null) {
             return Optional.of(cached);
         }
-        return products.findByCode(tenantId, code.trim().toUpperCase(Locale.ROOT))
+        return products.findById(tenantId, productId.trim())
                 .map(row -> schemaOf(tenantId, row, metaLookup.load(tenantId)));
     }
 
-    public ProductSchema require(String tenantId, String code) {
-        if (code == null || code.isBlank()) {
-            throw ApiException.invalid("Product code is required");
+    public ProductSchema require(String tenantId, String productId) {
+        if (productId == null || productId.isBlank()) {
+            throw ApiException.invalid("Product id is required");
         }
-        return find(tenantId, code).orElseThrow(
-                () -> ApiException.notFound("Unknown product '" + code + "'"));
+        return find(tenantId, productId).orElseThrow(
+                () -> ApiException.notFound("Unknown product '" + productId + "'"));
     }
 
     /**
@@ -71,22 +70,22 @@ public class ProductCatalog {
      *
      * @throws ApiException {@code PRODUCT_DEFINITION_INVALID} when the definition cannot map columns
      */
-    public ProductSchema requireImportable(String tenantId, String code) {
-        ProductSchema schema = require(tenantId, code);
+    public ProductSchema requireImportable(String tenantId, String productId) {
+        ProductSchema schema = require(tenantId, productId);
         if (!schema.definitionValid()) {
             throw new ApiException(ErrorCode.PRODUCT_DEFINITION_INVALID,
-                    "Product '" + schema.code() + "' cannot be imported: the column name(s) "
+                    "Product '" + schema.name() + "' cannot be imported: the column name(s) "
                             + String.join(", ", schema.duplicateTradeHeaders())
                             + " are declared more than once while strict matching is off."
                             + " Remove the duplicated column or enable strict matching.",
-                    Map.of("productCode", schema.code(),
+                    Map.of("productId", schema.id(),
                             "duplicateHeaders", schema.duplicateTradeHeaders()));
         }
         return schema;
     }
 
-    public FieldDef requireField(String tenantId, String productCode, String fieldKey) {
-        return require(tenantId, productCode).requireField(fieldKey);
+    public FieldDef requireField(String tenantId, String productId, String fieldKey) {
+        return require(tenantId, productId).requireField(fieldKey);
     }
 
     public void invalidate(String tenantId) {
@@ -94,9 +93,9 @@ public class ProductCatalog {
         cache.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
-    public void invalidate(String tenantId, String code) {
-        if (code != null) {
-            cache.remove(cacheKey(tenantId, code));
+    public void invalidate(String tenantId, String productId) {
+        if (productId != null) {
+            cache.remove(cacheKey(tenantId, productId.trim()));
         }
     }
 
@@ -110,11 +109,11 @@ public class ProductCatalog {
 
     private ProductSchema schemaOf(String tenantId, ProductRepository.ProductRow row, MetaLookup.Lookup lookup) {
         ProductSchema schema = mapper.toSchema(row, products.listFields(tenantId, row.id()), lookup);
-        cache.put(cacheKey(tenantId, schema.code()), schema);
+        cache.put(cacheKey(tenantId, schema.id()), schema);
         return schema;
     }
 
-    private static String cacheKey(String tenantId, String code) {
-        return tenantId + "|" + code.trim().toUpperCase(Locale.ROOT);
+    private static String cacheKey(String tenantId, String productId) {
+        return tenantId + "|" + productId;
     }
 }

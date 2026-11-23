@@ -138,7 +138,7 @@ class PurgeCleanupTest extends AbstractIntegrationTest {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("uploadId", uploadId);
         body.put("force", false);
-        body.put("sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)));
+        body.put("sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
         if (taskName != null) {
             body.put("taskName", taskName);
         }
@@ -272,7 +272,7 @@ class PurgeCleanupTest extends AbstractIntegrationTest {
         // the same upload is imported into a second task, so its file has two owners
         var second = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", false, "taskName", "共享上传 " + suffix(),
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(second.ok()).as(second.body()).isTrue();
         String secondTaskId = second.json().get("taskId").asString();
         assertThat(uploadFileExists(uploadId)).isTrue();

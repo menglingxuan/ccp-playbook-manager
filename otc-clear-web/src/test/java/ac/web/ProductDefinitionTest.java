@@ -68,19 +68,19 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
 
         String productCode = "BWOIS_" + suffix;
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("code", productCode, "name", "BWOIS derived")));
+                api.toJson(Map.of("name", "BWOIS derived " + suffix)));
         assertThat(product.ok()).as(product.body()).isTrue();
         String productId = product.json().get("id").asString();
         assertThat(product.json().get("fieldCount").asInt()).isEqualTo(2);
 
-        var schema = api.get("/api/products/" + productCode);
+        var schema = api.get("/api/products/" + productId);
         assertThat(schema.ok()).as(schema.body()).isTrue();
         assertThat(schema.json().get("fields")).hasSize(2);
 
         var removed = api.delete("/api/catalog/products/" + productId + "/fields/" + productFieldId(
                 productId, "businessDayConvention"));
         assertThat(removed.ok()).as(removed.body()).isTrue();
-        var trimmed = api.get("/api/products/" + productCode);
+        var trimmed = api.get("/api/products/" + productId);
         assertThat(trimmed.json().get("fields")).hasSize(1);
         assertThat(trimmed.json().get("fields").get(0).get("key").asString()).isEqualTo("tradeRef");
 
@@ -92,11 +92,11 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         var cascaded = api.delete("/api/catalog/base-products/" + baseId + "/fields/" + keyFieldId);
         assertThat(cascaded.ok()).as(cascaded.body()).isTrue();
         assertThat(cascaded.json().get("removedProductFields").asInt()).isEqualTo(1);
-        assertThat(api.get("/api/products/" + productCode).json().get("fields")).isEmpty();
+        assertThat(api.get("/api/products/" + productId).json().get("fields")).isEmpty();
 
         assertThat(api.delete("/api/catalog/products/" + productId).ok()).isTrue();
         assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
-        assertThat(api.get("/api/products/" + productCode).status()).isEqualTo(404);
+        assertThat(api.get("/api/products/" + productId).status()).isEqualTo(404);
     }
 
     @Test
@@ -117,7 +117,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         assertThat(baseId).isNotNull();
 
         var duplicate = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("code", "IRS", "name", "duplicate")));
+                api.toJson(Map.of("name", "IRS Standard")));
         assertThat(duplicate.status()).isEqualTo(409);
         assertThat(duplicate.json().get("code").asString()).isEqualTo("CONFLICT");
     }
@@ -125,7 +125,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
     @Test
     void productUsedByImportedBatchCannotBeDeleted() {
         String suffix = suffix();
-        String productCode = "GUARD_" + suffix;
+        String productName = "guard " + suffix;
         var catalog = api.get("/api/catalog");
         String baseId = null;
         for (JsonNode platform : catalog.json()) {
@@ -141,7 +141,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         assertThat(baseId).isNotNull();
 
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("code", productCode, "name", "guard")));
+                api.toJson(Map.of("name", productName)));
         assertThat(product.ok()).as(product.body()).isTrue();
         String productId = product.json().get("id").asString();
 
@@ -152,7 +152,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         var importResponse = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productId)))));
         assertThat(importResponse.ok()).as(importResponse.body()).isTrue();
 
         var blocked = api.delete("/api/catalog/products/" + productId);
@@ -178,17 +178,17 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
                 "header", "BDC", "valueTypeId", valueType("CONV_METHOD"), "roleId", role("BUSINESS"), "required", false)))
                 .ok()).isTrue();
 
-        String productCode = "CCSBSW_" + suffix;
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("code", productCode, "name", "enum product")));
+                api.toJson(Map.of("name", "enum product " + suffix)));
         assertThat(product.ok()).as(product.body()).isTrue();
+        String productCode = product.json().get("id").asString();
 
         String invalidCsv = "Trade Ref,BDC\nREF-" + suffix + ",Following\n";
         var invalidUpload = api.upload("/api/uploads", "enum_bad_" + suffix + ".csv",
                 invalidCsv.getBytes(StandardCharsets.UTF_8));
         var invalidPreview = api.post("/api/uploads/"
                 + invalidUpload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(invalidPreview.ok()).as(invalidPreview.body()).isTrue();
         JsonNode invalidRow = invalidPreview.json().get("preview").get("sampleRows").get(0);
         assertThat(invalidRow.get("valid").asBoolean()).isFalse();
@@ -199,7 +199,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
                 validCsv.getBytes(StandardCharsets.UTF_8));
         var validPreview = api.post("/api/uploads/"
                 + validUpload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(validPreview.ok()).as(validPreview.body()).isTrue();
         assertThat(validPreview.json().get("preview").get("sampleRows").get(0).get("valid").asBoolean())
                 .isTrue();
@@ -272,7 +272,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
 
         String productCode = "NDS_" + suffix;
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("code", productCode, "name", "Order test")));
+                api.toJson(Map.of("name", "Order test " + suffix)));
         assertThat(product.ok()).as(product.body()).isTrue();
         String productId = product.json().get("id").asString();
 

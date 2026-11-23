@@ -118,7 +118,7 @@ class AuditTrailTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", upload.json().get("uploadId").asString(), "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
     }
 }

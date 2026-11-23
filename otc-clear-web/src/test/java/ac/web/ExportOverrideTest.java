@@ -148,10 +148,10 @@ class ExportOverrideTest extends AbstractIntegrationTest {
         String uploadId = api.upload("/api/uploads", prefix.toLowerCase() + "_" + suffix + ".xlsx",
                 workbook(prefix + "-" + suffix, rows)).json().get("uploadId").asString();
         assertThat(api.post("/api/uploads/" + uploadId + "/preview", api.toJson(Map.of(
-                "sheetIndex", 0, "productCode", productCode))).ok()).isTrue();
+                "sheetIndex", 0, "productId", productCode))).ok()).isTrue();
         var imported = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", uploadId, "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         String batchId = imported.json().get("batches").get(0).get("batchId").asString();
         String caseId = api.get("/api/batches/" + batchId + "/cases?page=1&size=10").json()

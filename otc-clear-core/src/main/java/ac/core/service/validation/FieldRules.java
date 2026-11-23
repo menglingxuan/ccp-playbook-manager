@@ -86,14 +86,14 @@ public class FieldRules {
      * references a meta set counts as covered even without an explicit expression, because the type
      * layer already validates it against that set.
      */
-    public Plan plan(String tenantId, String productCode, ProductSchema schema) {
+    public Plan plan(String tenantId, String productId, ProductSchema schema) {
         Map<String, ValidationRule> rules = metaService.rules(tenantId);
         Map<String, String> expressions = new LinkedHashMap<>();
-        products.findByCode(tenantId, productCode).ifPresent(product -> products
+        products.findById(tenantId, productId).ifPresent(product -> products
                 .listFields(tenantId, product.id()).stream()
                 .filter(field -> field.validationExpr() != null && !field.validationExpr().isBlank())
                 .forEach(field -> expressions.put(field.fieldKey(), field.validationExpr())));
-        Map<String, String> ruleSets = referencedSets(tenantId, productCode);
+        Map<String, String> ruleSets = referencedSets(tenantId, productId);
 
         List<Binding> bindings = new ArrayList<>();
         List<String> unruled = new ArrayList<>();
@@ -125,9 +125,9 @@ public class FieldRules {
     }
 
     /** Field key to the name of the meta set its value type references, for the fields that declare one. */
-    private Map<String, String> referencedSets(String tenantId, String productCode) {
+    private Map<String, String> referencedSets(String tenantId, String productId) {
         Map<String, String> sets = new LinkedHashMap<>();
-        products.findByCode(tenantId, productCode).ifPresent(product -> {
+        products.findById(tenantId, productId).ifPresent(product -> {
             Map<String, String> byValueType = metaService.valueTypeSetNames(tenantId);
             for (ProductRepository.ProductFieldRow field : products.listFields(tenantId, product.id())) {
                 String set = byValueType.get(field.valueTypeId());

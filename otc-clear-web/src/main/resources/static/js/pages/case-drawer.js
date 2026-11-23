@@ -139,7 +139,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   function renderHeader() {
     backdrop.querySelector('#drawerTitle').textContent = view ? (view.testCaseId || view.caseId.slice(0, 8)) : '用例';
     backdrop.querySelector('#drawerSub').textContent = view
-      ? `${view.productCode} · 批次内第 ${view.rowNo} / ${view.rowCount} 条`
+      ? `${view.productName || '—'} · 批次内第 ${view.rowNo} / ${view.rowCount} 条`
       : '';
     backdrop.querySelector('#drawerPrev').disabled = index <= 0;
     backdrop.querySelector('#drawerNext').disabled = index >= ids.length - 1;

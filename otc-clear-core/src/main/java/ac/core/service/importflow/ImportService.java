@@ -152,11 +152,11 @@ public class ImportService {
 
         for (ImportSelection selection : request.sheets()) {
             int sheetIndex = selection.resolvedSheetIndex();
-            if (!seenSheets.add(sheetIndex + "|" + selection.productCode())) {
+            if (!seenSheets.add(sheetIndex + "|" + selection.productId())) {
                 continue;
             }
             try {
-                ProductSchema schema = products.requireImportable(tenantId, selection.productCode());
+                ProductSchema schema = products.requireImportable(tenantId, selection.productId());
                 RawTable table = previewService.loadFullSheet(tenantId, upload, sheetIndex);
                 PreviewOptions options = new PreviewOptions(selection.headerRowOrAuto(),
                         selection.tradeStartColumnOrAuto(), selection.dataStartRowOrAuto(),
@@ -189,7 +189,7 @@ public class ImportService {
                 int invalid = analysis.invalidRows() + duplicateFilter.rejected() + ruleFilter.rejected();
                 batchRepository.insert(new ImportBatchRow(batchId, tenantId, taskId,
                         batchRepository.nextDefaultName(tenantId, taskId), upload.uploadId(), "IMPORT",
-                        null, schema.code(), upload.fileName(), upload.sha256(), upload.sourceType(),
+                        null, schema.id(), schema.name(), upload.fileName(), upload.sha256(), upload.sourceType(),
                         table.sheetName(), layout.headerRow(), layout.tradeStartColumn(),
                         layout.tradeEndColumn(), layoutJson(layout), mappingJson(layout), schema.schemaHash(),
                         "ACTIVE", rows.size(), invalid, null, false, false, null, "system", now, now,
@@ -207,7 +207,8 @@ public class ImportService {
 
                 totalValid += rows.size();
                 totalInvalid += invalid;
-                batches.add(new BatchImportResult(batchId, sheetIndex, table.sheetName(), schema.code(),
+                batches.add(new BatchImportResult(batchId, sheetIndex, table.sheetName(), schema.id(),
+                        schema.name(),
                         rows.size(), invalid, analysis.emptyRows(), "ACTIVE"));
             } catch (RuntimeException e) {
                 log.warn("Import of sheet {} failed: {}", sheetIndex, e.getMessage());
@@ -388,7 +389,8 @@ public class ImportService {
         CellTexts rawTexts = request.managedColumnsEnabled()
                 ? row.rawTexts() : new CellTexts(row.rawTexts().data(), Map.of());
         CellTexts storedTexts = CellTexts.of(row.data(), managed, rawTexts);
-        return new TestCaseRecord(Ids.newId(), tenantId, batchId, schema.code(), "IMPORT", row.rowNo(),
+        return new TestCaseRecord(Ids.newId(), tenantId, batchId, schema.id(), schema.name(), "IMPORT",
+                row.rowNo(),
                 row.sourceRow(), row.testCaseId(), row.testCaseIdSource().name(), row.originalRecordId(),
                 row.businessRecordId(), row.coreBusinessRecordId(), row.keyValue(), codec.dataJson(schema, row),
                 managedJson, codec.rawJson(rawTexts), formulaJson, extrasJson, formulas.size(),
@@ -404,7 +406,7 @@ public class ImportService {
      */
     private RuleFilter withRuleIssues(String tenantId, ProductSchema schema, List<CaseRow> rows,
             List<ValidationIssue> issues, boolean stopAtFirstError) {
-        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.code(), schema);
+        FieldRules.Plan plan = fieldRules.plan(tenantId, schema.id(), schema);
         if (plan.empty() || rows.isEmpty()) {
             return new RuleFilter(rows, 0);
         }
@@ -581,7 +583,7 @@ public class ImportService {
         for (ImportSelection selection : request.sheets()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("sheetIndex", selection.resolvedSheetIndex());
-            item.put("productCode", selection.productCode());
+            item.put("productId", selection.productId());
             item.put("headerRow", selection.headerRowOrAuto());
             item.put("tradeStartColumn", selection.tradeStartColumnOrAuto());
             item.put("dataStartRow", selection.dataStartRowOrAuto());

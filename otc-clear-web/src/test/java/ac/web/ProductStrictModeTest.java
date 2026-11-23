@@ -81,7 +81,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         var blocked = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", swapped.uploadId(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(blocked.ok()).as(blocked.body()).isTrue();
         assertThat(blocked.json().get("status").asString()).isEqualTo("FAILED");
         assertThat(blocked.json().get("batchCount").asInt()).isZero();
@@ -91,7 +91,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         var accepted = api.post("/api/imports", api.toJson(Map.of(
                 "uploadId", ordered.uploadId(),
                 "force", false,
-                "sheets", List.of(Map.of("sheetIndex", 0, "productCode", productCode)))));
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
         assertThat(accepted.json().get("status").asString()).isEqualTo("SUCCEEDED");
 
         // switching the duplicated definition back to name matching makes it invalid
@@ -108,7 +108,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         String productCode = productWithFields("MW", "IRS", FIELDS);
 
         var response = api.post("/api/uploads/" + upload(ORDERED_CSV.formatted("DUP-" + suffix), "dup.csv")
-                + "/preview", api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                + "/preview", api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
 
         assertThat(response.status()).isEqualTo(409);
         assertThat(response.json().get("code").asString()).isEqualTo("PRODUCT_DEFINITION_INVALID");
@@ -293,7 +293,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         assertThat(upload.ok()).as(upload.body()).isTrue();
         String uploadId = upload.json().get("uploadId").asString();
         var response = api.post("/api/uploads/" + uploadId + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productCode", productCode)));
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(response.ok()).as(response.body()).isTrue();
         return new Preview(uploadId, response.json(), response.body());
     }
