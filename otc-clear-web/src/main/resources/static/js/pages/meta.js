@@ -109,20 +109,30 @@ function renderSetPanel() {
       <span class="v">${ui.escapeHtml(sourceLabel)}</span>
     </div>`;
 
+  // only formulas and rule expressions carry a content; for the other kinds the name is the value
+  const showContent = set.type === 'FORMULA' || set.type === 'VALIDATION';
+  const contentHead = ui.byId('thContent');
+  if (contentHead) {
+    contentHead.hidden = !showContent;
+  }
+
   const rows = entry.items
     .map((item) => {
       const fixed = item.readonly || system;
+      const contentCell = showContent
+        ? `<td class="mono">${item.content ? ui.escapeHtml(item.content) : '<span class="muted">—</span>'}${
+  set.type === 'VALIDATION' && item.content
+    ? ` <span class="chip ${item.severity === 'ERROR' ? 'fail' : 'warn'}" title="${ui.escapeHtml(
+      t('meta.form.severityHint'))}">${ui.escapeHtml(item.severity === 'ERROR'
+      ? t('meta.severity.errorShort') : t('meta.severity.warnShort'))}</span>`
+    : ''}</td>`
+        : '';
       return `
       <tr data-item="${ui.escapeHtml(item.id)}">
         <td class="num">${item.sortOrder}</td>
         <td title="ID: ${ui.escapeHtml(item.id)}">${ui.escapeHtml(item.label)}</td>
         <td>${item.nickName ? ui.escapeHtml(item.nickName) : '<span class="muted">—</span>'}</td>
-        <td class="mono">${item.content ? ui.escapeHtml(item.content) : '<span class="muted">—</span>'}${
-  set.type === 'VALIDATION' && item.content
-    ? ` <span class="chip ${item.severity === 'ERROR' ? 'fail' : 'warn'}" title="${ui.escapeHtml(
-      t('meta.form.severityHint'))}">${ui.escapeHtml(item.severity === 'ERROR'
-      ? t('meta.severity.errorShort') : t('meta.severity.warnShort'))}</span>`
-    : ''}</td>
+        ${contentCell}
         <td>${item.refSetId
           ? `<span class="chip info" title="${ui.escapeHtml(item.refSetId)}">${
             ui.escapeHtml(refSetName(item.refSetId))}</span>`
@@ -141,7 +151,8 @@ function renderSetPanel() {
     })
     .join('');
   const body = ui.byId('itemRows');
-  body.innerHTML = rows || `<tr><td class="empty" colspan="8">${ui.escapeHtml(t('common.none'))}</td></tr>`;
+  body.innerHTML = rows || `<tr><td class="empty" colspan="${showContent ? 8 : 7}">${
+    ui.escapeHtml(t('common.none'))}</td></tr>`;
   // the item of a row is looked up once per row instead of scanning the list for every row
   const itemsById = new Map(entry.items.map((item) => [item.id, item]));
   body.querySelectorAll('tr[data-item]').forEach((row) => {
@@ -271,8 +282,6 @@ function openSetMetaEditor() {
       <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
         <input id="esNick" type="text" value="${ui.escapeHtml(set.nickName || '')}" placeholder="${
   ui.escapeHtml(t('products.form.optionalHint'))}"></div>
-      <div class="field"><label>${ui.escapeHtml(t('meta.form.setId'))}</label>
-        <input type="text" value="${ui.escapeHtml(set.id)}" readonly></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="esOrder" type="number" min="0" value="${set.sortOrder}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
@@ -292,6 +301,7 @@ function openSetMetaEditor() {
   `<button class="tool-btn" id="esCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="esSave">${ui.escapeHtml(t('common.save'))}</button>`);
   const checkName = bindSetNameInput(modal.root, '#esName', '#esNameHint', '#esSave');
+  modal.root.querySelector('.modal-head h3').title = `ID: ${set.id}`;
   modal.root.querySelector('#esCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#esSave').addEventListener('click', async () => {
     if (!checkName()) {
@@ -366,6 +376,12 @@ function openItemEditor(item) {
         <button class="tool-btn" id="miTestRun" type="button">${ui.escapeHtml(t('meta.form.ruleTestRun'))}</button>
       </div>
       <div class="hint" id="miTestResult"></div></div>` : '';
+  // only a formula set carries a content, the name of a value or tag item is the value itself
+  const contentForm = entry.set.type === 'FORMULA' ? `
+    <div class="field"><label>${ui.escapeHtml(t('meta.form.content'))}</label>
+      <textarea id="miContent" rows="2" placeholder="=D2*E2">${
+  editing ? ui.escapeHtml(item.content || '') : ''}</textarea>
+      <div class="hint">${ui.escapeHtml(t('meta.form.contentHint'))}</div></div>` : '';
   const modal = ui.openModal(editing ? `${t('common.edit')} · ${item.label}` : t('meta.btn.newItem'), `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('meta.form.label'))}</label>
@@ -393,11 +409,7 @@ function openItemEditor(item) {
     <div class="field"><label>${ui.escapeHtml(t('common.remark'))}</label>
       <textarea id="miRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
   editing ? ui.escapeHtml(item.remark || '') : ''}</textarea></div>
-    ${isRule ? '' : `<div class="field"><label>${ui.escapeHtml(t('meta.form.content'))}</label>
-      <textarea id="miContent" rows="2" placeholder="${ui.escapeHtml(
-    entry.set.type === 'FORMULA' ? '=D2*E2' : t('meta.form.contentHint'))}">${
-  editing ? ui.escapeHtml(item.content || '') : ''}</textarea></div>`}
-    <div class="hint">${ui.escapeHtml(t('meta.form.contentHint'))}</div>
+    ${isRule ? '' : contentForm}
     <div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`,
   `<button class="tool-btn" id="miCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="miSave">${ui.escapeHtml(t('common.save'))}</button>`);
@@ -482,6 +494,7 @@ function openItemEditor(item) {
       ui.toast(t('meta.toast.orderTaken', order), 'error');
       return;
     }
+    const contentInput = modal.root.querySelector('#miContent');
     const payload = {
       label: modal.root.querySelector('#miLabel').value.trim(),
       nickName: modal.root.querySelector('#miNick').value.trim() || null,
@@ -489,7 +502,7 @@ function openItemEditor(item) {
       sortOrder: order,
       enabled: modal.root.querySelector('#miEnabled').value === 'true',
       remark: modal.root.querySelector('#miRemark').value.trim() || null,
-      content: modal.root.querySelector('#miContent').value.trim() || null,
+      content: contentInput ? contentInput.value.trim() || null : null,
       ruleType: isRule ? modal.root.querySelector('#miRuleType').value : null,
       severity: isRule ? modal.root.querySelector('#miSeverity').value : null,
     };

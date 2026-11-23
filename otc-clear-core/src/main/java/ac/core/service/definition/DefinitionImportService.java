@@ -569,7 +569,8 @@ public class DefinitionImportService {
         }
         requireRule(row, setTypes.get(setCode), ruleOwners, problems);
         MetaRepository.MetaItemRow stored = snapshot.items().get(setCode + "/" + row.get("id"));
-        boolean differs = problems.isEmpty() && stored != null && metaItemDiffers(stored, row);
+        boolean differs = problems.isEmpty() && stored != null
+                && metaItemDiffers(stored, row, setTypes.get(setCode));
         if (differs && RequiredMeta.isProtected(setCode, row.get("id"))) {
             problems.add("必须取值不可修改（应用依赖该取值）");
             return new Checked(stored, false);
@@ -703,17 +704,31 @@ public class DefinitionImportService {
                 || !sameText(stored.setType(), row.get("type", "VALUE"));
     }
 
-    private static boolean metaItemDiffers(MetaRepository.MetaItemRow stored, DefinitionBundle.Row row) {
+    private static boolean metaItemDiffers(MetaRepository.MetaItemRow stored, DefinitionBundle.Row row,
+            String setType) {
         return !sameText(stored.label(), row.get("label"))
                 || !sameText(stored.nickName(), row.get("nick_name"))
                 || !sameText(stored.refSetId(), row.get("ref_set_id"))
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || stored.enabled() != row.getBoolean("enabled", true)
                 || !sameText(stored.remark(), row.get("remark"))
-                || !sameText(stored.content(), row.get("content"))
+                || !sameText(stored.content(), storedContent(setType, row.get("content")))
                 || !sameText(stored.ruleType(), row.get("rule_type"))
                 || !ValidationSeverity.of(stored.severity()).name()
                         .equals(ValidationSeverity.of(row.get("severity")).name());
+    }
+
+    /**
+     * Content kept for an item of the given set kind: only formulas and rule expressions have one,
+     * the name of a value or tag item is the value itself.
+     */
+    private static String storedContent(String setType, String content) {
+        String text = content == null ? "" : content.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        return MetaSetType.FORMULA.name().equals(setType) || MetaSetType.VALIDATION.name().equals(setType)
+                ? text : null;
     }
 
     /** Blank and null are the same value, everything else compares as trimmed text. */
@@ -796,13 +811,15 @@ public class DefinitionImportService {
                     }
                 }
                 case META_ITEM -> {
+                    String setType = setTypeOf(row.get("set_id"));
                     if (meta.item(tenantId, row.get("set_id"), row.get("id")).isPresent()) {
                         meta.updateItem(tenantId, row.get("set_id"), row.get("id"), row.get("label", ""), row.get("nick_name"),
                                 row.get("ref_set_id"), row.getInt("sort_order", 0),
-                                row.getBoolean("enabled", true), row.get("remark"), row.get("content"),
+                                row.getBoolean("enabled", true), row.get("remark"),
+                                storedContent(setType, row.get("content")),
                                 row.get("rule_type"), ValidationSeverity.of(row.get("severity")).name(), now);
                     } else {
-                        meta.insertItem(tenantId, metaItemRow(row), now);
+                        meta.insertItem(tenantId, metaItemRow(row, setType), now);
                     }
                 }
             }
@@ -846,7 +863,7 @@ public class DefinitionImportService {
                     meta.updateItem(tenantId, stored.setId(), stored.id(), row.get("label", stored.label()), row.get("nick_name", stored.nickName()),
                             row.get("ref_set_id"), row.getInt("sort_order", stored.sortOrder()),
                             row.getBoolean("enabled", stored.enabled()), row.get("remark"),
-                            row.get("content"), row.get("rule_type"),
+                            storedContent(setTypeOf(stored.setId()), row.get("content")), row.get("rule_type"),
                             ValidationSeverity.of(row.get("severity")).name(), now);
                 }
             }
@@ -939,11 +956,16 @@ public class DefinitionImportService {
                     row.get("type", "VALUE").toUpperCase(Locale.ROOT));
         }
 
-        private MetaRepository.MetaItemRow metaItemRow(DefinitionBundle.Row row) {
+        private MetaRepository.MetaItemRow metaItemRow(DefinitionBundle.Row row, String setType) {
             return new MetaRepository.MetaItemRow(row.get("set_id"), row.get("id"), row.get("label", ""), row.get("nick_name"),
                     row.get("ref_set_id"), row.getInt("sort_order", 0), row.getBoolean("enabled", true),
-                    row.get("remark"), row.get("content"), row.get("rule_type"),
+                    row.get("remark"), storedContent(setType, row.get("content")), row.get("rule_type"),
                     ValidationSeverity.of(row.get("severity")).name());
+        }
+
+        /** Kind of a set written earlier in the same import (or already stored), null when unknown. */
+        private String setTypeOf(String setId) {
+            return meta.set(tenantId, setId).map(MetaRepository.MetaSetRow::setType).orElse(null);
         }
 
         /** Recomputes the fingerprints of every definition, meta values influence them as well. */

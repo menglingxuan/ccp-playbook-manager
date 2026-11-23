@@ -786,11 +786,13 @@ async function renderBulkSetItems(root, sets) {
     ui.showError(error);
   }
   const usable = items.filter((item) => item.enabled);
+  // only formula items carry a content, the name of a value item is the value itself
+  const isFormula = Boolean(set) && set.type === 'FORMULA';
   select.innerHTML = usable.length
     ? usable.map((item) => {
-      const text = item.content || item.label;
-      return `<option value="${ui.escapeHtml(item.id)}">${ui.escapeHtml(item.label)}`
-        + ` · ${ui.escapeHtml(text)}</option>`;
+      const text = isFormula && item.content
+        ? `${item.label} · ${item.content}` : item.label;
+      return `<option value="${ui.escapeHtml(item.id)}">${ui.escapeHtml(text)}</option>`;
     }).join('')
     : '<option value="">该集合没有可用枚举值</option>';
   select.hidden = false;

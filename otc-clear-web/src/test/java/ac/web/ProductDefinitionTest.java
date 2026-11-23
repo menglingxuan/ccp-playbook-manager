@@ -64,7 +64,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
                 "sortOrder", 2)));
         assertThat(conventionField.ok()).as(conventionField.body()).isTrue();
         String conventionFieldId = conventionField.json().get("id").asString();
-        assertThat(conventionField.json().get("valueTypeLabel").asString()).contains("文本");
+        assertThat(conventionField.json().get("valueTypeLabel").asString()).isEqualTo("TEXT");
 
         String productCode = "BWOIS_" + suffix;
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",

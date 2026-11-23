@@ -129,7 +129,7 @@ class BatchConsoleTest extends AbstractIntegrationTest {
         String tagSet = createMetaSet(Map.of("name", "BATCH_TAGS_" + suffix, "type", "TAG"));
         String valueSet = createMetaSet(Map.of("name", "PLAIN_VALUES_" + suffix, "type", "VALUE"));
         String priority = createMetaItem(tagSet,
-                Map.of("label", "Priority", "content", " 高优先级 "));
+                Map.of("label", " 高优先级 ", "content", "ignored"));
         assertThat(priority).isNotBlank();
         String regression = createMetaItem(tagSet, Map.of("label", "回归测试", "enabled", false));
         // a disabled item is not suggested

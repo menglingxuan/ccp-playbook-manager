@@ -588,15 +588,16 @@ public class MetaService {
     /**
      * Normalizes the content of an item.
      *
-     * <p>Formula sets need a formula; value and tag sets accept any text. The content is optional so
-     * older items can keep relying on their code.
+     * <p>Only formulas and rule expressions keep a content: the name of a value or tag item is the
+     * value itself, so any content sent for those sets is dropped.
      */
     private static String requireContent(MetaRepository.MetaSetRow set, String content) {
         String text = content == null ? "" : content.trim();
+        String type = set.setType();
         if (text.isEmpty()) {
             return null;
         }
-        if (MetaSetType.FORMULA.name().equals(set.setType())) {
+        if (MetaSetType.FORMULA.name().equals(type)) {
             if (!text.startsWith("=")) {
                 throw ApiException.invalid("A formula of set '" + set.name() + "' must start with '='");
             }
@@ -604,6 +605,9 @@ public class MetaService {
                 throw ApiException.invalid("The formula exceeds " + CONTENT_LENGTH + " characters");
             }
             return text;
+        }
+        if (!MetaSetType.VALIDATION.name().equals(type)) {
+            return null;
         }
         return text.length() > CONTENT_LENGTH ? text.substring(0, CONTENT_LENGTH) : text;
     }

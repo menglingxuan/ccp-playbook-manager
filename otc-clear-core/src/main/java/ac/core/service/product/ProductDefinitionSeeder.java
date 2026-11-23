@@ -681,13 +681,13 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.VALUE_TYPE_SET_ID, "$FIELD_VALUE_TYPE",
                 null, "系统集合：字段取值的类型，应用依赖，只读", true, 1, "SYSTEM"), now,
                 List.of(
-                        item(RequiredMeta.TEXT_ID, "文本"),
-                        item(RequiredMeta.INTEGER_ID, "整数"),
-                        item(RequiredMeta.DECIMAL_ID, "小数"),
-                        item(RequiredMeta.DATE_ID, "日期"),
-                        item(RequiredMeta.TIME_ID, "时间"),
-                        item(RequiredMeta.DATETIME_ID, "日期时间"),
-                        item(RequiredMeta.BOOLEAN_ID, "布尔")));
+                        item(RequiredMeta.TEXT_ID, "TEXT"),
+                        item(RequiredMeta.INTEGER_ID, "INTEGER"),
+                        item(RequiredMeta.DECIMAL_ID, "DECIMAL"),
+                        item(RequiredMeta.DATE_ID, "DATE"),
+                        item(RequiredMeta.TIME_ID, "TIME"),
+                        item(RequiredMeta.DATETIME_ID, "DATETIME"),
+                        item(RequiredMeta.BOOLEAN_ID, "BOOLEAN")));
         seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE",
                 null, "系统集合：字段在交易块中的角色，应用依赖，只读", true, 2, "SYSTEM"), now,
                 List.of(item(RequiredMeta.BUSINESS_ID, "业务字段"), item(RequiredMeta.MANAGED_ID, "管理字段")));

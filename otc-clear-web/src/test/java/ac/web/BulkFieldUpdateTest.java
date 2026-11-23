@@ -178,7 +178,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         String batchId = importBatch("bulk_set_" + suffix, suffix);
         List<String> caseIds = caseIds(batchId);
 
-        // a VALUE set whose item content supplies the new value
+        // a VALUE set whose item name supplies the new value; a content sent for it is dropped
         String valueSetName = "CUR_" + suffix.toUpperCase();
         Map<String, Object> set = new LinkedHashMap<>();
         set.put("name", valueSetName);
@@ -189,10 +189,11 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         String valueSet = createdSet.json().get("id").asString();
 
         Map<String, Object> yen = new LinkedHashMap<>();
-        yen.put("label", "Japanese Yen");
-        yen.put("content", "JPY");
+        yen.put("label", "JPY");
+        yen.put("content", "ignored");
         var yenItem = api.post("/api/meta/sets/" + valueSet + "/items", api.toJson(yen));
         assertThat(yenItem.ok()).as(yenItem.body()).isTrue();
+        assertThat(yenItem.json().get("content").isNull()).isTrue();
         String yenCode = yenItem.json().get("id").asString();
 
         Map<String, Object> payload = body("notionalCurrency", "VALUE", false);
@@ -256,7 +257,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         item.put("content", "=Notional/2");
         assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(item)).ok()).isTrue();
 
-        // the set kind is editable: switching to VALUE accepts plain text
+        // the set kind is editable: switching to VALUE drops the content, the name is the value
         Map<String, Object> patch = new LinkedHashMap<>();
         patch.put("name", "FMLBAD_" + suffix.toUpperCase());
         patch.put("type", "VALUE");
@@ -264,7 +265,9 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         Map<String, Object> plain = new LinkedHashMap<>();
         plain.put("label", "plain");
         plain.put("content", "plain text");
-        assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(plain)).ok()).isTrue();
+        var plainItem = api.post("/api/meta/sets/" + setCode + "/items", api.toJson(plain));
+        assertThat(plainItem.ok()).as(plainItem.body()).isTrue();
+        assertThat(plainItem.json().get("content").isNull()).isTrue();
     }
 
     private Map<String, Object> body(String fieldKey, String mode, boolean dryRun) {
