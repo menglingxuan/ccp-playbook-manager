@@ -22,7 +22,8 @@ public class ImportTaskRepository {
     private static final String BASE_PRODUCT_EXISTS = """
             EXISTS (SELECT 1 FROM import_batch b
                     JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code
-                    WHERE b.task_id = t.id AND p.base_product_code = :product)""";
+                    JOIN base_product bp ON bp.id = p.base_product_id
+                    WHERE b.task_id = t.id AND (bp.name = :product OR p.base_product_id = :product))""";
 
     private static final String COLUMNS = """
             id, tenant_id, kind, status, name, source_name, source_sha256, source_md5, sheet_count, batch_count,
@@ -113,14 +114,15 @@ public class ImportTaskRepository {
             return result;
         }
         jdbc.sql("""
-                        SELECT DISTINCT b.task_id, p.base_product_code
+                        SELECT DISTINCT b.task_id, bp.name
                         FROM import_batch b
                         JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code
+                        JOIN base_product bp ON bp.id = p.base_product_id
                         WHERE b.tenant_id = :tenantId AND b.task_id IN (:taskIds) AND b.status <> 'DELETED'
-                        ORDER BY b.task_id, p.base_product_code
+                        ORDER BY b.task_id, bp.name
                         """)
                 .param("tenantId", tenantId).param("taskIds", taskIds)
-                .query((rs, rowNum) -> Map.entry(rs.getString("task_id"), rs.getString("base_product_code")))
+                .query((rs, rowNum) -> Map.entry(rs.getString("task_id"), rs.getString("name")))
                 .list()
                 .forEach(entry -> result.computeIfAbsent(entry.getKey(), key -> new ArrayList<>())
                         .add(entry.getValue()));
@@ -316,14 +318,15 @@ public class ImportTaskRepository {
         }
         if (product != null && !product.isBlank()) {
             sql.append(" AND " + BASE_PRODUCT_EXISTS);
-            params.put("product", product.toUpperCase(java.util.Locale.ROOT));
+            params.put("product", product.trim());
         }
         if (query != null && !query.isBlank()) {
             sql.append(" AND (LOWER(t.source_name) LIKE :query OR LOWER(t.id) LIKE :query")
                     .append(" OR LOWER(t.name) LIKE :query")
                     .append(" OR EXISTS (SELECT 1 FROM import_batch b")
                     .append(" JOIN product p ON p.tenant_id = b.tenant_id AND p.code = b.product_code")
-                    .append(" WHERE b.task_id = t.id AND LOWER(p.base_product_code) LIKE :query))");
+                    .append(" JOIN base_product bp ON bp.id = p.base_product_id")
+                    .append(" WHERE b.task_id = t.id AND LOWER(bp.name) LIKE :query))");
             params.put("query", "%" + query.trim().toLowerCase(java.util.Locale.ROOT) + "%");
         }
         if (filter != null) {

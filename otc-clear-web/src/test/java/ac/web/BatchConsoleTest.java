@@ -126,34 +126,27 @@ class BatchConsoleTest extends AbstractIntegrationTest {
     @Test
     void predefinedTagsComeFromTagSetsOnly() {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase(java.util.Locale.ROOT);
-        String tagSet = "BATCH_TAG_" + suffix;
-        String valueSet = "BATCH_VAL_" + suffix;
-        assertThat(api.post("/api/meta/sets",
-                api.toJson(Map.of("code", tagSet, "name", "Batch tags", "type", "TAG"))).ok()).isTrue();
-        assertThat(api.post("/api/meta/sets",
-                api.toJson(Map.of("code", valueSet, "name", "Plain values", "type", "VALUE"))).ok()).isTrue();
-        assertThat(api.post("/api/meta/sets/" + tagSet + "/items",
-                api.toJson(Map.of("code", "PRIORITY", "label", "Priority", "content", " 高优先级 "))).ok())
-                .isTrue();
-        assertThat(api.post("/api/meta/sets/" + tagSet + "/items",
-                api.toJson(Map.of("code", "REGRESSION", "label", "回归测试", "enabled", false))).ok())
-                .isTrue();
+        String tagSet = createMetaSet(Map.of("name", "Batch tags " + suffix, "type", "TAG"));
+        String valueSet = createMetaSet(Map.of("name", "Plain values " + suffix, "type", "VALUE"));
+        String priority = createMetaItem(tagSet,
+                Map.of("label", "Priority", "content", " 高优先级 "));
+        assertThat(priority).isNotBlank();
+        String regression = createMetaItem(tagSet, Map.of("label", "回归测试", "enabled", false));
         // a disabled item is not suggested
-        assertThat(api.patch("/api/meta/sets/" + tagSet + "/items/REGRESSION",
+        assertThat(api.patch("/api/meta/sets/" + tagSet + "/items/" + regression,
                 api.toJson(Map.of("label", "回归测试", "enabled", false))).ok()).isTrue();
         // a value set item never shows up as a tag
-        assertThat(api.post("/api/meta/sets/" + valueSet + "/items",
-                api.toJson(Map.of("code", "PLAIN", "label", "plain"))).ok()).isTrue();
+        String plain = createMetaItem(valueSet, Map.of("label", "plain"));
 
         List<String> tags = new ArrayList<>();
         api.get("/api/meta/tags").json().forEach(node -> tags.add(node.asString()));
-        assertThat(tags).contains("高优先级").doesNotContain("回归测试", "plain", "PLAIN");
+        assertThat(tags).contains("高优先级").doesNotContain("回归测试", "plain", "PLAIN", plain);
 
         // the set keeps the tag kind once stored
         JsonNode sets = api.get("/api/meta/sets").json();
         JsonNode stored = null;
         for (JsonNode entry : sets) {
-            if (tagSet.equals(entry.get("set").get("code").asString())) {
+            if (tagSet.equals(entry.get("set").get("id").asString())) {
                 stored = entry.get("set");
             }
         }
@@ -161,7 +154,7 @@ class BatchConsoleTest extends AbstractIntegrationTest {
         assertThat(stored.get("type").asString()).isEqualTo("TAG");
 
         assertThat(api.post("/api/meta/sets",
-                api.toJson(Map.of("code", "BAD_" + suffix, "name", "Bad", "type", "TAGS"))).status())
+                api.toJson(Map.of("name", "Bad " + suffix, "type", "TAGS"))).status())
                 .isEqualTo(400);
 
         api.delete("/api/meta/sets/" + tagSet);

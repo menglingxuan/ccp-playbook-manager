@@ -35,16 +35,15 @@ public class MetaController {
     @GetMapping("/sets")
     public List<SetWithItems> sets() {
         String tenantId = tenantProvider.tenantId();
-        Map<String, List<MetaService.ItemView>> options = meta.optionMap(tenantId);
         return meta.sets(tenantId).stream()
-                .map(set -> new SetWithItems(set, options.getOrDefault(set.code(), List.of())))
+                .map(set -> new SetWithItems(set, meta.items(tenantId, set.id())))
                 .toList();
     }
 
-    /** Flat option map used by the field editor selects. */
+    /** Value type, role and tag options used by the field editor selects. */
     @GetMapping("/options")
-    public Map<String, List<MetaService.ItemView>> options() {
-        return meta.optionMap(tenantProvider.tenantId());
+    public MetaService.FieldOptions options() {
+        return meta.options(tenantProvider.tenantId());
     }
 
     /**
@@ -59,45 +58,45 @@ public class MetaController {
     }
 
     /** Items of one set, used by the bulk update dialog when a set is picked. */
-    @GetMapping("/sets/{code}/items")
-    public List<MetaService.ItemView> items(@PathVariable String code) {
-        return meta.items(tenantProvider.tenantId(), code);
+    @GetMapping("/sets/{setId}/items")
+    public List<MetaService.ItemView> items(@PathVariable String setId) {
+        return meta.items(tenantProvider.tenantId(), setId);
     }
 
     @PostMapping("/sets")
     public MetaService.SetView createSet(@RequestBody SetRequest request) {
-        return meta.createSet(tenantProvider.tenantId(), request.code(), request.name(), request.description(),
-                request.sortOrder(), request.type());
+        return meta.createSet(tenantProvider.tenantId(), request.name(), request.nickName(),
+                request.description(), request.sortOrder(), request.type());
     }
 
-    @PatchMapping("/sets/{code}")
-    public List<MetaService.SetView> updateSet(@PathVariable String code, @RequestBody SetRequest request) {
-        meta.updateSet(tenantProvider.tenantId(), code, request.name(), request.description(),
-                request.sortOrder(), request.type());
+    @PatchMapping("/sets/{setId}")
+    public List<MetaService.SetView> updateSet(@PathVariable String setId, @RequestBody SetRequest request) {
+        meta.updateSet(tenantProvider.tenantId(), setId, request.name(), request.nickName(),
+                request.description(), request.sortOrder(), request.type());
         return meta.sets(tenantProvider.tenantId());
     }
 
-    @DeleteMapping("/sets/{code}")
-    public Map<String, Object> deleteSet(@PathVariable String code) {
-        meta.deleteSet(tenantProvider.tenantId(), code);
+    @DeleteMapping("/sets/{setId}")
+    public Map<String, Object> deleteSet(@PathVariable String setId) {
+        meta.deleteSet(tenantProvider.tenantId(), setId);
         return Map.of("deleted", true);
     }
 
-    @PostMapping("/sets/{code}/items")
-    public MetaService.ItemView createItem(@PathVariable String code, @RequestBody ItemRequest request) {
-        return meta.createItem(tenantProvider.tenantId(), code, request.code(), request.label(),
-                request.refSetCode(), request.sortOrder(), request.remark(), request.content(),
+    @PostMapping("/sets/{setId}/items")
+    public MetaService.ItemView createItem(@PathVariable String setId, @RequestBody ItemRequest request) {
+        return meta.createItem(tenantProvider.tenantId(), setId, request.label(), request.nickName(),
+                request.refSetId(), request.sortOrder(), request.remark(), request.content(),
                 request.ruleType(), request.severity());
     }
 
-    @PatchMapping("/sets/{code}/items/{itemCode}")
-    public MetaService.ItemView updateItem(@PathVariable String code, @PathVariable String itemCode,
+    @PatchMapping("/sets/{setId}/items/{itemId}")
+    public MetaService.ItemView updateItem(@PathVariable String setId, @PathVariable String itemId,
             @RequestBody ItemRequest request) {
-        meta.updateItem(tenantProvider.tenantId(), code, itemCode, request.label(), request.refSetCode(),
-                request.sortOrder(), request.enabled(), request.remark(), request.content(),
-                request.ruleType(), request.severity());
-        return meta.items(tenantProvider.tenantId(), code).stream()
-                .filter(item -> item.code().equals(itemCode))
+        meta.updateItem(tenantProvider.tenantId(), setId, itemId, request.label(), request.nickName(),
+                request.refSetId(), request.sortOrder(), request.enabled(), request.remark(),
+                request.content(), request.ruleType(), request.severity());
+        return meta.items(tenantProvider.tenantId(), setId).stream()
+                .filter(item -> item.id().equals(itemId))
                 .findFirst()
                 .orElseThrow();
     }
@@ -105,7 +104,7 @@ public class MetaController {
     /**
      * Every enabled validation rule of the tenant, used by the field editors as suggestions.
      *
-     * <p>Rule codes are unique across the validation sets, so a field expression only needs the code.
+     * <p>A field expression references the rule ids, so the editor inserts them by clicking the rule.
      */
     @GetMapping("/rules")
     public List<MetaService.ItemView> rules() {
@@ -132,9 +131,9 @@ public class MetaController {
         return meta.testPattern(request.ruleType(), request.expression(), request.text());
     }
 
-    @DeleteMapping("/sets/{code}/items/{itemCode}")
-    public Map<String, Object> deleteItem(@PathVariable String code, @PathVariable String itemCode) {
-        meta.deleteItem(tenantProvider.tenantId(), code, itemCode);
+    @DeleteMapping("/sets/{setId}/items/{itemId}")
+    public Map<String, Object> deleteItem(@PathVariable String setId, @PathVariable String itemId) {
+        meta.deleteItem(tenantProvider.tenantId(), setId, itemId);
         return Map.of("deleted", true);
     }
 
@@ -154,22 +153,21 @@ public class MetaController {
     /**
      * Meta set payload.
      *
-     * @param code        set code
+     * @param name        display name, unique inside the tenant
      * @param name        display name
      * @param description free form note
      * @param sortOrder   display order; {@code null} appends the set at the end
      * @param type        {@code VALUE}, {@code FORMULA} or {@code TAG}; {@code null} keeps the stored
      *                    type and new sets default to {@code VALUE}
      */
-    public record SetRequest(String code, String name, String description, Integer sortOrder, String type) {
+    public record SetRequest(String name, String nickName, String description, Integer sortOrder, String type) {
     }
 
     /**
      * Meta item payload.
      *
-     * @param code        item code
      * @param label       display label
-     * @param refSetCode  set referenced by this item, used by value types
+     * @param refSetId    set referenced by this item, used by value types
      * @param sortOrder   display order; {@code null} appends the item at the end
      * @param enabled     whether the item can be selected; {@code null} keeps the stored value and new
      *                    items are enabled by default
@@ -180,14 +178,14 @@ public class MetaController {
      * @param severity    {@code WARN} or {@code ERROR} for a rule that rejects a value; {@code null}
      *                    keeps the stored level and new rules warn
      */
-    public record ItemRequest(String code, String label, String refSetCode, Integer sortOrder,
+    public record ItemRequest(String label, String nickName, String refSetId, Integer sortOrder,
             Boolean enabled, String remark, String content, String ruleType, String severity) {
     }
 
     /**
      * Rule test payload.
      *
-     * @param expression rule codes combined with AND / OR / NOT and parentheses
+     * @param expression rule ids combined with AND / OR / NOT and parentheses
      * @param text       sample value
      */
     public record RuleTestRequest(String expression, String text) {

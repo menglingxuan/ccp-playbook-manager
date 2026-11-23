@@ -22,15 +22,49 @@ const state = {
 let baseTable = null;
 let drawerTable = null;
 
-const metaItem = (setCode, code) =>
-  (state.options[setCode] || []).find((item) => item.code === code) || null;
-
-const metaLabel = (setCode, code) => {
-  const item = metaItem(setCode, code);
-  if (!item) {
-    return code || '—';
+const optionItems = (setId) => {
+  const options = state.options || {};
+  if (options.valueTypes && options.valueTypes.id === setId) {
+    return options.valueTypes.items || [];
   }
-  return item.refSetCode ? `${item.label} · ${item.refSetCode}` : item.label;
+  if (options.roles && options.roles.id === setId) {
+    return options.roles.items || [];
+  }
+  return [];
+};
+
+const metaItem = (setId, id) => optionItems(setId).find((item) => item.id === id) || null;
+
+const metaLabel = (setId, id) => {
+  const item = metaItem(setId, id);
+  if (!item) {
+    return id || '—';
+  }
+  const refName = metaSetName(item.refSetId);
+  return refName ? `${item.label} · ${refName}` : item.label;
+};
+
+/** Name of a meta set, used to describe an enumeration reference in the field editor. */
+/** Values of a referenced set, cached per set id. */
+const refSetValues = async (setId) => {
+  state.refValues = state.refValues || {};
+  if (!state.refValues[setId]) {
+    try {
+      const items = await api.get(`/api/meta/sets/${encodeURIComponent(setId)}/items`);
+      state.refValues[setId] = items.filter((item) => item.enabled).map((item) => item.label).join('、');
+    } catch (error) {
+      state.refValues[setId] = '—';
+    }
+  }
+  return state.refValues[setId];
+};
+
+const metaSetName = (setId) => {
+  if (!setId) {
+    return '';
+  }
+  const entry = (state.metaSets || []).find((row) => row.set.id === setId);
+  return entry ? entry.set.name : setId;
 };
 
 // ------------------------------------------------------------------ rendering
@@ -83,9 +117,11 @@ function renderBaseList() {
   host.innerHTML = platform.baseProducts
     .map((base) => {
       const active = base.id === state.baseId ? 'active' : '';
+      const alias = base.nickName ? ` · ${base.nickName}` : '';
       return `<div class="item ${active}" data-base="${base.id}">
-        <div class="item-id">${ui.escapeHtml(base.code)}</div>
-        <div class="item-sub">${ui.escapeHtml(base.name)} · ${ui.escapeHtml(t('common.fields'))} ${base.fieldCount}
+        <div class="item-id">${ui.escapeHtml(base.name)}</div>
+        <div class="item-sub">${ui.escapeHtml(alias)}${
+  ui.escapeHtml(t('common.fields'))} ${base.fieldCount}
           · ${ui.escapeHtml(t('common.product'))} ${base.productCount}</div>
       </div>`;
     })
@@ -129,7 +165,9 @@ function renderBasePanel() {
   }
 
   const summary = base.baseProduct;
-  ui.byId('baseTitle').textContent = `${summary.platformCode} · ${summary.code} · ${summary.name}`;
+  const alias = summary.nickName ? ` · ${summary.nickName}` : '';
+  ui.byId('baseTitle').textContent =
+    `${summary.platformCode} · ${summary.name}${alias}`;
   const text = (summary.description || '').trim();
   description.textContent = text;
   description.title = text;
@@ -324,27 +362,21 @@ function openBaseEditor() {
   if (!platform) {
     return;
   }
-  api.get('/api/catalog/base-codes/suggestions').then(openBaseEditorModal).catch(ui.showError);
+  openBaseEditorModal();
 }
 
-function openBaseEditorModal(suggestions) {
-  const used = new Set((currentPlatform()?.baseProducts || []).map((base) => base.code));
-  const free = (suggestions || []).filter((code) => !used.has(code));
+function openBaseEditorModal() {
   const modal = ui.openModal(t('products.btn.newBase'), `
     <div class="params">
       <div class="field">
-        <label>${ui.escapeHtml(t('products.form.baseCode'))}</label>
-        <input id="baseCode" type="text" list="baseCodeList" autocomplete="off"
-               placeholder="NB_IRS">
-        <datalist id="baseCodeList">
-          ${free.map((code) => `<option value="${ui.escapeHtml(code)}"></option>`).join('')}
-        </datalist>
-        <div class="hint">${ui.escapeHtml(t('products.form.baseCodeHint'))}</div>
+        <label>${ui.escapeHtml(t('products.form.displayName'))}</label>
+        <input id="baseName" type="text" placeholder="Interest Rate Swap">
+        <div class="hint">${ui.escapeHtml(t('products.form.nameHint'))}</div>
       </div>
       <div class="field">
-        <label>${ui.escapeHtml(t('products.form.displayName'))}</label>
-        <input id="baseName" type="text" placeholder="${ui.escapeHtml(t('products.form.blankNameHint'))}">
-        <div class="hint">${ui.escapeHtml(t('products.form.nameHint'))}</div>
+        <label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="baseNick" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}">
+        <div class="hint">${ui.escapeHtml(t('products.form.nickNameHint'))}</div>
       </div>
     </div>
     <div class="field" style="margin-bottom:12px">
@@ -410,17 +442,17 @@ function openBaseEditorModal(suggestions) {
 
   modal.root.querySelector('#baseCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#baseSave').addEventListener('click', async () => {
-    const code = modal.root.querySelector('#baseCode').value.trim().toUpperCase();
-    if (!code) {
-      ui.toast(t('products.toast.baseCodeRequired'), 'error');
+    const name = modal.root.querySelector('#baseName').value.trim();
+    if (!name) {
+      ui.toast(t('products.toast.baseNameRequired'), 'error');
       return;
     }
     try {
       const created = await api.post(
         `/api/catalog/platforms/${encodeURIComponent(state.platformCode)}/base-products`,
         {
-          code,
-          name: modal.root.querySelector('#baseName').value.trim() || null,
+          name,
+          nickName: modal.root.querySelector('#baseNick').value.trim() || null,
           description: modal.root.querySelector('#baseDesc').value.trim() || null,
         },
       );
@@ -430,7 +462,7 @@ function openBaseEditorModal(suggestions) {
         ui.toast(t('products.toast.baseFieldsImported', (result.created || []).length), 'ok');
       }
       modal.close();
-      ui.toast(t('products.toast.baseCreated', created.code), 'ok');
+      ui.toast(t('products.toast.baseCreated', created.name), 'ok');
       await loadPlatforms();
       await loadBase(created.id);
     } catch (error) {
@@ -454,6 +486,10 @@ function openBaseMetaEditor() {
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
         <input id="ebName" type="text" value="${ui.escapeHtml(summary.name)}">
         <div class="hint">${ui.escapeHtml(t('products.form.nameHint'))}</div></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="ebNick" type="text" value="${ui.escapeHtml(summary.nickName || '')}" placeholder="${
+  ui.escapeHtml(t('products.form.optionalHint'))}">
+        <div class="hint">${ui.escapeHtml(t('products.form.nickNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="ebOrder" type="number" min="1" value="${summary.sortOrder}"></div>
     </div>
@@ -466,6 +502,7 @@ function openBaseMetaEditor() {
     try {
       await api.patch(`/api/catalog/base-products/${summary.id}`, {
         name: modal.root.querySelector('#ebName').value.trim(),
+        nickName: modal.root.querySelector('#ebNick').value.trim() || null,
         description: modal.root.querySelector('#ebDesc').value.trim() || null,
         sortOrder: Number(modal.root.querySelector('#ebOrder').value) || summary.sortOrder,
       });
@@ -488,7 +525,7 @@ async function deleteBase() {
     return;
   }
   const summary = base.baseProduct;
-  if (!window.confirm(t('products.confirm.deleteBase', summary.code))) {
+  if (!window.confirm(t('products.confirm.deleteBase', summary.name))) {
     return;
   }
   try {
@@ -506,11 +543,11 @@ async function deleteBase() {
 
 /** Tag selector rendered as directly clickable pills; the active ones use the accent style. */
 function tagSelector(selected) {
-  const chips = (state.options.FIELD_TAG || [])
+  const chips = (state.options.tags || [])
     .map((item) => {
-      const on = selected.includes(item.code) ? 'on' : '';
-      return `<button type="button" class="tag-pill ${on}" data-tag="${ui.escapeHtml(item.code)}"
-        aria-pressed="${selected.includes(item.code) ? 'true' : 'false'}">${ui.escapeHtml(item.label)}</button>`;
+      const on = selected.includes(item.id) ? 'on' : '';
+      return `<button type="button" class="tag-pill ${on}" data-tag="${ui.escapeHtml(item.id)}"
+        aria-pressed="${selected.includes(item.id) ? 'true' : 'false'}">${ui.escapeHtml(item.label)}</button>`;
     })
     .join('');
   return `<div class="tag-pills" id="ffTags">${chips || `<span class="muted">${ui.escapeHtml(t('common.none'))}</span>`}</div>`;
@@ -559,14 +596,14 @@ function openFieldEditor(field) {
         <input id="ffHeader" type="text" value="${editing ? ui.escapeHtml(field.header) : ''}"></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.valueType'))}</label>
         <select id="ffType">
-          ${(state.options.VALUE_TYPE || []).map((item) => `<option value="${ui.escapeHtml(item.code)}"
-            ${editing && field.valueTypeCode === item.code ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
+          ${(state.options.valueTypes.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
+            ${editing && field.valueTypeId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
         </select>
       </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.role'))}</label>
         <select id="ffRole">
-          ${(state.options.FIELD_ROLE || []).map((item) => `<option value="${ui.escapeHtml(item.code)}"
-            ${editing && field.roleCode === item.code ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
+          ${(state.options.roles.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
+            ${editing && field.roleId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
         </select>
       </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.required'))}</label>
@@ -598,14 +635,14 @@ function openFieldEditor(field) {
 
   const typeSelect = modal.root.querySelector('#ffType');
   const hint = modal.root.querySelector('#ffHint');
-  const syncHint = () => {
-    const item = metaItem('VALUE_TYPE', typeSelect.value);
-    if (!item || !item.refSetCode) {
+  const syncHint = async () => {
+    const item = metaItem((state.options.valueTypes || {}).id, typeSelect.value);
+    if (!item || !item.refSetId) {
       hint.textContent = t('products.form.headerHint');
       return;
     }
-    const values = (state.options[item.refSetCode] || []).map((entry) => entry.label).join('、');
-    hint.textContent = t('products.form.refHint', item.refSetCode, values || '—');
+    const values = await refSetValues(item.refSetId);
+    hint.textContent = t('products.form.refHint', metaSetName(item.refSetId), values || '—');
   };
   typeSelect.addEventListener('change', syncHint);
   syncHint();
@@ -630,8 +667,8 @@ function openFieldEditor(field) {
       displayName: editing ? field.displayName : header,
       aliases: modal.root.querySelector('#ffAliases').value.split(',')
         .map((alias) => alias.trim()).filter(Boolean),
-      valueTypeCode: typeSelect.value,
-      roleCode: modal.root.querySelector('#ffRole').value,
+      valueTypeId: typeSelect.value,
+      roleId: modal.root.querySelector('#ffRole').value,
       tags: readSelectedTags(modal.root),
       required: modal.root.querySelector('#ffRequired').value === 'true',
       remark: modal.root.querySelector('#ffRemark').value.trim() || null,
@@ -700,7 +737,7 @@ function openProductCreator() {
     return;
   }
   const modal = ui.openModal(t('products.btn.newProduct'), `
-    <div class="hint" style="margin-bottom:10px">${ui.escapeHtml(base.baseProduct.code)} · ${ui.escapeHtml(base.baseProduct.name)}</div>
+    <div class="hint" style="margin-bottom:10px">${ui.escapeHtml(base.baseProduct.name)}</div>
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.productCode'))}</label>
         <input id="prCode" type="text" placeholder="IRS_SIMPLE"></div>
@@ -937,6 +974,7 @@ function renderDrawer(detail) {
     onDelete: (field) => removeProductField(product, field),
     onReorder: (fieldIds) => reorderProductFields(product.id, fieldIds),
     onLockedAction: () => ui.toast(t('products.lock.actionHint'), 'error'),
+    setName: metaSetName,
   });
   drawerTable.setOptions(state.options);
   drawerTable.setFields(detail.fields);
@@ -1083,7 +1121,7 @@ function searchRow(hit, query) {
   const matchBadge = `<span class="chip warn">${ui.escapeHtml(t(`search.match.${hit.matchedIn}`))}</span>`;
   const tagBadges = (hit.tags || [])
     .map((tag) => {
-      const item = metaItem('FIELD_TAG', tag);
+      const item = (state.options.tags || []).find((option) => option.id === tag);
       return `<span class="chip muted">${ui.escapeHtml(item ? item.label : tag)}</span>`;
     })
     .join('');
@@ -1227,6 +1265,7 @@ async function init() {
   }
   try {
     state.options = await api.get('/api/meta/options');
+    state.metaSets = await api.get('/api/meta/sets');
   } catch (error) {
     ui.showError(error);
   }
@@ -1244,6 +1283,7 @@ async function init() {
     onDelete: (field) => deleteBaseField(field),
     onReorder: (fieldIds) => reorderBaseFields(fieldIds),
     onLockedAction: () => ui.toast(t('products.lock.actionHint'), 'error'),
+  setName: metaSetName,
   });
   baseTable.setOptions(state.options);
 

@@ -39,7 +39,7 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
                 continue;
             }
             for (JsonNode base : platform.get("baseProducts")) {
-                if (baseCode.equals(base.get("code").asString())) {
+                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
                     return base.get("id").asString();
                 }
             }
@@ -108,8 +108,8 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
         payload.put("header", stored.get("header").asString());
         payload.put("displayName", stored.get("displayName").asString());
         payload.put("aliases", List.of());
-        payload.put("valueTypeCode", stored.get("valueTypeCode").asString());
-        payload.put("roleCode", stored.get("roleCode").asString());
+        payload.put("valueTypeId", stored.get("valueTypeId").asString());
+        payload.put("roleId", stored.get("roleId").asString());
         payload.put("tags", List.of());
         payload.put("required", false);
         payload.put("remark", null);
@@ -141,10 +141,10 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
             }
             assertThat(flag("SELECT required_flag FROM product_field WHERE product_id = ? AND header = ?",
                     productId, "Effective Date"))
-                    .as("%s inherits the required flag", product.get("code").asString())
+                    .as("%s inherits the required flag", product.get("id").asString())
                     .isTrue();
         }
-        assertThat(text(markerSql, TENANT, MARKER_KEY)).isEqualTo("7");
+        assertThat(text(markerSql, TENANT, MARKER_KEY)).isEqualTo("8");
         assertThat(text("SELECT schema_hash FROM base_product WHERE id = ?", baseId))
                 .as("the required flag is part of the canonical definition, so the hash is recomputed")
                 .isNotEqualTo(hashOptional);
@@ -157,7 +157,7 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
                     .get("fields");
             assertThat(fields).isNotEmpty();
             for (JsonNode field : fields) {
-                if (!"BUSINESS".equals(field.get("roleCode").asString())) {
+                if (!role("BUSINESS").equals(field.get("roleId").asString())) {
                     continue;
                 }
                 assertThat(field.get("required").asBoolean())

@@ -31,9 +31,9 @@ function chipsHtml(prefix, rules) {
     .map((rule) => {
       const severity = rule.severity === 'ERROR'
         ? t('meta.severity.errorShort') : t('meta.severity.warnShort');
-      return `<button type="button" class="chip rule-chip" data-code="${ui.escapeHtml(rule.code)}"
+      return `<button type="button" class="chip rule-chip" data-rule="${ui.escapeHtml(rule.id)}"
       title="${ui.escapeHtml(`${rule.ruleType || 'REGEX'} ${rule.content || ''} · ${severity}`)}">${
-        ui.escapeHtml(rule.code)}</button>`;
+        ui.escapeHtml(rule.label || rule.id)}</button>`;
     })
     .join('');
   return `<div class="rule-chips" id="${prefix}Chips">${chips}</div>`;
@@ -115,7 +115,7 @@ export function bindValidationEditor(root, prefix) {
 
   root.querySelectorAll(`#${prefix}Chips .rule-chip`).forEach((chip) => {
     chip.addEventListener('click', () => {
-      const code = chip.dataset.code;
+      const code = chip.dataset.rule;
       const current = input.value.trim();
       input.value = current ? `${current} ${code}` : code;
       input.dispatchEvent(new Event('input'));

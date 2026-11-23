@@ -2,6 +2,7 @@ package ac.core.service.product;
 
 import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.ProductRepository;
+import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldRole;
 import ac.domain.product.ProductSchema;
@@ -17,8 +18,8 @@ public class ProductSchemaMapper {
             List<ProductRepository.ProductFieldRow> fields, MetaLookup.Lookup lookup) {
         List<FieldDef> defs = new ArrayList<>(fields.size());
         for (ProductRepository.ProductFieldRow field : fields) {
-            defs.add(toFieldDef(field.fieldKey(), field.header(), field.aliases(), field.valueTypeCode(),
-                    field.roleCode(), field.tags(), field.required(), field.businessKey(), field.keyFlag(),
+            defs.add(toFieldDef(field.fieldKey(), field.header(), field.aliases(), field.valueTypeId(),
+                    field.roleId(), field.tags(), field.required(), field.businessKey(), field.keyFlag(),
                     field.sortOrder(), field.remark(), field.formatHint(), field.clonePattern(), lookup));
         }
         return ProductSchema.assemble(product.code(), product.name(), product.description(),
@@ -30,21 +31,22 @@ public class ProductSchemaMapper {
             List<BaseProductRepository.BaseFieldRow> fields, MetaLookup.Lookup lookup) {
         List<FieldDef> defs = new ArrayList<>(fields.size());
         for (BaseProductRepository.BaseFieldRow field : fields) {
-            defs.add(toFieldDef(field.fieldKey(), field.header(), field.aliases(), field.valueTypeCode(),
-                    field.roleCode(), field.tags(), field.required(), field.businessKey(), field.keyFlag(),
+            defs.add(toFieldDef(field.fieldKey(), field.header(), field.aliases(), field.valueTypeId(),
+                    field.roleId(), field.tags(), field.required(), field.businessKey(), field.keyFlag(),
                     field.sortOrder(), field.remark(), field.formatHint(), field.clonePattern(), lookup));
         }
-        return ProductSchema.assemble(base.code(), base.name(), base.description(), defs);
+        return ProductSchema.assemble(base.id(), base.name(), base.description(), defs);
     }
 
-    private FieldDef toFieldDef(String key, String header, List<String> aliases, String valueTypeCode,
-            String roleCode, List<String> tags, boolean required, boolean businessKey, boolean keyFlag,
+    private FieldDef toFieldDef(String key, String header, List<String> aliases, String valueTypeId,
+            String roleId, List<String> tagIds, boolean required, boolean businessKey, boolean keyFlag,
             int sortOrder, String remark, String formatHint, String clonePattern, MetaLookup.Lookup lookup) {
-        MetaLookup.ValueTypeSpec spec = lookup.valueType(valueTypeCode);
-        FieldRole role = "MANAGED".equalsIgnoreCase(roleCode == null ? "" : roleCode)
-                ? FieldRole.MANAGED : FieldRole.BUSINESS;
+        MetaLookup.ValueTypeSpec spec = lookup.valueType(valueTypeId);
+        FieldRole role = RequiredMeta.isManagedRole(roleId) ? FieldRole.MANAGED : FieldRole.BUSINESS;
+        List<String> tagLabels = tagIds == null ? List.of()
+                : tagIds.stream().map(lookup::tagLabel).toList();
         return new FieldDef(key, sortOrder, header, aliases, spec.fieldType(), role, required, businessKey,
                 keyFlag, formatHint == null ? "" : formatHint, clonePattern == null ? "" : clonePattern, 1,
-                tags, spec.enumValues());
+                tagLabels, spec.enumValues());
     }
 }

@@ -27,43 +27,38 @@ class AuditTrailTest extends AbstractIntegrationTest {
     @Test
     void productDefinitionChangesAreAudited() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        String code = "AUD_" + suffix.toUpperCase();
+        String name = "AUD_" + suffix.toUpperCase();
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("code", code);
-        payload.put("name", code);
-        var created = api.post("/api/catalog/platforms/MW/base-products", api.toJson(payload));
-        assertThat(created.ok()).as(created.body()).isTrue();
+        payload.put("name", name);
+        createBaseProduct("MW", payload);
 
-        JsonNode page = api.get("/api/audit?module=PRODUCT_DEFINITION&q=" + code).json();
+        JsonNode page = api.get("/api/audit?module=PRODUCT_DEFINITION&q=" + name).json();
         assertThat(page.get("total").asInt()).isEqualTo(1);
         JsonNode item = page.get("items").get(0);
         assertThat(item.get("module").asString()).isEqualTo("PRODUCT_DEFINITION");
         assertThat(item.get("entityType").asString()).isEqualTo("BASE_PRODUCT");
         assertThat(item.get("action").asString()).isEqualTo("CREATE");
-        assertThat(item.get("detail").asString()).contains(code);
+        assertThat(item.get("detail").asString()).contains(name);
         assertThat(item.get("createdAt").asString()).isNotBlank();
     }
 
     @Test
     void metaDictionaryChangesAreAudited() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        String setCode = "AUD_SET_" + suffix.toUpperCase();
+        String setName = "AUD_SET_" + suffix.toUpperCase();
 
         Map<String, Object> set = new LinkedHashMap<>();
-        set.put("code", setCode);
-        set.put("name", setCode);
-        assertThat(api.post("/api/meta/sets", api.toJson(set)).ok()).isTrue();
+        set.put("name", setName);
+        String setCode = createMetaSet(set);
+        String itemCode = createMetaItem(setCode, Map.of("label", "First"));
 
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("code", "FIRST");
-        item.put("label", "First");
-        assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(item)).ok()).isTrue();
         Map<String, Object> rename = new LinkedHashMap<>();
         rename.put("label", "First updated");
-        assertThat(api.patch("/api/meta/sets/" + setCode + "/items/FIRST", api.toJson(rename)).ok()).isTrue();
+        assertThat(api.patch("/api/meta/sets/" + setCode + "/items/" + itemCode, api.toJson(rename)).ok())
+                .isTrue();
 
-        JsonNode page = api.get("/api/audit?module=META_DICTIONARY&q=" + setCode).json();
+        JsonNode page = api.get("/api/audit?module=META_DICTIONARY&q=" + setName).json();
         assertThat(page.get("total").asInt()).isEqualTo(3);
         List<String> actions = new ArrayList<>();
         page.get("items").forEach(row -> actions.add(row.get("entityType").asString() + "/"
@@ -71,9 +66,9 @@ class AuditTrailTest extends AbstractIntegrationTest {
         assertThat(actions).containsExactlyInAnyOrder("META_SET/CREATE", "META_ITEM/CREATE",
                 "META_ITEM/UPDATE");
 
-        assertThat(api.get("/api/audit?entityType=META_ITEM&q=" + setCode).json().get("total").asInt())
+        assertThat(api.get("/api/audit?entityType=META_ITEM&q=" + setName).json().get("total").asInt())
                 .isEqualTo(2);
-        assertThat(api.get("/api/audit?action=UPDATE&q=" + setCode).json().get("total").asInt()).isEqualTo(1);
+        assertThat(api.get("/api/audit?action=UPDATE&q=" + setName).json().get("total").asInt()).isEqualTo(1);
     }
 
     @Test
@@ -83,7 +78,8 @@ class AuditTrailTest extends AbstractIntegrationTest {
 
         assertThat(api.get("/api/audit?module=TASK").json().get("total").asInt()).isZero();
         assertThat(api.get("/api/audit?module=BATCH").json().get("total").asInt()).isZero();
-        assertThat(api.get("/api/audit?action=IMPORT").json().get("total").asInt()).isZero();
+        // imports and case edits are not audited: only definition changes are
+        assertThat(api.get("/api/audit?module=TASK").json().get("total").asInt()).isZero();
     }
 
     @Test

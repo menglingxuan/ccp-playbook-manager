@@ -333,7 +333,7 @@ async function loadBaseProductOptions() {
       }
       options.push(`<optgroup label="${ui.escapeHtml(platform.name || platform.code)}">`);
       items.forEach((base) => {
-        options.push(`<option value="${ui.escapeHtml(base.code)}">${ui.escapeHtml(base.code)}</option>`);
+        options.push(`<option value="${ui.escapeHtml(base.id)}">${ui.escapeHtml(base.name)}</option>`);
       });
       options.push('</optgroup>');
     });

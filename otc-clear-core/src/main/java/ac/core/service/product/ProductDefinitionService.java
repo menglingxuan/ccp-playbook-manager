@@ -24,9 +24,9 @@ import ac.core.service.product.ProductViews.PlatformView;
 import ac.core.service.product.ProductViews.ProductDetail;
 import ac.core.service.product.ProductViews.ProductFieldView;
 import ac.core.service.product.ProductViews.ProductSummary;
+import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.BaseProductCode;
 import ac.domain.product.ColumnNames;
-import ac.domain.product.FieldRole;
 import ac.domain.product.PlatformCode;
 import ac.domain.product.ProductSchema;
 import ac.domain.table.CsvTableReader;
@@ -70,7 +70,7 @@ public class ProductDefinitionService {
     private static final Pattern PRODUCT_CODE = Pattern.compile("[A-Z0-9][A-Z0-9_.-]{0,63}");
 
     /** Value type used when columns are imported straight from a file header. */
-    private static final String VALUE_TYPE_TEXT = "TEXT";
+    /** Text value type and business role, the defaults of the quick field import. */
     private static final int VALIDATION_EXPR_LENGTH = 512;
 
     private final BaseProductRepository baseRepository;
@@ -195,29 +195,33 @@ public class ProductDefinitionService {
     // ------------------------------------------------------------ base products
 
     /**
-     * Creates a base product for the platform. Codes are free form so each platform can carry its own
-     * catalogue (for example {@code NB IRS} style codes on CFETS); the seeded codes are only
-     * suggestions.
+     * Creates a base product for the platform.
+     *
+     * <p>The user only names it: the internal id is generated, immutable and used by the rows that
+     * refer to the base product.
      */
     @Transactional
-    public BaseProductSummary createBaseProduct(String tenantId, String platformCode, String baseCode,
-            String name, String description) {
+    public BaseProductSummary createBaseProduct(String tenantId, String platformCode, String name,
+            String nickName, String description) {
         PlatformCode platform = requirePlatform(platformCode);
-        String code = requireCode(baseCode, "Base product code");
-        if (baseRepository.findByCode(tenantId, platform.name(), code).isPresent()) {
+        String displayName = MetaService.requireText(name, "Base product name");
+        if (baseRepository.nameTaken(tenantId, platform.name(), displayName, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Base product " + platform.name() + "/" + code + " already exists");
+                    "Base product '" + displayName + "' already exists on " + platform.name());
+        }
+        String nick = MetaService.normalizeNickName(nickName);
+        if (nick != null && baseRepository.nickNameTaken(tenantId, platform.name(), nick, null)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used on " + platform.name());
         }
         int sortOrder = (int) baseRepository.countByPlatform(tenantId, platform.name()) + 1;
-        String displayName = name == null || name.isBlank()
-                ? BaseProductCode.find(code).map(BaseProductCode::displayName).orElse(code) : name.trim();
         LocalDateTime now = time.nowUtc();
-        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, platform.name(), code,
-                displayName, description, "ACTIVE", sortOrder, null, now, now);
+        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, platform.name(), displayName,
+                nick, description, "ACTIVE", sortOrder, null, now, now);
         baseRepository.insert(row);
         refreshBaseHash(tenantId, row.id());
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, row.id(), "CREATE",
-                Map.of("platform", platform.name(), "code", code));
+                Map.of("platform", platform.name(), "name", displayName));
         return toSummary(tenantId, requireBase(tenantId, row.id()));
     }
 
@@ -248,7 +252,7 @@ public class ProductDefinitionService {
             order++;
             String fieldKey = suggestFieldKey(header, baseProductId, null);
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, fieldKey, header,
-                    header, List.of(), VALUE_TYPE_TEXT, FieldRole.BUSINESS.name(), List.of(), true, true,
+                    header, List.of(), RequiredMeta.TEXT_ID, RequiredMeta.BUSINESS_ID, List.of(), true, true,
                     false, order, null, "", "", null);
             baseRepository.insertField(row);
             created.add(fieldKey);
@@ -260,13 +264,24 @@ public class ProductDefinitionService {
     }
 
     @Transactional
-    public void updateBaseProduct(String tenantId, String baseProductId, String name, String description,
-            Integer sortOrder) {
+    public void updateBaseProduct(String tenantId, String baseProductId, String name, String nickName,
+            String description, Integer sortOrder) {
         BaseProductRow base = requireBase(tenantId, baseProductId);
+        String displayName = MetaService.requireText(name, "Base product name");
+        if (baseRepository.nameTaken(tenantId, base.platformCode(), displayName, baseProductId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Base product '" + displayName + "' already exists on " + base.platformCode());
+        }
+        String nick = MetaService.normalizeNickName(nickName);
+        if (nick != null && baseRepository.nickNameTaken(tenantId, base.platformCode(), nick,
+                baseProductId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used on " + base.platformCode());
+        }
         int order = sortOrder == null ? base.sortOrder() : sortOrder;
-        baseRepository.update(baseProductId, MetaService.requireText(name, "Base product name"), description,
-                order, time.nowUtc());
-        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, baseProductId, "UPDATE", Map.of("name", name));
+        baseRepository.update(baseProductId, displayName, nick, description, order, time.nowUtc());
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, baseProductId,
+                "UPDATE", Map.of("name", displayName));
     }
 
     @Transactional
@@ -295,7 +310,7 @@ public class ProductDefinitionService {
         requireFreeOrder(tenantId, baseProductId, order, null);
         String normalizedExpr = requireValidationExpr(tenantId, request.validationExpr());
         BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, spec.fieldKey(),
-                spec.header(), request.displayName(), spec.aliases(), spec.valueTypeCode(), spec.roleCode(),
+                spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), true, false, order, request.remark(), "", "",
                 normalizedExpr);
         baseRepository.insertField(row);
@@ -321,7 +336,7 @@ public class ProductDefinitionService {
             requireDerivedFieldsRequired(tenantId, baseProductId, existing);
         }
         BaseFieldRow updated = new BaseFieldRow(existing.id(), tenantId, baseProductId, spec.fieldKey(),
-                spec.header(), request.displayName(), spec.aliases(), spec.valueTypeCode(), spec.roleCode(),
+                spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), existing.businessKey(), existing.keyFlag(), order,
                 request.remark(), existing.formatHint(), existing.clonePattern(), normalizedExpr);
         baseRepository.updateField(updated, time.nowUtc());
@@ -379,7 +394,7 @@ public class ProductDefinitionService {
         Set<String> excluded = new LinkedHashSet<>(excludedFieldKeys == null ? List.of() : excludedFieldKeys);
 
         LocalDateTime now = time.nowUtc();
-        ProductRow row = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(), base.code(),
+        ProductRow row = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
                 productCode, MetaService.requireText(name, "Product name"), description, "ACTIVE", false, null,
                 now, now);
         productRepository.insert(row);
@@ -458,7 +473,7 @@ public class ProductDefinitionService {
 
         ProductFieldRow updated = new ProductFieldRow(existing.id(), tenantId, productId,
                 existing.baseFieldId(), existing.fieldKey(), existing.header(), existing.displayName(),
-                existing.aliases(), existing.valueTypeCode(), existing.roleCode(), update.tags(),
+                existing.aliases(), existing.valueTypeId(), existing.roleId(), update.tags(),
                 update.required(), existing.businessKey(),
                 existing.keyFlag(), order, update.remark(), existing.formatHint(), existing.clonePattern(),
                 validationExpr);
@@ -549,20 +564,20 @@ public class ProductDefinitionService {
 
     // -------------------------------------------------------------------- helpers
 
-    private record FieldSpec(String fieldKey, String header, List<String> aliases, String valueTypeCode,
-            String roleCode, List<String> tags) {
+    private record FieldSpec(String fieldKey, String header, List<String> aliases, String valueTypeId,
+            String roleId, List<String> tags) {
     }
 
     private FieldSpec validateField(String tenantId, FieldRequest request, MetaLookup.Lookup lookup,
             String baseProductId, BaseFieldRow existing) {
         String header = MetaService.requireText(request.header(), "Field header");
-        String valueTypeCode = MetaService.requireCode(request.valueTypeCode(), "Value type");
-        String roleCode = MetaService.requireCode(request.roleCode(), "Role type");
-        if (!lookup.hasValueType(valueTypeCode)) {
-            throw ApiException.invalid("Unknown value type '" + valueTypeCode + "'");
+        String valueTypeId = requireId(request.valueTypeId(), "Value type");
+        String roleId = requireId(request.roleId(), "Role type");
+        if (!lookup.hasValueType(valueTypeId)) {
+            throw ApiException.invalid("Unknown value type");
         }
-        if (!lookup.roleLabels().containsKey(roleCode)) {
-            throw ApiException.invalid("Unknown role type '" + roleCode + "'");
+        if (!lookup.roleLabels().containsKey(roleId)) {
+            throw ApiException.invalid("Unknown role type");
         }
         validateTags(tenantId, request.tags());
 
@@ -579,7 +594,7 @@ public class ProductDefinitionService {
             }
         }
 
-        return new FieldSpec(fieldKey, header, TagCodec.normalize(request.aliases()), valueTypeCode, roleCode,
+        return new FieldSpec(fieldKey, header, TagCodec.normalize(request.aliases()), valueTypeId, roleId,
                 TagCodec.normalize(request.tags()));
     }
 
@@ -588,8 +603,8 @@ public class ProductDefinitionService {
             return;
         }
         for (String tag : tags) {
-            if (!metaService.itemEnabled(tenantId, MetaService.FIELD_TAG_SET, tag)) {
-                throw ApiException.invalid("Unknown tag '" + tag + "'");
+            if (!metaService.tagItemEnabled(tenantId, tag)) {
+                throw ApiException.invalid("Unknown tag");
             }
         }
     }
@@ -644,7 +659,7 @@ public class ProductDefinitionService {
                 || copy.validationExpr().equals(previousExpression == null ? "" : previousExpression);
         ProductFieldRow updated = new ProductFieldRow(copy.id(), copy.tenantId(), copy.productId(),
                 baseField.id(), baseField.fieldKey(), baseField.header(), baseField.displayName(),
-                baseField.aliases(), baseField.valueTypeCode(), baseField.roleCode(), copy.tags(), required,
+                baseField.aliases(), baseField.valueTypeId(), baseField.roleId(), copy.tags(), required,
                 baseField.businessKey(), baseField.keyFlag(), copy.sortOrder(), copy.remark(),
                 baseField.formatHint(), baseField.clonePattern(),
                 inherited ? baseField.validationExpr() : copy.validationExpr());
@@ -653,8 +668,8 @@ public class ProductDefinitionService {
 
     private ProductFieldRow copyOf(String tenantId, String productId, BaseFieldRow baseField, int sortOrder) {
         return new ProductFieldRow(Ids.newId(), tenantId, productId, baseField.id(), baseField.fieldKey(),
-                baseField.header(), baseField.displayName(), baseField.aliases(), baseField.valueTypeCode(),
-                baseField.roleCode(), baseField.tags(), baseField.required(), baseField.businessKey(),
+                baseField.header(), baseField.displayName(), baseField.aliases(), baseField.valueTypeId(),
+                baseField.roleId(), baseField.tags(), baseField.required(), baseField.businessKey(),
                 baseField.keyFlag(), sortOrder, baseField.remark(), baseField.formatHint(),
                 baseField.clonePattern(), baseField.validationExpr());
     }
@@ -682,7 +697,7 @@ public class ProductDefinitionService {
         Set<String> known = metaService.rules(tenantId).keySet();
         List<String> unknown = expression.codes().stream().filter(code -> !known.contains(code)).toList();
         if (!unknown.isEmpty()) {
-            throw ApiException.invalid("Unknown validation rule code(s): " + String.join(", ", unknown));
+            throw ApiException.invalid("Unknown validation rule(s): " + String.join(", ", unknown));
         }
         return text;
     }
@@ -783,6 +798,15 @@ public class ProductDefinitionService {
     }
 
     /** Normalizes a code and validates it against {@link #PRODUCT_CODE}. */
+    private static String requireId(String value, String label) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.isEmpty()) {
+            throw ApiException.invalid(label + " is required");
+        }
+        return trimmed;
+    }
+
+    /** Normalizes a code and validates it against {@link #PRODUCT_CODE}. */
     private static String requireCode(String value, String label) {
         String normalized = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
         if (!PRODUCT_CODE.matcher(normalized).matches()) {
@@ -794,15 +818,15 @@ public class ProductDefinitionService {
     private BaseProductSummary toSummary(String tenantId, BaseProductRow row) {
         long fieldCount = baseRepository.listFields(tenantId, row.id()).size();
         long productCount = productRepository.countByBaseProduct(row.id());
-        return new BaseProductSummary(row.id(), row.platformCode(), row.code(), row.name(), row.description(),
-                row.sortOrder(), fieldCount, productCount, row.schemaHash());
+        return new BaseProductSummary(row.id(), row.platformCode(), row.name(), row.nickName(),
+                row.description(), row.sortOrder(), fieldCount, productCount, row.schemaHash());
     }
 
     private ProductSummary toSummary(String tenantId, ProductRow row) {
         List<ProductFieldRow> fields = productRepository.listFields(tenantId, row.id());
         long caseCount = caseRepository.countByProduct(tenantId, row.code());
         boolean definitionValid = row.strictMatch() || !hasDuplicateTradeHeaders(fields);
-        return new ProductSummary(row.id(), row.platformCode(), row.baseProductCode(), row.code(), row.name(),
+        return new ProductSummary(row.id(), row.platformCode(), row.baseProductId(), row.code(), row.name(),
                 row.description(), row.status(), row.strictMatch(), fields.size(), caseCount,
                 row.schemaHash(), definitionValid);
     }
@@ -811,7 +835,7 @@ public class ProductDefinitionService {
     private static boolean hasDuplicateTradeHeaders(List<ProductFieldRow> fields) {
         Set<String> seen = new HashSet<>();
         for (ProductFieldRow field : fields) {
-            if ("MANAGED".equalsIgnoreCase(field.roleCode())) {
+            if (RequiredMeta.isManagedRole(field.roleId())) {
                 continue;
             }
             if (!seen.add(ColumnNames.key(field.header()))) {
@@ -822,33 +846,25 @@ public class ProductDefinitionService {
     }
 
     private BaseFieldView toBaseFieldView(BaseFieldRow field, MetaLookup.Lookup lookup) {
-        MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeCode());
+        MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeId());
         return new BaseFieldView(field.id(), field.fieldKey(), field.header(), field.displayName(),
-                field.aliases(), field.valueTypeCode(), spec.label(), field.roleCode(),
-                lookup.roleLabels().getOrDefault(field.roleCode(), field.roleCode()), field.tags(),
+                field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
+                lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
                 field.required(), field.sortOrder(), field.remark(), field.validationExpr());
     }
 
     private ProductFieldView toProductFieldView(ProductFieldRow field, BaseFieldRow baseField,
             MetaLookup.Lookup lookup) {
-        MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeCode());
+        MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeId());
         int baseSortOrder = baseField == null ? field.sortOrder() : baseField.sortOrder();
         return new ProductFieldView(field.id(), field.baseFieldId(), field.fieldKey(), field.header(),
-                field.displayName(), field.aliases(), field.valueTypeCode(), spec.label(), field.roleCode(),
-                lookup.roleLabels().getOrDefault(field.roleCode(), field.roleCode()), field.tags(),
+                field.displayName(), field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
+                lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
                 field.required(), baseField != null && baseField.required(), field.sortOrder(), baseSortOrder,
                 field.remark(), field.validationExpr());
     }
 
     /** Starter codes offered as suggestions when adding a base product to a platform. */
-    public List<String> suggestedBaseCodes() {
-        List<String> codes = new ArrayList<>();
-        for (BaseProductCode code : BaseProductCode.all()) {
-            codes.add(code.name());
-        }
-        return codes;
-    }
-
     /** Raw meta items, exposed for the definition screens. */
     public List<MetaRepository.MetaItemRow> rawItems(String tenantId) {
         return metaRepository.allItems(tenantId);

@@ -60,7 +60,7 @@ class ValidationRuleTest {
         Map<String, ValidationRule> rules = Map.of(
                 "ALPHA", ValidationRule.compile("ALPHA", null, "REGEX", "[A-Z]*"),
                 "LEN3", ValidationRule.compile("LEN3", null, "WILDCARD", "???"));
-        RuleExpression expression = RuleExpression.parse("alpha and LEN3");
+        RuleExpression expression = RuleExpression.parse("ALPHA and LEN3");
 
         // asking to skip blanks keeps them out of the result
         assertThat(ValidationOutcome.evaluate(expression, "  ", rules, ValidationOptions.SKIP_BLANK)

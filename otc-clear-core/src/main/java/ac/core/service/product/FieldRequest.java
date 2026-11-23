@@ -9,13 +9,13 @@ import java.util.List;
  * @param header        column header
  * @param displayName   internal display name (not shown in the list)
  * @param aliases       alternative headers
- * @param valueTypeCode VALUE_TYPE meta item code
- * @param roleCode      FIELD_ROLE meta item code
- * @param tags          FIELD_TAG meta item codes
+ * @param valueTypeId   id of a VALUE_TYPE meta item
+ * @param roleId        id of a FIELD_ROLE meta item
+ * @param tags          ids of the tag values
  * @param required      whether the value must be present
  * @param remark        free form note
  * @param sortOrder     1-based order; appended when {@code null}
- * @param validationExpr rule codes combined with {@code AND}, {@code OR}, {@code NOT} and parentheses;
+ * @param validationExpr rule ids combined with {@code AND}, {@code OR}, {@code NOT} and parentheses;
  *                       blank clears the binding
  */
 public record FieldRequest(
@@ -23,8 +23,8 @@ public record FieldRequest(
         String header,
         String displayName,
         List<String> aliases,
-        String valueTypeCode,
-        String roleCode,
+        String valueTypeId,
+        String roleId,
         List<String> tags,
         boolean required,
         String remark,

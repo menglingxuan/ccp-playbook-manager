@@ -381,6 +381,26 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(continued.get("totalRows").asInt()).isEqualTo(2);
     }
 
+    @Test
+    void longProductCodesFitTheBatchAndCaseColumns() {
+        // product.code allows 64 characters, so the columns that copy it have to hold the same value
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase(java.util.Locale.ROOT);
+        String code = "LONG_" + suffix + "X".repeat(53);
+        assertThat(code).hasSize(64);
+        String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
+                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"), code);
+        String csv = CSV_TEMPLATE.formatted("LONG-" + suffix, "LONG-" + suffix);
+
+        JsonNode result = importSheet(csv, "long_" + suffix + ".csv", productCode, Map.of());
+
+        assertThat(result.get("batchCount").asInt()).isEqualTo(1);
+        assertThat(result.get("totalRows").asInt()).isEqualTo(2);
+        String batchId = result.get("batches").get(0).get("batchId").asString();
+        assertThat(api.get("/api/batches/" + batchId).json().get("productCode").asString()).isEqualTo(code);
+        assertThat(api.get("/api/batches/" + batchId + "/cases").json().get("items").get(0)
+                .get("productCode").asString()).isEqualTo(code);
+    }
+
     /** Uploads and imports the CSV with extra top level request flags, returning the import response. */
     private JsonNode importSheet(String csv, String fileName, String productCode, Map<String, Object> flags) {
         var upload = api.upload("/api/uploads", fileName, csv.getBytes(StandardCharsets.UTF_8));
@@ -416,7 +436,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(item.get("sourcePath").asString())
                 .contains("/uploads/").contains(upload.json().get("uploadId").asString()).endsWith(".csv");
         assertThat(item.get("sourceExists").asBoolean()).isTrue();
-        assertThat(item.get("baseProducts").toString()).contains("\"IRS\"");
+        assertThat(item.get("baseProducts").toString()).contains("Interest Rate Swap");
         assertThat(item.get("name").asString()).isNotEmpty();
 
         String tomorrow = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1).toString();
@@ -424,9 +444,11 @@ class ImportFlowTest extends AbstractIntegrationTest {
                 .as("a future start date excludes the task").isZero();
 
         // the product filter works on base products, so any derivative of IRS matches
-        assertThat(api.get("/api/tasks?q=" + taskId + "&product=IRS").json().get("total").asInt())
+        String irs = java.net.URLEncoder.encode(seedBaseName("IRS"), StandardCharsets.UTF_8);
+        assertThat(api.get("/api/tasks?q=" + taskId + "&product=" + irs).json().get("total").asInt())
                 .isEqualTo(1);
-        assertThat(api.get("/api/tasks?q=" + taskId + "&product=OIS").json().get("total").asInt()).isZero();
+        String ois = java.net.URLEncoder.encode(seedBaseName("OIS"), StandardCharsets.UTF_8);
+        assertThat(api.get("/api/tasks?q=" + taskId + "&product=" + ois).json().get("total").asInt()).isZero();
 
         // the free text search also matches the task name
         String taskName = item.get("name").asString();

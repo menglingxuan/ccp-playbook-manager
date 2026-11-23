@@ -31,7 +31,9 @@ class RuleExpressionTest {
         assertThat(RuleExpression.parse("A OR B").test(code -> "B".equals(code))).isTrue();
         assertThat(RuleExpression.parse("NOT A").test(code -> false)).isTrue();
         assertThat(RuleExpression.parse("NOT A").test(code -> true)).isFalse();
-        assertThat(RuleExpression.parse("a and not b").test(code -> "A".equals(code))).isTrue();
+        assertThat(RuleExpression.parse("a and not b").test(code -> "a".equals(code))).isTrue();
+        // keywords are matched in any case, the rule id itself is case sensitive
+        assertThat(RuleExpression.parse("a AND NOT b").codes()).containsExactlyInAnyOrder("a", "b");
     }
 
     @Test
@@ -64,6 +66,6 @@ class RuleExpressionTest {
         assertThatThrownBy(() -> RuleExpression.parse("A & B"))
                 .isInstanceOf(RuleSyntaxException.class).hasMessageContaining("Unexpected character");
         assertThatThrownBy(() -> RuleExpression.parse("AND A"))
-                .isInstanceOf(RuleSyntaxException.class).hasMessageContaining("needs a rule code");
+                .isInstanceOf(RuleSyntaxException.class).hasMessageContaining("needs a rule");
     }
 }

@@ -12,6 +12,9 @@ const SORT_KEYS = new Set(['order', 'baseOrder', 'header', 'valueType', 'role', 
 
 const normalize = (value) => String(value ?? '').trim().toLowerCase();
 
+/** Built-in role that marks a column as a managed column; its chip uses the informational tone. */
+const MANAGED_ROLE_ID = '30000000-0000-4000-8000-000000000002';
+
 /** Creates a field table bound to the `[data-ft]` markers found inside {@code root}. */
 export function createFieldTable(config) {
   const {
@@ -23,6 +26,7 @@ export function createFieldTable(config) {
     onDelete,
     onReorder,
     onLockedAction,
+    setName = () => '',
   } = config;
 
   const node = (role) => root.querySelector(`[data-ft="${role}"]`);
@@ -40,15 +44,30 @@ export function createFieldTable(config) {
     dragId: null,
   };
 
-  const metaItem = (setCode, code) =>
-    (state.options[setCode] || []).find((item) => item.code === code) || null;
-
-  const label = (setCode, code) => {
-    const item = metaItem(setCode, code);
-    if (!item) {
-      return code || '—';
+  /** Items of the dictionary a field refers to; the field table only needs these three. */
+  const optionItems = (setCode) => {
+    const options = state.options || {};
+    if (setCode === 'VALUE_TYPE') {
+      return (options.valueTypes || {}).items || [];
     }
-    return item.refSetCode ? `${item.label} · ${item.refSetCode}` : item.label;
+    if (setCode === 'FIELD_ROLE') {
+      return (options.roles || {}).items || [];
+    }
+    if (setCode === 'FIELD_TAG') {
+      return options.tags || [];
+    }
+    return [];
+  };
+
+  const metaItem = (setCode, id) => optionItems(setCode).find((item) => item.id === id) || null;
+
+  const label = (setCode, id) => {
+    const item = metaItem(setCode, id);
+    if (!item) {
+      return id || '—';
+    }
+    const refName = item.refSetId ? setName(item.refSetId) : '';
+    return refName ? `${item.label} · ${refName}` : item.label;
   };
 
   // ------------------------------------------------------------ filter model
@@ -64,10 +83,10 @@ export function createFieldTable(config) {
 
   function matches(field) {
     const { query, valueType, role, tag, requiredOnly } = state.filters;
-    if (valueType && field.valueTypeCode !== valueType) {
+    if (valueType && field.valueTypeId !== valueType) {
       return false;
     }
-    if (role && field.roleCode !== role) {
+    if (role && field.roleId !== role) {
       return false;
     }
     if (tag && !(field.tags || []).includes(tag)) {
@@ -83,10 +102,10 @@ export function createFieldTable(config) {
     return [
       field.header,
       ...(field.aliases || []),
-      label('VALUE_TYPE', field.valueTypeCode),
-      label('FIELD_ROLE', field.roleCode),
+      label('VALUE_TYPE', field.valueTypeId),
+      label('FIELD_ROLE', field.roleId),
       ...(field.tags || []),
-      ...(field.tags || []).map((code) => (metaItem('FIELD_TAG', code) || {}).label || code),
+      ...(field.tags || []).map((id) => (metaItem('FIELD_TAG', id) || {}).label || id),
       field.remark || '',
     ]
       .join(' ')
@@ -103,9 +122,9 @@ export function createFieldTable(config) {
       case 'required':
         return Number(left.required) - Number(right.required);
       case 'valueType':
-        return label('VALUE_TYPE', left.valueTypeCode).localeCompare(label('VALUE_TYPE', right.valueTypeCode));
+        return label('VALUE_TYPE', left.valueTypeId).localeCompare(label('VALUE_TYPE', right.valueTypeId));
       case 'role':
-        return label('FIELD_ROLE', left.roleCode).localeCompare(label('FIELD_ROLE', right.roleCode));
+        return label('FIELD_ROLE', left.roleId).localeCompare(label('FIELD_ROLE', right.roleId));
       default:
         return String(left.header).localeCompare(String(right.header));
     }
@@ -181,9 +200,9 @@ export function createFieldTable(config) {
       }
       const current = select.value;
       select.innerHTML = `<option value="">${ui.escapeHtml(allLabel)}</option>`
-        + (state.options[setCode] || [])
-          .map((item) => `<option value="${ui.escapeHtml(item.code)}">${ui.escapeHtml(
-            item.refSetCode ? `${item.label} · ${item.refSetCode}` : item.label)}</option>`)
+        + optionItems(setCode)
+          .map((item) => `<option value="${ui.escapeHtml(item.id)}">${ui.escapeHtml(
+            label(setCode, item.id))}</option>`)
           .join('');
       select.value = current;
     };
@@ -247,11 +266,12 @@ export function createFieldTable(config) {
     host.classList.toggle('hidden', !parts.length);
   }
 
-  function roleTone(roleCode) {
-    return roleCode === 'MANAGED' ? 'info' : 'muted';
+  function roleTone(roleId) {
+    return roleId === MANAGED_ROLE_ID ? 'info' : 'muted';
   }
 
-  function tagChips(tags) {    if (!tags || !tags.length) {
+  function tagChips(tags) {
+    if (!tags || !tags.length) {
       return '<span class="muted">—</span>';
     }
     return `<span class="tag-list">${tags
@@ -317,9 +337,9 @@ export function createFieldTable(config) {
           <td class="num col-no">${grip}<span class="no-value">${field.sortOrder}</span></td>
           ${baseOrderCell}
           <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}</td>
-          <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeCode))}</span></td>
-          <td><span class="chip ${roleTone(field.roleCode)}">${
-          ui.escapeHtml(label('FIELD_ROLE', field.roleCode))}</span></td>
+          <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeId))}</span></td>
+          <td><span class="chip ${roleTone(field.roleId)}">${
+          ui.escapeHtml(label('FIELD_ROLE', field.roleId))}</span></td>
           <td>${tagChips(field.tags)}</td>
           <td>${field.required
           ? `<span class="badge pass">${ui.escapeHtml(t('common.required'))}</span>`

@@ -106,6 +106,14 @@ public final class RuleExpression {
         }
     }
 
+    /**
+     * Characters a rule reference may contain: the generated ids are UUIDs, so the hyphen belongs to
+     * the token while {@code AND}, {@code OR} and {@code NOT} stay the only keywords.
+     */
+    private static boolean isTokenChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.';
+    }
+
     private static List<String> tokenize(String text) {
         java.util.ArrayList<String> tokens = new java.util.ArrayList<>();
         int index = 0;
@@ -116,10 +124,9 @@ public final class RuleExpression {
             } else if (c == '(' || c == ')') {
                 tokens.add(String.valueOf(c));
                 index++;
-            } else if (Character.isLetterOrDigit(c) || c == '_') {
+            } else if (isTokenChar(c)) {
                 int start = index;
-                while (index < text.length()
-                        && (Character.isLetterOrDigit(text.charAt(index)) || text.charAt(index) == '_')) {
+                while (index < text.length() && isTokenChar(text.charAt(index))) {
                     index++;
                 }
                 tokens.add(text.substring(start, index));
@@ -183,11 +190,11 @@ public final class RuleExpression {
             position++;
             String upper = token.toUpperCase(Locale.ROOT);
             if (KEYWORDS.contains(upper)) {
-                throw new RuleSyntaxException("'" + upper + "' needs a rule code after it");
+                throw new RuleSyntaxException("'" + upper + "' needs a rule after it");
             }
-            // rule codes are stored in upper case, so the expression may be typed in any case
-            codes.add(upper);
-            return new Rule(upper);
+            // ids are case sensitive, so the token is kept as written
+            codes.add(token);
+            return new Rule(token);
         }
 
         void requireEnd() {

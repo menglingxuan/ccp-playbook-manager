@@ -18,28 +18,29 @@ public enum DefinitionTable {
             List.of("code", "name", "description", "sort_order", "enabled")),
 
     BASE_PRODUCT(DefinitionScope.PRODUCT, "BASE_PRODUCT",
-            List.of("platform_code", "code", "name", "description", "status", "sort_order", "schema_hash")),
+            List.of("platform_code", "id", "name", "nick_name", "description", "status", "sort_order",
+                    "schema_hash")),
 
     BASE_FIELD(DefinitionScope.PRODUCT, "BASE_FIELD",
-            List.of("platform_code", "base_code", "field_key", "header", "display_name", "aliases",
-                    "value_type_code", "role_code", "tags", "required", "business_key", "key_flag",
+            List.of("platform_code", "base_id", "field_key", "header", "display_name", "aliases",
+                    "value_type_id", "role_id", "tags", "required", "business_key", "key_flag",
                     "sort_order", "remark", "format_hint", "clone_pattern", "validation_expr")),
 
     PRODUCT(DefinitionScope.PRODUCT, "PRODUCT",
-            List.of("platform_code", "base_code", "code", "name", "description", "status", "strict_match",
+            List.of("platform_code", "base_id", "code", "name", "description", "status", "strict_match",
                     "schema_hash")),
 
     PRODUCT_FIELD(DefinitionScope.PRODUCT, "PRODUCT_FIELD",
-            List.of("product_code", "field_key", "header", "display_name", "aliases", "value_type_code",
-                    "role_code", "tags", "required", "business_key", "key_flag", "sort_order", "remark",
+            List.of("product_code", "field_key", "header", "display_name", "aliases", "value_type_id",
+                    "role_id", "tags", "required", "business_key", "key_flag", "sort_order", "remark",
                     "format_hint", "clone_pattern", "validation_expr")),
 
     META_SET(DefinitionScope.META, "META_SET",
-            List.of("code", "name", "description", "built_in", "sort_order", "type")),
+            List.of("id", "name", "nick_name", "description", "built_in", "sort_order", "type")),
 
     META_ITEM(DefinitionScope.META, "META_ITEM",
-            List.of("set_code", "code", "label", "ref_set_code", "sort_order", "enabled", "remark",
-                    "content", "rule_type", "severity"));
+            List.of("set_id", "id", "label", "nick_name", "ref_set_id", "sort_order", "enabled",
+                    "remark", "content", "rule_type", "severity"));
 
     private final DefinitionScope scope;
     private final String sheet;

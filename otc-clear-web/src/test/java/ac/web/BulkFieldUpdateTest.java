@@ -179,47 +179,48 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         List<String> caseIds = caseIds(batchId);
 
         // a VALUE set whose item content supplies the new value
-        String valueSet = "CUR_" + suffix.toUpperCase();
+        String valueSetName = "CUR " + suffix.toUpperCase();
         Map<String, Object> set = new LinkedHashMap<>();
-        set.put("code", valueSet);
-        set.put("name", valueSet);
+        set.put("name", valueSetName);
         set.put("type", "VALUE");
         var createdSet = api.post("/api/meta/sets", api.toJson(set));
         assertThat(createdSet.ok()).as(createdSet.body()).isTrue();
         assertThat(createdSet.json().get("type").asString()).isEqualTo("VALUE");
+        String valueSet = createdSet.json().get("id").asString();
 
         Map<String, Object> yen = new LinkedHashMap<>();
-        yen.put("code", "JPY");
         yen.put("label", "Japanese Yen");
         yen.put("content", "JPY");
-        assertThat(api.post("/api/meta/sets/" + valueSet + "/items", api.toJson(yen)).ok()).isTrue();
+        var yenItem = api.post("/api/meta/sets/" + valueSet + "/items", api.toJson(yen));
+        assertThat(yenItem.ok()).as(yenItem.body()).isTrue();
+        String yenCode = yenItem.json().get("id").asString();
 
         Map<String, Object> payload = body("notionalCurrency", "VALUE", false);
         payload.put("valueSet", valueSet);
-        payload.put("valueItem", "JPY");
+        payload.put("valueItem", yenCode);
         assertThat(bulk(batchId, payload).get("updated").asInt()).isEqualTo(3);
         assertThat(caseDetail(caseIds.get(0)).get("values").get("notionalCurrency").asString()).isEqualTo("JPY");
 
         // a FORMULA set drives the formula of the same batch
-        String formulaSet = "FML_" + suffix.toUpperCase();
+        String formulaSetName = "FML " + suffix.toUpperCase();
         Map<String, Object> formulaSetBody = new LinkedHashMap<>();
-        formulaSetBody.put("code", formulaSet);
-        formulaSetBody.put("name", formulaSet);
+        formulaSetBody.put("name", formulaSetName);
         formulaSetBody.put("type", "FORMULA");
-        assertThat(api.post("/api/meta/sets", api.toJson(formulaSetBody)).json().get("type").asString())
-                .isEqualTo("FORMULA");
+        var formulaSetNode = api.post("/api/meta/sets", api.toJson(formulaSetBody));
+        assertThat(formulaSetNode.json().get("type").asString()).isEqualTo("FORMULA");
+        String formulaSet = formulaSetNode.json().get("id").asString();
 
         Map<String, Object> half = new LinkedHashMap<>();
-        half.put("code", "HALF");
         half.put("label", "一半");
         half.put("content", "=Notional/2");
         var createdItem = api.post("/api/meta/sets/" + formulaSet + "/items", api.toJson(half));
         assertThat(createdItem.ok()).as(createdItem.body()).isTrue();
         assertThat(createdItem.json().get("content").asString()).isEqualTo("=Notional/2");
+        String halfCode = createdItem.json().get("id").asString();
 
         Map<String, Object> formulaPayload = body("fixedRate", "FORMULA", false);
         formulaPayload.put("valueSet", formulaSet);
-        formulaPayload.put("valueItem", "HALF");
+        formulaPayload.put("valueItem", halfCode);
         assertThat(bulk(batchId, formulaPayload).get("updated").asInt()).isEqualTo(3);
         assertThat(caseDetail(caseIds.get(0)).get("formulas").get("fixedRate").asString())
                 .isEqualTo("=Notional/2");
@@ -227,7 +228,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         // mismatched kinds and unknown items are rejected
         Map<String, Object> wrongKind = body("fixedRate", "FORMULA", false);
         wrongKind.put("valueSet", valueSet);
-        wrongKind.put("valueItem", "JPY");
+        wrongKind.put("valueItem", yenCode);
         assertThat(api.post("/api/batches/" + batchId + "/cases/bulk-update",
                 api.toJson(wrongKind)).status()).isEqualTo(400);
         Map<String, Object> unknownItem = body("notionalCurrency", "VALUE", false);
@@ -240,15 +241,14 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
     @Test
     void formulaSetRejectsContentWithoutEquals() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        String setCode = "FMLBAD_" + suffix.toUpperCase();
         Map<String, Object> set = new LinkedHashMap<>();
-        set.put("code", setCode);
-        set.put("name", setCode);
+        set.put("name", "FMLBAD " + suffix.toUpperCase());
         set.put("type", "FORMULA");
-        assertThat(api.post("/api/meta/sets", api.toJson(set)).ok()).isTrue();
+        var createdSet = api.post("/api/meta/sets", api.toJson(set));
+        assertThat(createdSet.ok()).as(createdSet.body()).isTrue();
+        String setCode = createdSet.json().get("id").asString();
 
         Map<String, Object> item = new LinkedHashMap<>();
-        item.put("code", "BROKEN");
         item.put("label", "broken");
         item.put("content", "Notional/2");
         assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(item)).status()).isEqualTo(400);
@@ -258,11 +258,10 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
 
         // the set kind is editable: switching to VALUE accepts plain text
         Map<String, Object> patch = new LinkedHashMap<>();
-        patch.put("name", setCode);
+        patch.put("name", "FMLBAD " + suffix.toUpperCase());
         patch.put("type", "VALUE");
         assertThat(api.patch("/api/meta/sets/" + setCode, api.toJson(patch)).ok()).isTrue();
         Map<String, Object> plain = new LinkedHashMap<>();
-        plain.put("code", "PLAIN");
         plain.put("label", "plain");
         plain.put("content", "plain text");
         assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(plain)).ok()).isTrue();

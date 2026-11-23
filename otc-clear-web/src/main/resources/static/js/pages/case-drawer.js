@@ -19,26 +19,26 @@ async function loadMetaSets() {
   return metaSets;
 }
 
-/** Enabled items of one meta set, cached per code. */
-async function loadSetItems(code) {
-  if (!setItemsCache.has(code)) {
-    setItemsCache.set(code, await get(`/api/meta/sets/${encodeURIComponent(code)}/items`));
+/** Enabled items of one meta set, cached per set id. */
+async function loadSetItems(setId) {
+  if (!setItemsCache.has(setId)) {
+    setItemsCache.set(setId, await get(`/api/meta/sets/${encodeURIComponent(setId)}/items`));
   }
-  return setItemsCache.get(code);
+  return setItemsCache.get(setId);
 }
 
-/** Value contributed by a set item: its content when present, otherwise its code. */
-async function setItemText(setCode, itemCode) {
-  if (!setCode || !itemCode) {
+/** Value contributed by a set item: its content when present, otherwise its label. */
+async function setItemText(setId, itemId) {
+  if (!setId || !itemId) {
     return '';
   }
-  const items = await loadSetItems(setCode);
-  const item = items.find((entry) => entry.code === itemCode);
+  const items = await loadSetItems(setId);
+  const item = items.find((entry) => entry.id === itemId);
   if (!item) {
     return '';
   }
   const content = (item.content || '').trim();
-  return content || item.code;
+  return content || item.label;
 }
 
 /**
@@ -326,21 +326,21 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       ui.showError(error);
     }
     setSelect.innerHTML = ['<option value="">不指定（自由输入）</option>']
-      .concat(sets.map((set) => `<option value="${ui.escapeHtml(set.code)}">`
+      .concat(sets.map((set) => `<option value="${ui.escapeHtml(set.id)}">`
         + `${ui.escapeHtml(set.name)} · ${set.itemCount}</option>`)).join('');
-    setSelect.value = sets.some((set) => set.code === previous) ? previous : '';
-    const setCode = setSelect.value;
-    if (!setCode) {
+    setSelect.value = sets.some((set) => set.id === previous) ? previous : '';
+    const setId = setSelect.value;
+    if (!setId) {
       input.hidden = false;
       input.placeholder = mode === 'FORMULA' ? '=D2*E2' : '值';
       items.hidden = true;
       return;
     }
     try {
-      const usable = (await loadSetItems(setCode)).filter((item) => item.enabled);
+      const usable = (await loadSetItems(setId)).filter((item) => item.enabled);
       items.innerHTML = usable.length
-        ? usable.map((item) => `<option value="${ui.escapeHtml(item.code)}">`
-          + `${ui.escapeHtml(item.label)} · ${ui.escapeHtml((item.content || '').trim() || item.code)}</option>`).join('')
+        ? usable.map((item) => `<option value="${ui.escapeHtml(item.id)}">`
+          + `${ui.escapeHtml(item.label)} · ${ui.escapeHtml((item.content || '').trim() || item.label)}</option>`).join('')
         : '<option value="">该集合没有可用枚举值</option>';
     } catch (error) {
       ui.showError(error);
@@ -393,12 +393,12 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         }
         const key = row.dataset.key;
         const header = row.dataset.header;
-        const setCode = row.querySelector('.adv-set').value;
-        const itemCode = row.querySelector('.adv-items').value;
+        const setId = row.querySelector('.adv-set').value;
+        const itemId = row.querySelector('.adv-items').value;
         let text = '';
         if (mode !== 'CLEAR') {
-          text = setCode ? await setItemText(setCode, itemCode) : row.querySelector('.adv-input').value;
-          if (setCode && !text) {
+          text = setId ? await setItemText(setId, itemId) : row.querySelector('.adv-input').value;
+          if (setId && !text) {
             ui.toast(`字段「${header}」所选集合没有可用枚举值`, 'error');
             return;
           }

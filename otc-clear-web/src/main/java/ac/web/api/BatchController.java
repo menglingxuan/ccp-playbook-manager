@@ -4,6 +4,7 @@ import ac.core.common.PageQuery;
 import ac.core.persistence.BatchFilter;
 import ac.core.persistence.CaseFilter;
 import ac.core.persistence.ImportBatchRow;
+import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.ProductRepository;
 import ac.core.service.batch.BatchCompareService;
 import ac.core.service.batch.BatchService;
@@ -38,30 +39,34 @@ public class BatchController {
     private final CaseService caseService;
     private final BatchCompareService compareService;
     private final ProductRepository productRepository;
+    private final BaseProductRepository baseRepository;
     private final ValidationService validationService;
     private final TenantProvider tenantProvider;
 
     public BatchController(BatchService batchService, CaseService caseService,
             BatchCompareService compareService, ProductRepository productRepository,
-            ValidationService validationService, TenantProvider tenantProvider) {
+            BaseProductRepository baseRepository, ValidationService validationService,
+            TenantProvider tenantProvider) {
         this.batchService = batchService;
         this.caseService = caseService;
         this.compareService = compareService;
         this.productRepository = productRepository;
+        this.baseRepository = baseRepository;
         this.validationService = validationService;
         this.tenantProvider = tenantProvider;
     }
 
     /**
-     * Batch view with the product display name and its base product code, so the console can show
-     * "IRS" as the base product and "IRS Standard" as the product without extra lookups.
+     * Batch view with the product display name and the name of its base product, so the console can
+     * show "Interest Rate Swap" next to "IRS Standard" without extra lookups.
      */
     private Map<String, Object> view(ImportBatchRow row) {
         Map<String, Object> view = new LinkedHashMap<>(ViewMapper.batch(row));
         String tenantId = tenantProvider.tenantId();
         productRepository.findByCode(tenantId, row.productCode()).ifPresent(product -> {
             view.put("productName", product.name());
-            view.put("baseProductCode", product.baseProductCode());
+            baseRepository.findById(tenantId, product.baseProductId())
+                    .ifPresent(base -> view.put("baseProductName", base.name()));
         });
         return view;
     }

@@ -28,7 +28,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
             assertThat(book.getSheet("META_SET")).as("META_SET sheet").isNotNull();
             Sheet items = book.getSheet("META_ITEM");
             assertThat(items).as("META_ITEM sheet").isNotNull();
-            assertThat(items.getRow(0).getCell(0).getStringCellValue()).isEqualTo("set_code");
+            assertThat(items.getRow(0).getCell(0).getStringCellValue()).isEqualTo("set_id");
             assertThat(items.getLastRowNum()).isGreaterThan(0);
         }
 
@@ -64,11 +64,11 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         // an existing set that the file will update, a new set, and a row pointing nowhere
         Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
         sheets.put("META_SET", List.of(
-                List.of(newSet, "New set", "", "false", "90", "VALUE"),
-                List.of("FIELD_TAG", "Field tags", "renamed", "false", "3", "VALUE")));
+                List.of(newSet, "New set", "", "", "false", "90", "VALUE"),
+                List.of(seedSetId("FIELD_TAG"), "Field tags", "", "renamed", "false", "3", "VALUE")));
         sheets.put("META_ITEM", List.of(
-                List.of(newSet, "A", "Value A", "", "1", "true", "", "alpha", "", ""),
-                List.of("MISSING_SET", "X", "Broken", "", "1", "true", "", "", "", "")));
+                List.of(newSet, "A", "Value A", "", "", "1", "true", "", "alpha", "", ""),
+                List.of("MISSING_SET", "X", "Broken", "", "", "1", "true", "", "", "", "")));
 
         JsonNode plan = preview("META", workbook(sheets));
 
@@ -89,13 +89,14 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         assertThat(result.get("updated").asInt()).isEqualTo(1);
         assertThat(result.get("invalid").asInt()).isEqualTo(1);
 
-        assertThat(api.get("/api/meta/sets/" + newSet + "/items").json().get(0).get("code").asString())
+        assertThat(api.get("/api/meta/sets/" + newSet + "/items").json().get(0).get("id").asString())
                 .isEqualTo("A");
         // restoring the tag set definition back keeps the other tests independent
         JsonNode tagSet = api.get("/api/meta/sets").json().findValues("set").stream()
-                .filter(node -> "FIELD_TAG".equals(node.get("code").asString())).findFirst().orElseThrow();
+                .filter(node -> seedSetId("FIELD_TAG").equals(node.get("id").asString())).findFirst()
+                .orElseThrow();
         assertThat(tagSet.get("description").asString()).isEqualTo("renamed");
-        api.patch("/api/meta/sets/FIELD_TAG", api.toJson(Map.of("name", "字段标签",
+        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
         api.delete("/api/meta/sets/" + newSet);
     }
@@ -103,16 +104,14 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
     @Test
     void mergeSkipKeepsStoredDefinitionsAndFullRestoreReplacesThem() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String setCode = "R_" + suffix;
-        var created = api.post("/api/meta/sets", api.toJson(Map.of(
-                "code", setCode, "name", "Restore me", "type", "VALUE")));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        api.post("/api/meta/sets/" + setCode + "/items", api.toJson(Map.of(
-                "code", "OLD", "label", "Old value", "content", "old")));
+        String setCode = createMetaSet(Map.of("name", "Restore me " + suffix, "type", "VALUE"));
+        String oldCode = createMetaItem(setCode, Map.of("label", "Old value", "content", "old"));
 
         Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
-        sheets.put("META_SET", List.of(List.of(setCode, "Restored name", "from file", "false", "95", "VALUE")));
-        sheets.put("META_ITEM", List.of(List.of(setCode, "NEW", "New value", "", "1", "true", "", "new", "", "")));
+        sheets.put("META_SET",
+                List.of(List.of(setCode, "Restored name", "", "from file", "false", "95", "VALUE")));
+        sheets.put("META_ITEM",
+                List.of(List.of(setCode, "NEW", "New value", "", "", "1", "true", "", "new", "", "")));
         JsonNode plan = preview("META", workbook(sheets));
         assertThat(rowOf(plan, "CONFLICT").get("key").asString()).isEqualTo(setCode);
 
@@ -121,8 +120,8 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         assertThat(skipped.get("created").asInt()).isEqualTo(1);
         assertThat(skipped.get("skipped").asInt()).isEqualTo(1);
         JsonNode stored = api.get("/api/meta/sets").json().findValues("set").stream()
-                .filter(node -> setCode.equals(node.get("code").asString())).findFirst().orElseThrow();
-        assertThat(stored.get("name").asString()).isEqualTo("Restore me");
+                .filter(node -> setCode.equals(node.get("id").asString())).findFirst().orElseThrow();
+        assertThat(stored.get("name").asString()).isEqualTo("Restore me " + suffix);
 
         // a full restore needs the complete dictionary, so it starts from a fresh export
         byte[] complete = api.getBytes("/api/definitions/export?scope=META");
@@ -135,21 +134,20 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         assertThat(written).as(secondPlan.get("counts").toString())
                 .isEqualTo(secondPlan.get("counts").get("TOTAL").asInt());
         List<String> items = new ArrayList<>();
-        api.get("/api/meta/sets/" + setCode + "/items").json().forEach(node -> items.add(node.get("code").asString()));
-        assertThat(items).containsExactly("NEW", "OLD");
+        api.get("/api/meta/sets/" + setCode + "/items").json().forEach(node -> items.add(node.get("id").asString()));
+        assertThat(items).containsExactly("NEW", oldCode);
 
         // the values the application requires survive a full restore
-        assertThat(api.get("/api/meta/sets/VALUE_TYPE/items").json().size()).isGreaterThanOrEqualTo(7);
+        assertThat(api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json().size()).isGreaterThanOrEqualTo(7);
         api.delete("/api/meta/sets/" + setCode);
     }
 
     @Test
     void productDefinitionsRoundTripThroughTheWorkbook() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String baseCode = "BKP_" + suffix;
         String productCode = "BKPP_" + suffix;
-        JsonNode base = api.post("/api/catalog/platforms/MW/base-products", api.toJson(Map.of(
-                "code", baseCode, "name", baseCode))).json();
+        JsonNode base = createBaseProduct("MW", Map.of("name", "BKP_" + suffix));
+        String baseCode = base.get("id").asString();
         String baseId = base.get("id").asString();
         addField(baseId, "testCaseId", "_TestCaseId", "TEXT", "MANAGED", true);
         addField(baseId, "tradeId", "Trade ID", "TEXT", "BUSINESS", true);
@@ -190,8 +188,8 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         payload.put("header", header);
         payload.put("displayName", header);
         payload.put("aliases", List.of());
-        payload.put("valueTypeCode", valueType);
-        payload.put("roleCode", role);
+        payload.put("valueTypeId", valueType(valueType));
+        payload.put("roleId", role(role));
         payload.put("tags", List.of());
         payload.put("required", required);
         var added = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(payload));
@@ -208,8 +206,8 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
             payload.put("header", header);
             payload.put("displayName", header);
             payload.put("aliases", List.of());
-            payload.put("valueTypeCode", field.get("valueTypeCode").asString());
-            payload.put("roleCode", field.get("roleCode").asString());
+            payload.put("valueTypeId", field.get("valueTypeId").asString());
+            payload.put("roleId", field.get("roleId").asString());
             payload.put("tags", List.of());
             payload.put("required", field.get("required").asBoolean());
             payload.put("sortOrder", field.get("sortOrder").asInt());

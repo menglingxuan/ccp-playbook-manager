@@ -465,7 +465,7 @@ function batchItemHtml(batch) {
         <button class="bp-open" data-open="${escapeHtml(batch.id)}"
                 title="加载该批次的用例与字段（源文件 ${escapeHtml(batch.sourceFilename)}）">${escapeHtml(batch.name || batch.sourceFilename)}</button>
         <span class="bp-kind">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind)}</span>
-        <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductCode || batch.productCode)}</span>
+        <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductName || batch.productCode)}</span>
         <div class="bp-actions">
           <button class="bp-act${batch.favorite ? ' on' : ''}" data-favorite="${escapeHtml(batch.id)}"
                   title="${batch.favorite ? '取消收藏' : '收藏'}">★</button>

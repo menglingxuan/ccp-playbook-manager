@@ -2,6 +2,7 @@ package ac.core.service.meta;
 
 import ac.core.common.ApiException;
 import ac.core.common.ErrorCode;
+import ac.core.common.Ids;
 import ac.core.common.TimeProvider;
 import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.MetaRepository;
@@ -17,13 +18,9 @@ import ac.domain.validation.ValidationSeverity;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,13 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MetaService {
 
-    private static final Pattern CODE_PATTERN = Pattern.compile("[A-Z0-9_]{1,64}");
     private static final int CONTENT_LENGTH = 512;
+    private static final int NICK_NAME_LENGTH = 128;
     /** Sample values accepted by the rule test endpoint. */
     private static final int MAX_SAMPLE_TEXT_LENGTH = 4_000;
-    public static final String VALUE_TYPE_SET = "VALUE_TYPE";
-    public static final String FIELD_ROLE_SET = "FIELD_ROLE";
-    public static final String FIELD_TAG_SET = "FIELD_TAG";
 
     private final MetaRepository meta;
     private final BaseProductRepository baseProducts;
@@ -57,24 +51,26 @@ public class MetaService {
     /**
      * Meta set summary.
      *
-     * @param code      set code
-     * @param name      display name
+     * @param id          generated id, immutable and never typed by the user
+     * @param name        display name
+     * @param nickName    optional alias, unique inside the tenant
      * @param description description
-     * @param builtIn   true for the sets the application relies on
-     * @param sortOrder display order
-     * @param type      {@code VALUE} or {@code FORMULA}
-     * @param itemCount number of items
+     * @param builtIn     true for the sets the application relies on
+     * @param sortOrder   display order
+     * @param type        {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION}
+     * @param itemCount   number of items
      */
-    public record SetView(String code, String name, String description, boolean builtIn, int sortOrder,
-            String type, long itemCount) {
+    public record SetView(String id, String name, String nickName, String description, boolean builtIn,
+            int sortOrder, String type, long itemCount) {
     }
 
     /**
      * Meta item view.
      *
-     * @param code       item code stored on fields
+     * @param id         generated id stored on fields and referenced by rule expressions
      * @param label      display label
-     * @param refSetCode referenced set when the item acts as an enumeration reference
+     * @param nickName   optional alias, unique inside the set
+     * @param refSetId   referenced set when the item acts as an enumeration reference
      * @param sortOrder  display order
      * @param enabled    only enabled items are selectable
      * @param remark     free form note
@@ -84,155 +80,212 @@ public class MetaService {
      * @param severity   {@code WARN} or {@code ERROR} for a rule that rejects a value
      * @param readonly   true when the application requires this value, so it cannot be edited or deleted
      */
-    public record ItemView(String code, String label, String refSetCode, int sortOrder, boolean enabled,
-            String remark, String content, String ruleType, String severity, boolean readonly) {
+    public record ItemView(String id, String label, String nickName, String refSetId, int sortOrder,
+            boolean enabled, String remark, String content, String ruleType, String severity,
+            boolean readonly) {
+    }
+
+    /** One selectable option list of the field editor. */
+    public record OptionSet(String id, String name, String type, List<ItemView> items) {
+
+        public OptionSet {
+            items = List.copyOf(items);
+        }
+    }
+
+    /**
+     * Options of the field editor.
+     *
+     * @param valueTypes the built-in value type set
+     * @param roles      the built-in role set
+     * @param tags       every enabled value of the {@code TAG} sets
+     */
+    public record FieldOptions(OptionSet valueTypes, OptionSet roles, List<ItemView> tags) {
+
+        public FieldOptions {
+            tags = List.copyOf(tags);
+        }
     }
 
     public List<SetView> sets(String tenantId) {
         Map<String, Long> counts = meta.itemCounts(tenantId);
         List<SetView> views = new ArrayList<>();
         for (MetaRepository.MetaSetRow row : meta.sets(tenantId)) {
-            views.add(new SetView(row.code(), row.name(), row.description(), row.builtIn(), row.sortOrder(),
-                    row.setType(), counts.getOrDefault(row.code(), 0L)));
+            views.add(new SetView(row.id(), row.name(), row.nickName(), row.description(), row.builtIn(),
+                    row.sortOrder(), row.setType(), counts.getOrDefault(row.id(), 0L)));
         }
         return views;
     }
 
-    public List<ItemView> items(String tenantId, String setCode) {
-        requireSet(tenantId, setCode);
-        return meta.items(tenantId, setCode).stream().map(this::toView).toList();
+    public List<ItemView> items(String tenantId, String setId) {
+        requireSet(tenantId, setId);
+        return meta.items(tenantId, setId).stream().map(this::toView).toList();
     }
 
-    /** Options grouped by set, used by the field editor. */
-    public Map<String, List<ItemView>> optionMap(String tenantId) {
-        Map<String, List<ItemView>> options = new LinkedHashMap<>();
+    /** Options of the field editor: value types, roles and the tag values. */
+    public FieldOptions options(String tenantId) {
+        List<MetaRepository.MetaSetRow> sets = meta.sets(tenantId);
+        Map<String, List<ItemView>> bySet = new LinkedHashMap<>();
         for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
             if (!item.enabled()) {
                 continue;
             }
-            options.computeIfAbsent(item.setCode(), key -> new ArrayList<>()).add(toView(item));
+            bySet.computeIfAbsent(item.setId(), key -> new ArrayList<>()).add(toView(item));
         }
-        return options;
+        OptionSet valueTypes = sets.stream().filter(set -> RequiredMeta.VALUE_TYPE_SET_ID.equals(set.id()))
+                .findFirst()
+                .map(set -> new OptionSet(set.id(), set.name(), set.setType(),
+                        bySet.getOrDefault(set.id(), List.of())))
+                .orElse(new OptionSet(RequiredMeta.VALUE_TYPE_SET_ID, "", MetaSetType.VALUE.name(), List.of()));
+        OptionSet roles = sets.stream().filter(set -> RequiredMeta.FIELD_ROLE_SET_ID.equals(set.id()))
+                .findFirst()
+                .map(set -> new OptionSet(set.id(), set.name(), set.setType(),
+                        bySet.getOrDefault(set.id(), List.of())))
+                .orElse(new OptionSet(RequiredMeta.FIELD_ROLE_SET_ID, "", MetaSetType.VALUE.name(), List.of()));
+        List<ItemView> tags = new ArrayList<>();
+        tags.addAll(bySet.getOrDefault(RequiredMeta.FIELD_TAG_SET_ID, List.of()));
+        for (MetaRepository.MetaSetRow set : sets) {
+            if (MetaSetType.TAG.name().equals(set.setType())
+                    && !RequiredMeta.FIELD_TAG_SET_ID.equals(set.id())) {
+                tags.addAll(bySet.getOrDefault(set.id(), List.of()));
+            }
+        }
+        return new FieldOptions(valueTypes, roles, tags);
     }
 
     @Transactional
-    public SetView createSet(String tenantId, String code, String name, String description, Integer sortOrder,
-            String type) {
-        String normalized = requireCode(code, "Set code");
-        if (meta.setExists(tenantId, normalized)) {
-            throw new ApiException(ErrorCode.CONFLICT, "Meta set '" + normalized + "' already exists");
+    public SetView createSet(String tenantId, String name, String nickName, String description,
+            Integer sortOrder, String type) {
+        String label = requireText(name, "Set name");
+        requireFreeSetName(tenantId, label, null);
+        String nick = normalizeNickName(nickName);
+        if (nick != null && meta.setNickNameTaken(tenantId, nick, null)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used by another set");
         }
+        String id = Ids.newId();
         int order = sortOrder == null || sortOrder <= 0 ? meta.sets(tenantId).size() + 1 : sortOrder;
         String setType = requireSetType(type).name();
-        meta.insertSet(tenantId, new MetaRepository.MetaSetRow(normalized, requireText(name, "Set name"),
-                description, false, order, setType), time.nowUtc());
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, normalized, "CREATE",
-                Map.of("name", name, "type", setType));
-        return new SetView(normalized, name, description, false, order, setType, 0);
+        meta.insertSet(tenantId, new MetaRepository.MetaSetRow(id, label, nick, description, false, order,
+                setType), time.nowUtc());
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, id, "CREATE",
+                Map.of("name", label, "type", setType));
+        return new SetView(id, label, nick, description, false, order, setType, 0);
     }
 
     @Transactional
-    public void updateSet(String tenantId, String code, String name, String description, Integer sortOrder,
-            String type) {
-        MetaRepository.MetaSetRow row = requireSet(tenantId, code);
+    public void updateSet(String tenantId, String setId, String name, String nickName, String description,
+            Integer sortOrder, String type) {
+        MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
+        String label = requireText(name, "Set name");
+        requireFreeSetName(tenantId, label, setId);
+        String nick = normalizeNickName(nickName);
+        if (nick != null && meta.setNickNameTaken(tenantId, nick, setId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used by another set");
+        }
         int order = sortOrder == null || sortOrder <= 0 ? row.sortOrder() : sortOrder;
         String setType = type == null || type.isBlank() ? row.setType() : requireSetType(type).name();
-        meta.updateSet(tenantId, code, requireText(name, "Set name"), description, order, setType,
-                time.nowUtc());
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, row.code(), "UPDATE",
-                Map.of("name", name, "type", setType));
+        meta.updateSet(tenantId, setId, label, nick, description, order, setType, time.nowUtc());
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, row.id(), "UPDATE",
+                Map.of("name", label, "type", setType));
     }
 
     @Transactional
-    public void deleteSet(String tenantId, String code) {
-        MetaRepository.MetaSetRow row = requireSet(tenantId, code);
+    public void deleteSet(String tenantId, String setId) {
+        MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
         if (row.builtIn()) {
-            throw ApiException.invalid("Built-in meta set '" + code + "' cannot be deleted");
+            throw ApiException.invalid("Built-in meta set '" + row.name() + "' cannot be deleted");
         }
         List<String> referencing = new ArrayList<>();
         for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
-            if (code.equals(item.refSetCode())) {
-                referencing.add(item.setCode() + "." + item.code());
+            if (setId.equals(item.refSetId())) {
+                referencing.add(item.label());
             }
         }
         if (!referencing.isEmpty()) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Meta set '" + code + "' is referenced by " + String.join(", ", referencing),
+                    "Meta set '" + row.name() + "' is referenced by " + String.join(", ", referencing),
                     Map.of("referencing", referencing));
         }
         List<String> used = new ArrayList<>();
         Map<String, Long> usageMap = fieldUsage(tenantId);
-        boolean byRule = isValidationSet(tenantId, code);
-        for (MetaRepository.MetaItemRow item : meta.items(tenantId, code)) {
-            long usage = usageOf(usageMap, code, item.code(), byRule);
+        boolean byRule = isValidationSet(tenantId, setId);
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, setId)) {
+            long usage = usageOf(usageMap, item.id(), byRule);
             if (usage > 0) {
-                used.add(item.code() + " (" + usage + ")");
+                used.add(item.label() + " (" + usage + ")");
             }
         }
         if (!used.isEmpty()) {
             // validation rules are referenced by field expressions, so deleting the set would leave them dangling
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Meta set '" + code + "' is used by field definitions: " + String.join(", ", used),
+                    "Meta set '" + row.name() + "' is used by field definitions: " + String.join(", ", used),
                     Map.of("usage", used));
         }
-        meta.deleteSet(tenantId, code);
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, code, "DELETE",
+        meta.deleteSet(tenantId, setId);
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, setId, "DELETE",
                 Map.of("name", row.name()));
     }
 
     @Transactional
-    public ItemView createItem(String tenantId, String setCode, String code, String label, String refSetCode,
+    public ItemView createItem(String tenantId, String setId, String label, String nickName, String refSetId,
             Integer sortOrder, String remark, String content, String ruleType, String severity) {
-        MetaRepository.MetaSetRow set = requireSet(tenantId, setCode);
-        String normalized = requireCode(code, "Item code");
-        if (meta.item(tenantId, setCode, normalized).isPresent()) {
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        String text = requireText(label, "Item label");
+        requireFreeItemLabel(tenantId, setId, text, null);
+        String nick = normalizeNickName(nickName);
+        if (nick != null && meta.itemNickNameTaken(tenantId, setId, nick, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Item '" + normalized + "' already exists in set '" + setCode + "'");
+                    "Nickname '" + nick + "' is already used by another item of this set");
         }
-        if (MetaSetType.VALIDATION.name().equals(set.setType())) {
-            requireRuleCodeIsFree(tenantId, setCode, normalized);
-        }
-        String ref = normalizeRef(tenantId, refSetCode, setCode);
+        String id = Ids.newId();
+        String ref = normalizeRef(tenantId, refSetId, setId);
         String itemContent = requireContent(set, content);
         String type = requireRuleType(set, itemContent, ruleType);
         String level = requireSeverity(set, severity);
         int order = sortOrder == null || sortOrder <= 0
-                ? meta.items(tenantId, setCode).size() + 1 : sortOrder;
-        requireFreeOrder(tenantId, setCode, order, null);
-        meta.insertItem(tenantId, new MetaRepository.MetaItemRow(setCode, normalized,
-                requireText(label, "Item label"), ref, order, true, remark, itemContent, type, level),
-                time.nowUtc());
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM,
-                setCode + "/" + normalized, "CREATE", Map.of("label", label, "setCode", setCode));
-        return new ItemView(normalized, label, ref, order, true, remark, itemContent, type, level,
-                RequiredMeta.isProtected(setCode, normalized));
+                ? meta.items(tenantId, setId).size() + 1 : sortOrder;
+        requireFreeOrder(tenantId, setId, order, null);
+        meta.insertItem(tenantId, new MetaRepository.MetaItemRow(setId, id, text, nick, ref, order, true,
+                remark, itemContent, type, level), time.nowUtc());
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, id, "CREATE",
+                Map.of("label", text, "setName", set.name()));
+        return new ItemView(id, text, nick, ref, order, true, remark, itemContent, type, level,
+                false);
     }
 
     /**
      * Updates an item; {@code null} order or enable flag keeps the stored value.
      */
     @Transactional
-    public void updateItem(String tenantId, String setCode, String code, String label, String refSetCode,
-            Integer sortOrder, Boolean enabled, String remark, String content, String ruleType,
-            String severity) {
-        MetaRepository.MetaSetRow set = requireSet(tenantId, setCode);
-        MetaRepository.MetaItemRow row = meta.item(tenantId, setCode, code)
+    public void updateItem(String tenantId, String setId, String itemId, String label, String nickName,
+            String refSetId, Integer sortOrder, Boolean enabled, String remark, String content,
+            String ruleType, String severity) {
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        MetaRepository.MetaItemRow row = meta.item(tenantId, setId, itemId)
                 .orElseThrow(() -> ApiException.notFound(
-                        "Item '" + code + "' does not exist in set '" + setCode + "'"));
-        requireEditable(setCode, code);
-        String ref = normalizeRef(tenantId, refSetCode, setCode);
+                        "Item '" + itemId + "' does not exist in set '" + set.name() + "'"));
+        requireEditable(setId, itemId);
+        String text = requireText(label, "Item label");
+        requireFreeItemLabel(tenantId, setId, text, itemId);
+        String nick = normalizeNickName(nickName);
+        if (nick != null && meta.itemNickNameTaken(tenantId, setId, nick, itemId)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Nickname '" + nick + "' is already used by another item of this set");
+        }
+        String ref = normalizeRef(tenantId, refSetId, setId);
         int order = sortOrder == null || sortOrder <= 0 ? row.sortOrder() : sortOrder;
-        requireFreeOrder(tenantId, setCode, order, code);
+        requireFreeOrder(tenantId, setId, order, itemId);
         boolean on = enabled == null ? row.enabled() : enabled;
         String itemContent = requireContent(set, content);
         String type = requireRuleType(set, itemContent, ruleType == null ? row.ruleType() : ruleType);
         String level = severity == null || severity.isBlank()
                 ? normalizedSeverity(row.severity()) : requireSeverity(set, severity);
-        meta.updateItem(tenantId, setCode, code, requireText(label, "Item label"), ref, order, on,
+        meta.updateItem(tenantId, setId, itemId, text, nick, ref, order, on,
                 remark, itemContent, type, level, time.nowUtc());
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM,
-                setCode + "/" + row.code(), "UPDATE",
-                Map.of("label", label, "enabled", on, "setCode", setCode));
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, row.id(), "UPDATE",
+                Map.of("label", text, "enabled", on, "setName", set.name()));
     }
 
     /**
@@ -240,18 +293,18 @@ public class MetaService {
      *
      * @throws ApiException conflict when the value is one of {@link RequiredMeta}
      */
-    private void requireEditable(String setCode, String code) {
-        if (RequiredMeta.isProtected(setCode, code)) {
+    private void requireEditable(String setId, String itemId) {
+        if (RequiredMeta.isProtected(setId, itemId)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Value '" + code + "' of set '" + setCode
-                            + "' is required by the product definition and cannot be edited or deleted",
-                    Map.of("setCode", setCode, "code", code));
+                    "This value is required by the product definition and cannot be edited or deleted",
+                    Map.of("setId", setId, "itemId", itemId));
         }
     }
 
-    /** Rejects an order already used by another item of the same set. */    private void requireFreeOrder(String tenantId, String setCode, int sortOrder, String currentCode) {
-        for (MetaRepository.MetaItemRow item : meta.items(tenantId, setCode)) {
-            if (item.sortOrder() == sortOrder && !item.code().equals(currentCode)) {
+    /** Rejects an order already used by another item of the same set. */
+    private void requireFreeOrder(String tenantId, String setId, int sortOrder, String currentItemId) {
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, setId)) {
+            if (item.sortOrder() == sortOrder && !item.id().equals(currentItemId)) {
                 throw new ApiException(ErrorCode.CONFLICT,
                         "Order " + sortOrder + " is already used by another item",
                         Map.of("sortOrder", sortOrder));
@@ -260,124 +313,127 @@ public class MetaService {
     }
 
     @Transactional
-    public void deleteItem(String tenantId, String setCode, String code) {
-        requireSet(tenantId, setCode);
-        requireEditable(setCode, code);
-        long usage = countFieldUsage(tenantId, setCode, code);
+    public void deleteItem(String tenantId, String setId, String itemId) {
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditable(setId, itemId);
+        long usage = countFieldUsage(tenantId, itemId);
         if (usage > 0) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Item '" + code + "' is used by " + usage + " field definition(s)",
+                    "This value is used by " + usage + " field definition(s)",
                     Map.of("usage", usage));
         }
-        meta.deleteItem(tenantId, setCode, code);
-        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM,
-                setCode + "/" + code, "DELETE", Map.of("setCode", setCode));
+        meta.deleteItem(tenantId, setId, itemId);
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, itemId, "DELETE",
+                Map.of("setName", set.name()));
     }
 
-    public MetaRepository.MetaSetRow requireSet(String tenantId, String code) {
-        String normalized = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
-        return meta.set(tenantId, normalized)
-                .orElseThrow(() -> ApiException.notFound("Meta set '" + code + "' does not exist"));
+    public MetaRepository.MetaSetRow requireSet(String tenantId, String setId) {
+        String key = setId == null ? "" : setId.trim();
+        return meta.set(tenantId, key)
+                .orElseThrow(() -> ApiException.notFound("Meta set '" + setId + "' does not exist"));
     }
 
-    public boolean itemEnabled(String tenantId, String setCode, String code) {
-        return meta.item(tenantId, setCode, code).filter(MetaRepository.MetaItemRow::enabled).isPresent();
+    public boolean itemEnabled(String tenantId, String setId, String itemId) {
+        return meta.item(tenantId, setId, itemId).filter(MetaRepository.MetaItemRow::enabled).isPresent();
+    }
+
+    /** True when the id names an enabled value of a {@code TAG} set or of the seeded tag dictionary. */
+    public boolean tagItemEnabled(String tenantId, String itemId) {
+        if (itemId == null || itemId.isBlank()) {
+            return false;
+        }
+        return meta.itemById(tenantId, itemId.trim())
+                .filter(MetaRepository.MetaItemRow::enabled)
+                .map(item -> RequiredMeta.FIELD_TAG_SET_ID.equals(item.setId())
+                        || meta.set(tenantId, item.setId())
+                                .map(set -> MetaSetType.TAG.name().equals(set.setType()))
+                                .orElse(false))
+                .orElse(false);
     }
 
     /**
-     * Meta set each value type references, keyed by value type code.
+     * Name of the meta set each value type references, keyed by value type id.
      *
      * <p>A field whose value type references a set is already validated against that set by the type
      * layer, so the rule screens count it as covered instead of reporting it as unruled. The whole set
-     * is read at once, because the callers ask for every field of a product.
+     * is read at once, because the callers ask for every field of a product. The name is returned
+     * instead of the id because it is shown as the rule expression ({@code SET:<name>}).
      */
-    public Map<String, String> valueTypeSets(String tenantId) {
+    public Map<String, String> valueTypeSetNames(String tenantId) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
+            names.put(set.id(), set.name());
+        }
         Map<String, String> sets = new LinkedHashMap<>();
-        for (MetaRepository.MetaItemRow item : meta.items(tenantId, VALUE_TYPE_SET)) {
-            if (item.refSetCode() != null && !item.refSetCode().isBlank()) {
-                sets.put(item.code(), item.refSetCode());
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.VALUE_TYPE_SET_ID)) {
+            if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                sets.put(item.id(), names.getOrDefault(item.refSetId(), item.refSetId()));
             }
         }
         return sets;
     }
 
-    private long countFieldUsage(String tenantId, String setCode, String code) {
-        Map<String, Long> usage = fieldUsage(tenantId);
-        boolean byRule = isValidationSet(tenantId, setCode);
-        Long direct = byRule ? null : usage.get(setCode + "/" + code);
-        long total = direct == null ? 0 : direct;
-        if (byRule) {
-            Long referenced = usage.get("*" + code);
-            total += referenced == null ? 0 : referenced;
-        }
-        return total;
+    private long countFieldUsage(String tenantId, String itemId) {
+        return usageOf(fieldUsage(tenantId), itemId, isRule(tenantId, itemId));
+    }
+
+    private boolean isRule(String tenantId, String itemId) {
+        return meta.itemById(tenantId, itemId)
+                .map(item -> isValidationSet(tenantId, item.setId()))
+                .orElse(false);
     }
 
     /** Reference count of one item inside an already computed usage map. */
-    private static long usageOf(Map<String, Long> usage, String setCode, String code, boolean byRule) {
-        Long direct = byRule ? null : usage.get(setCode + "/" + code);
-        long total = direct == null ? 0 : direct;
-        if (byRule) {
-            Long referenced = usage.get("*" + code);
-            total += referenced == null ? 0 : referenced;
-        }
-        return total;
+    private static long usageOf(Map<String, Long> usage, String itemId, boolean byRule) {
+        Long direct = usage.get(itemId);
+        return direct == null ? 0 : direct;
     }
 
-    private boolean isValidationSet(String tenantId, String setCode) {
-        return meta.set(tenantId, setCode)
+    private boolean isValidationSet(String tenantId, String setId) {
+        return meta.set(tenantId, setId)
                 .map(row -> MetaSetType.VALIDATION.name().equals(row.setType()))
                 .orElse(false);
     }
 
     /**
-     * Field references of every meta item of a tenant, keyed by {@code setCode/itemCode}.
+     * Field references of every meta item of a tenant, keyed by meta item id.
      *
      * <p>One pass over all base and product fields serves the whole request: the set/item delete paths
      * check every item they hold, and a per item scan multiplied the field reads by the item count.
      */
     private Map<String, Long> fieldUsage(String tenantId) {
         Map<String, Long> usage = new LinkedHashMap<>();
-        Set<String> validationSets = new LinkedHashSet<>();
-        for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
-            if (MetaSetType.VALIDATION.name().equals(set.setType())) {
-                validationSets.add(set.code());
-            }
-        }
         List<FieldReference> fields = new ArrayList<>();
         for (BaseProductRepository.BaseProductRow base : baseProducts.listAll(tenantId)) {
             for (BaseProductRepository.BaseFieldRow field : baseProducts.listFields(tenantId, base.id())) {
-                fields.add(new FieldReference(field.valueTypeCode(), field.roleCode(), field.tags(),
+                fields.add(new FieldReference(field.valueTypeId(), field.roleId(), field.tags(),
                         field.validationExpr()));
             }
         }
         for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
             for (ProductRepository.ProductFieldRow field : products.listFields(tenantId, product.id())) {
-                fields.add(new FieldReference(field.valueTypeCode(), field.roleCode(), field.tags(),
+                fields.add(new FieldReference(field.valueTypeId(), field.roleId(), field.tags(),
                         field.validationExpr()));
             }
         }
         for (FieldReference field : fields) {
-            if (field.valueTypeCode() != null) {
-                usage.merge(VALUE_TYPE_SET + "/" + field.valueTypeCode(), 1L, Long::sum);
+            if (field.valueTypeId() != null) {
+                usage.merge(field.valueTypeId(), 1L, Long::sum);
             }
-            if (field.roleCode() != null) {
-                usage.merge(FIELD_ROLE_SET + "/" + field.roleCode(), 1L, Long::sum);
+            if (field.roleId() != null) {
+                usage.merge(field.roleId(), 1L, Long::sum);
             }
             // a tag lives only on the field, so removing its value would leave the field with a tag that
             // no longer exists and can no longer be saved
             for (String tag : field.tags()) {
-                usage.merge(FIELD_TAG_SET + "/" + tag, 1L, Long::sum);
+                usage.merge(tag, 1L, Long::sum);
             }
             if (field.validationExpr() == null || field.validationExpr().isBlank()) {
                 continue;
             }
             try {
                 for (String referenced : RuleExpression.parse(field.validationExpr()).codes()) {
-                    // a rule code is unique across the validation sets, so the set is not needed here
-                    if (!validationSets.isEmpty()) {
-                        usage.merge("*" + referenced, 1L, Long::sum);
-                    }
+                    usage.merge(referenced, 1L, Long::sum);
                 }
             } catch (RuleSyntaxException e) {
                 // a broken expression cannot reference anything reliably
@@ -387,28 +443,28 @@ public class MetaService {
     }
 
     /** Values of a field that can reference a meta item. */
-    private record FieldReference(String valueTypeCode, String roleCode, List<String> tags,
+    private record FieldReference(String valueTypeId, String roleId, List<String> tags,
             String validationExpr) {
     }
 
-    private String normalizeRef(String tenantId, String refSetCode, String ownSetCode) {
-        if (refSetCode == null || refSetCode.isBlank()) {
+    private String normalizeRef(String tenantId, String refSetId, String ownSetId) {
+        if (refSetId == null || refSetId.isBlank()) {
             return null;
         }
-        String ref = refSetCode.trim().toUpperCase(Locale.ROOT);
-        if (ref.equals(ownSetCode)) {
+        String ref = refSetId.trim();
+        if (ref.equals(ownSetId)) {
             throw ApiException.invalid("A meta item cannot reference its own set");
         }
         if (!meta.setExists(tenantId, ref)) {
-            throw ApiException.invalid("Referenced meta set '" + ref + "' does not exist");
+            throw ApiException.invalid("Referenced meta set does not exist");
         }
         return ref;
     }
 
     private ItemView toView(MetaRepository.MetaItemRow row) {
-        return new ItemView(row.code(), row.label(), row.refSetCode(), row.sortOrder(), row.enabled(),
-                row.remark(), row.content(), row.ruleType(), normalizedSeverity(row.severity()),
-                RequiredMeta.isProtected(row.setCode(), row.code()));
+        return new ItemView(row.id(), row.label(), row.nickName(), row.refSetId(), row.sortOrder(),
+                row.enabled(), row.remark(), row.content(), row.ruleType(), normalizedSeverity(row.severity()),
+                RequiredMeta.isProtected(row.setId(), row.id()));
     }
 
     /**
@@ -443,18 +499,19 @@ public class MetaService {
     }
 
     /**
-     * Distinct tag values of every {@link MetaSetType#TAG} set, ignoring the set they belong to.
+     * Distinct tag values of every tag set, ignoring the set they belong to.
      *
-     * <p>Batch editing offers these as suggestions; free tags stay allowed. Only enabled items are
-     * returned and the tag text is the item content when present, otherwise its label.
+     * <p>Batch editing offers these as suggestions; free tags stay allowed. A tag set is a
+     * {@link MetaSetType#TAG} set or the seeded tag dictionary, which predates that kind. Only enabled
+     * items are returned and the tag text is the item content when present, otherwise its label.
      */
     public List<String> tagOptions(String tenantId) {
         Map<String, String> byKey = new LinkedHashMap<>();
         for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
-            if (!MetaSetType.TAG.name().equals(set.setType())) {
+            if (!isTagSet(set)) {
                 continue;
             }
-            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.code())) {
+            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.id())) {
                 if (!item.enabled()) {
                     continue;
                 }
@@ -467,9 +524,15 @@ public class MetaService {
         return List.copyOf(byKey.values());
     }
 
-    /** Tag text of one item: its content, falling back to the label and then the code. */
+    /** True when the set holds tags: a {@code TAG} set, or the seeded tag dictionary. */
+    private static boolean isTagSet(MetaRepository.MetaSetRow set) {
+        return RequiredMeta.FIELD_TAG_SET_ID.equals(set.id())
+                || MetaSetType.TAG.name().equals(set.setType());
+    }
+
+    /** Tag text of one item: its content, falling back to the label. */
     private static String tagText(MetaRepository.MetaItemRow item) {
-        for (String candidate : new String[] {item.content(), item.label(), item.code()}) {
+        for (String candidate : new String[] {item.content(), item.label()}) {
             if (candidate != null && !candidate.isBlank()) {
                 return candidate.trim();
             }
@@ -490,7 +553,7 @@ public class MetaService {
         }
         if (MetaSetType.FORMULA.name().equals(set.setType())) {
             if (!text.startsWith("=")) {
-                throw ApiException.invalid("A formula of set '" + set.code() + "' must start with '='");
+                throw ApiException.invalid("A formula of set '" + set.name() + "' must start with '='");
             }
             if (text.length() > CONTENT_LENGTH) {
                 throw ApiException.invalid("The formula exceeds " + CONTENT_LENGTH + " characters");
@@ -518,21 +581,42 @@ public class MetaService {
         return normalized;
     }
 
-    /** Rule codes are referenced by field expressions, so they must be unique across all rule sets. */
-    private void requireRuleCodeIsFree(String tenantId, String setCode, String code) {
-        for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
-            if (!MetaSetType.VALIDATION.name().equals(set.setType()) || set.code().equals(setCode)) {
-                continue;
+    /** Rejects a second set with the same name inside the tenant. */
+    private void requireFreeSetName(String tenantId, String name, String currentId) {
+        meta.setByName(tenantId, name).ifPresent(existing -> {
+            if (!existing.id().equals(currentId)) {
+                throw new ApiException(ErrorCode.CONFLICT, "Meta set '" + name + "' already exists");
             }
-            if (meta.item(tenantId, set.code(), code).isPresent()) {
+        });
+    }
+
+    /** Rejects a second item with the same label inside the set. */
+    private void requireFreeItemLabel(String tenantId, String setId, String label, String currentId) {
+        meta.itemByLabel(tenantId, setId, label).ifPresent(existing -> {
+            if (!existing.id().equals(currentId)) {
                 throw new ApiException(ErrorCode.CONFLICT,
-                        "Rule code '" + code + "' is already used by set '" + set.code() + "'");
+                        "Item '" + label + "' already exists in this set");
             }
+        });
+    }
+
+    /** Trims an optional nickname, rejecting one that is too long. */
+    public static String normalizeNickName(String value) {
+        if (value == null) {
+            return null;
         }
+        String text = value.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (text.length() > NICK_NAME_LENGTH) {
+            throw ApiException.invalid("Nickname is limited to " + NICK_NAME_LENGTH + " characters");
+        }
+        return text;
     }
 
     /**
-     * Compiles every enabled rule of the tenant, keyed by rule code.
+     * Compiles every enabled rule of the tenant, keyed by rule id.
      *
      * <p>A rule that no longer compiles is skipped: the field that references it then reports the
      * value as failing instead of breaking the page.
@@ -543,12 +627,12 @@ public class MetaService {
             if (!MetaSetType.VALIDATION.name().equals(set.setType())) {
                 continue;
             }
-            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.code())) {
+            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.id())) {
                 if (!item.enabled()) {
                     continue;
                 }
                 try {
-                    rules.put(item.code(), ValidationRule.compile(item.code(), item.label(),
+                    rules.put(item.id(), ValidationRule.compile(item.id(), item.label(),
                             item.ruleType(), item.content(), ValidationSeverity.of(item.severity())));
                 } catch (RuleSyntaxException e) {
                     // ignore a broken definition, the field level check reports the value
@@ -561,7 +645,7 @@ public class MetaService {
     /**
      * Checks one field expression against the stored rules.
      *
-     * @param expression rule codes combined with {@code AND}, {@code OR}, {@code NOT} and parentheses
+     * @param expression rule ids combined with {@code AND}, {@code OR}, {@code NOT} and parentheses
      * @param text       value to check
      * @return {@code valid} for the expression syntax, {@code matched} for the value
      */
@@ -573,9 +657,9 @@ public class MetaService {
             return new RuleTest(false, false, e.getMessage(), List.of());
         }
         Map<String, ValidationRule> rules = rules(tenantId);
-        List<String> unknown = parsed.codes().stream().filter(code -> !rules.containsKey(code)).toList();
+        List<String> unknown = parsed.codes().stream().filter(id -> !rules.containsKey(id)).toList();
         if (!unknown.isEmpty()) {
-            return new RuleTest(false, false, "Unknown rule code(s): " + String.join(", ", unknown),
+            return new RuleTest(false, false, "Unknown rule(s): " + String.join(", ", unknown),
                     unknown);
         }
         ValidationOutcome outcome = ValidationOutcome.evaluate(parsed, text, rules);
@@ -588,7 +672,7 @@ public class MetaService {
      * @param valid    true when the expression parses and every referenced rule exists
      * @param matched  true when the tested value satisfies the expression
      * @param message  error text when {@code valid} is false
-     * @param problems failing (or unknown) rule codes
+     * @param problems failing (or unknown) rule ids
      */
     public record RuleTest(boolean valid, boolean matched, String message, List<String> problems) {        public RuleTest {
             problems = problems == null ? List.of() : List.copyOf(problems);
@@ -638,20 +722,13 @@ public class MetaService {
             if (!MetaSetType.VALIDATION.name().equals(set.setType())) {
                 continue;
             }
-            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.code())) {
+            for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.id())) {
                 if (item.enabled()) {
                     options.add(toView(item));
                 }
             }
         }
         return options;
-    }
-
-    public static String requireCode(String value, String what) {        String normalized = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
-        if (!CODE_PATTERN.matcher(normalized).matches()) {
-            throw ApiException.invalid(what + " must match " + CODE_PATTERN.pattern());
-        }
-        return normalized;
     }
 
     public static String requireText(String value, String what) {

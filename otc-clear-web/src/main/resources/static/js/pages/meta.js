@@ -7,7 +7,7 @@ const t = ui.t;
 
 const state = {
   sets: [],
-  setCode: null,
+  setId: null,
 };
 
 /** Display label of a meta set kind. */
@@ -28,7 +28,13 @@ function isRuleSet() {
 }
 
 function currentSet() {
-  return state.sets.find((entry) => entry.set.code === state.setCode) || null;
+  return state.sets.find((entry) => entry.set.id === state.setId) || null;
+}
+
+/** Name of a meta set, falling back to its id when the set is not loaded. */
+function refSetName(setId) {
+  const entry = state.sets.find((row) => row.set.id === setId);
+  return entry ? entry.set.name : setId;
 }
 
 function renderSetList() {
@@ -39,19 +45,21 @@ function renderSetList() {
   }
   host.innerHTML = state.sets
     .map(({ set }) => {
-      const active = set.code === state.setCode ? 'active' : '';
+      const active = set.id === state.setId ? 'active' : '';
       const kind = set.builtIn ? t('meta.builtIn') : t('meta.customSet');
       const setKind = kindLabel(set.type);
-      return `<div class="item ${active}" data-set="${ui.escapeHtml(set.code)}">
-        <div class="item-id">${ui.escapeHtml(set.code)}</div>
-        <div class="item-sub">${ui.escapeHtml(set.name)} · ${set.itemCount} · ${ui.escapeHtml(setKind)}
+      const alias = set.nickName ? ` · ${set.nickName}` : '';
+      return `<div class="item ${active}" data-set="${ui.escapeHtml(set.id)}">
+        <div class="item-id">${ui.escapeHtml(set.name)}</div>
+        <div class="item-sub">${ui.escapeHtml(alias)}${set.itemCount} · ${
+  ui.escapeHtml(setKind)}
           · ${ui.escapeHtml(kind)}</div>
       </div>`;
     })
     .join('');
   host.querySelectorAll('.item[data-set]').forEach((node) => {
     node.addEventListener('click', () => {
-      state.setCode = node.dataset.set;
+      state.setId = node.dataset.set;
       renderSetList();
       renderSetPanel();
     });
@@ -72,9 +80,14 @@ function renderSetPanel() {
   }
   const set = entry.set;
   const setKind = kindLabel(set.type);
-  ui.byId('setTitle').textContent = `${set.code} · ${set.name} · ${setKind}`;
+  const setAlias = set.nickName ? ` · ${set.nickName}` : '';
+  ui.byId('setTitle').textContent = `${set.name}${setAlias} · ${setKind}`;
   ui.byId('setMeta').innerHTML = `
     <div class="kv">
+      <span class="k">${ui.escapeHtml(t('products.form.nickName'))}</span>
+      <span class="v">${ui.escapeHtml(set.nickName || '—')}</span>
+      <span class="k">${ui.escapeHtml(t('meta.form.setId'))}</span>
+      <span class="v mono">${ui.escapeHtml(set.id)}</span>
       <span class="k">${ui.escapeHtml(t('common.description'))}</span>
       <span class="v">${ui.escapeHtml(set.description || '—')}</span>
       <span class="k">${ui.escapeHtml(t('meta.column.items'))}</span>
@@ -87,19 +100,21 @@ function renderSetPanel() {
 
   const rows = entry.items
     .map((item) => `
-      <tr data-item="${ui.escapeHtml(item.code)}">
+      <tr data-item="${ui.escapeHtml(item.id)}">
         <td class="num">${item.sortOrder}</td>
-        <td class="mono">${ui.escapeHtml(item.code)}${
+        <td class="mono">${ui.escapeHtml(item.id)}${
   item.readonly ? ' <span class="chip muted" title="业务处理依赖该取值，不可编辑或删除">必须</span>' : ''}</td>
         <td>${ui.escapeHtml(item.label)}</td>
+        <td>${item.nickName ? ui.escapeHtml(item.nickName) : '<span class="muted">—</span>'}</td>
         <td class="mono">${item.content ? ui.escapeHtml(item.content) : '<span class="muted">—</span>'}${
   set.type === 'VALIDATION' && item.content
     ? ` <span class="chip ${item.severity === 'ERROR' ? 'fail' : 'warn'}" title="${ui.escapeHtml(
       t('meta.form.severityHint'))}">${ui.escapeHtml(item.severity === 'ERROR'
       ? t('meta.severity.errorShort') : t('meta.severity.warnShort'))}</span>`
     : ''}</td>
-        <td>${item.refSetCode
-          ? `<span class="chip info">${ui.escapeHtml(item.refSetCode)}</span>`
+        <td>${item.refSetId
+          ? `<span class="chip info" title="${ui.escapeHtml(item.refSetId)}">${
+            ui.escapeHtml(refSetName(item.refSetId))}</span>`
           : '<span class="muted">—</span>'}</td>
         <td>${item.enabled
           ? `<span class="badge pass">${ui.escapeHtml(t('meta.enabled'))}</span>`
@@ -116,9 +131,9 @@ function renderSetPanel() {
   const body = ui.byId('itemRows');
   body.innerHTML = rows || `<tr><td class="empty" colspan="8">${ui.escapeHtml(t('common.none'))}</td></tr>`;
   // the item of a row is looked up once per row instead of scanning the list for every row
-  const itemsByCode = new Map(entry.items.map((item) => [item.code, item]));
+  const itemsById = new Map(entry.items.map((item) => [item.id, item]));
   body.querySelectorAll('tr[data-item]').forEach((row) => {
-    const item = itemsByCode.get(row.dataset.item);
+    const item = itemsById.get(row.dataset.item);
     row.querySelectorAll('button[data-act]').forEach((button) => {
       button.addEventListener('click', () => {
         if (button.dataset.act === 'edit') {
@@ -134,28 +149,28 @@ function renderSetPanel() {
 
 async function load() {
   state.sets = await api.get('/api/meta/sets');
-  if (!state.sets.some((entry) => entry.set.code === state.setCode)) {
-    state.setCode = state.sets.length ? state.sets[0].set.code : null;
+  if (!state.sets.some((entry) => entry.set.id === state.setId)) {
+    state.setId = state.sets.length ? state.sets[0].set.id : null;
   }
   renderSetList();
   renderSetPanel();
 }
 
-function setOptions(excludeCode) {
+function setOptions(excludeSetId) {
   return state.sets
-    .filter((entry) => entry.set.code !== excludeCode)
-    .map((entry) => `<option value="${ui.escapeHtml(entry.set.code)}">${ui.escapeHtml(
-      `${entry.set.code} · ${entry.set.name}`)}</option>`)
+    .filter((entry) => entry.set.id !== excludeSetId)
+    .map((entry) => `<option value="${ui.escapeHtml(entry.set.id)}">${ui.escapeHtml(
+      `${entry.set.name}`)}</option>`)
     .join('');
 }
 
 function openSetEditor() {
   const modal = ui.openModal(t('meta.btn.newSet'), `
     <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('meta.form.setCode'))}</label>
-        <input id="msCode" type="text" placeholder="CONV_METHOD"></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
-        <input id="msName" type="text"></div>
+        <input id="msName" type="text" placeholder="Conversion Method"></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="msNick" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
         <select id="msKind">
           <option value="VALUE">${ui.escapeHtml(t('meta.kind.value'))}</option>
@@ -172,14 +187,14 @@ function openSetEditor() {
   modal.root.querySelector('#msSave').addEventListener('click', async () => {
     try {
       const created = await api.post('/api/meta/sets', {
-        code: modal.root.querySelector('#msCode').value.trim().toUpperCase(),
         name: modal.root.querySelector('#msName').value.trim(),
+        nickName: modal.root.querySelector('#msNick').value.trim() || null,
         description: modal.root.querySelector('#msDesc').value.trim() || null,
         type: modal.root.querySelector('#msKind').value,
       });
       modal.close();
-      ui.toast(t('meta.toast.setCreated', created.code), 'ok');
-      state.setCode = created.code;
+      ui.toast(t('meta.toast.setCreated', created.name), 'ok');
+      state.setId = created.id;
       await load();
     } catch (error) {
       ui.showError(error);
@@ -193,10 +208,15 @@ function openSetMetaEditor() {
     return;
   }
   const set = entry.set;
-  const modal = ui.openModal(`${t('meta.btn.editSet')} · ${set.code}`, `
+  const modal = ui.openModal(`${t('meta.btn.editSet')} · ${set.name}`, `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
         <input id="esName" type="text" value="${ui.escapeHtml(set.name)}"></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="esNick" type="text" value="${ui.escapeHtml(set.nickName || '')}" placeholder="${
+  ui.escapeHtml(t('products.form.optionalHint'))}"></div>
+      <div class="field"><label>${ui.escapeHtml(t('meta.form.setId'))}</label>
+        <input type="text" value="${ui.escapeHtml(set.id)}" readonly></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="esOrder" type="number" min="0" value="${set.sortOrder}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
@@ -218,9 +238,9 @@ function openSetMetaEditor() {
   modal.root.querySelector('#esCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#esSave').addEventListener('click', async () => {
     try {
-      await api.patch(`/api/meta/sets/${encodeURIComponent(set.code)}`, {
-        code: set.code,
+      await api.patch(`/api/meta/sets/${encodeURIComponent(set.id)}`, {
         name: modal.root.querySelector('#esName').value.trim(),
+        nickName: modal.root.querySelector('#esNick').value.trim() || null,
         description: modal.root.querySelector('#esDesc').value.trim() || null,
         sortOrder: Number(modal.root.querySelector('#esOrder').value) || set.sortOrder,
         type: modal.root.querySelector('#esKind').value,
@@ -240,13 +260,13 @@ async function deleteSet() {
     return;
   }
   const set = entry.set;
-  if (!window.confirm(t('meta.confirm.deleteSet', set.code))) {
+  if (!window.confirm(t('meta.confirm.deleteSet', set.name))) {
     return;
   }
   try {
-    await api.del(`/api/meta/sets/${encodeURIComponent(set.code)}`);
+    await api.del(`/api/meta/sets/${encodeURIComponent(set.id)}`);
     ui.toast(t('meta.toast.setDeleted'), 'ok');
-    state.setCode = null;
+    state.setId = null;
     await load();
   } catch (error) {
     ui.showError(error);
@@ -286,18 +306,18 @@ function openItemEditor(item) {
         <button class="tool-btn" id="miTestRun" type="button">${ui.escapeHtml(t('meta.form.ruleTestRun'))}</button>
       </div>
       <div class="hint" id="miTestResult"></div></div>` : '';
-  const modal = ui.openModal(editing ? `${t('common.edit')} · ${item.code}` : t('meta.btn.newItem'), `
+  const modal = ui.openModal(editing ? `${t('common.edit')} · ${item.label}` : t('meta.btn.newItem'), `
     <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('meta.form.itemCode'))}</label>
-        <input id="miCode" type="text" value="${editing ? ui.escapeHtml(item.code) : ''}" ${editing ? 'readonly' : ''}>
-        ${isRule ? `<div class="hint">${ui.escapeHtml(t('meta.form.ruleCodeHint'))}</div>` : ''}</div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.label'))}</label>
         <input id="miLabel" type="text" value="${editing ? ui.escapeHtml(item.label) : ''}">
         <div class="hint">${ui.escapeHtml(t('meta.form.labelHint'))}</div></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="miNick" type="text" value="${editing ? ui.escapeHtml(item.nickName || '') : ''}"
+               placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
         <select id="miRef">
           <option value="">${ui.escapeHtml(t('meta.form.noRef'))}</option>
-          ${setOptions(entry.set.code)}
+          ${setOptions(entry.set.id)}
         </select>
       </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
@@ -321,8 +341,8 @@ function openItemEditor(item) {
     <div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`,
   `<button class="tool-btn" id="miCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="miSave">${ui.escapeHtml(t('common.save'))}</button>`);
-  if (editing && item.refSetCode) {
-    modal.root.querySelector('#miRef').value = item.refSetCode;
+  if (editing && item.refSetId) {
+    modal.root.querySelector('#miRef').value = item.refSetId;
   }
   const saveBtn = modal.root.querySelector('#miSave');
   const patternInput = modal.root.querySelector('#miContent');
@@ -398,14 +418,14 @@ function openItemEditor(item) {
     }
     const order = Number(modal.root.querySelector('#miOrder').value) || null;
     if (order !== null && entry.items.some((other) => other.sortOrder === order
-        && (!editing || other.code !== item.code))) {
+        && (!editing || other.id !== item.id))) {
       ui.toast(t('meta.toast.orderTaken', order), 'error');
       return;
     }
     const payload = {
-      code: modal.root.querySelector('#miCode').value.trim().toUpperCase(),
       label: modal.root.querySelector('#miLabel').value.trim(),
-      refSetCode: modal.root.querySelector('#miRef').value || null,
+      nickName: modal.root.querySelector('#miNick').value.trim() || null,
+      refSetId: modal.root.querySelector('#miRef').value || null,
       sortOrder: order,
       enabled: modal.root.querySelector('#miEnabled').value === 'true',
       remark: modal.root.querySelector('#miRemark').value.trim() || null,
@@ -416,9 +436,9 @@ function openItemEditor(item) {
     try {
       if (editing) {
         await api.patch(
-          `/api/meta/sets/${encodeURIComponent(entry.set.code)}/items/${encodeURIComponent(item.code)}`, payload);
+          `/api/meta/sets/${encodeURIComponent(entry.set.id)}/items/${encodeURIComponent(item.id)}`, payload);
       } else {
-        await api.post(`/api/meta/sets/${encodeURIComponent(entry.set.code)}/items`, payload);
+        await api.post(`/api/meta/sets/${encodeURIComponent(entry.set.id)}/items`, payload);
       }
       modal.close();
       ui.toast(t('meta.toast.itemSaved'), 'ok');
@@ -438,7 +458,7 @@ async function deleteItem(item) {
     return;
   }
   try {
-    await api.del(`/api/meta/sets/${encodeURIComponent(entry.set.code)}/items/${encodeURIComponent(item.code)}`);
+    await api.del(`/api/meta/sets/${encodeURIComponent(entry.set.id)}/items/${encodeURIComponent(item.id)}`);
     ui.toast(t('meta.toast.itemDeleted'), 'ok');
     await load();
   } catch (error) {

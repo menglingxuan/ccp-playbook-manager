@@ -17,51 +17,78 @@ public class BaseProductRepository {
     }
 
     /** Base product row. */
-    public record BaseProductRow(String id, String tenantId, String platformCode, String code, String name,
-            String description, String status, int sortOrder, String schemaHash, LocalDateTime createdAt,
-            LocalDateTime updatedAt) {
+    public record BaseProductRow(String id, String tenantId, String platformCode, String name,
+            String nickName, String description, String status, int sortOrder, String schemaHash,
+            LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
-    /** Base product field row. */
+    /** Base product field row; {@code valueTypeId} and {@code roleId} point at meta values. */
     public record BaseFieldRow(String id, String tenantId, String baseProductId, String fieldKey, String header,
-            String displayName, List<String> aliases, String valueTypeCode, String roleCode, List<String> tags,
+            String displayName, List<String> aliases, String valueTypeId, String roleId, List<String> tags,
             boolean required, boolean businessKey, boolean keyFlag, int sortOrder, String remark,
             String formatHint, String clonePattern, String validationExpr) {
     }
 
     private static final String BASE_COLUMNS = """
-            id, tenant_id, platform_code, code, name, description, status, sort_order, schema_hash,
+            id, tenant_id, platform_code, name, nick_name, description, status, sort_order, schema_hash,
             created_at, updated_at
             """;
 
     private static final String FIELD_COLUMNS = """
-            id, tenant_id, base_product_id, field_key, header, display_name, aliases, value_type_code,
-            role_code, tags, required_flag, business_key, key_flag, sort_order, remark, format_hint,
+            id, tenant_id, base_product_id, field_key, header, display_name, aliases, value_type_id,
+            role_id, tags, required_flag, business_key, key_flag, sort_order, remark, format_hint,
             clone_pattern, validation_expr
             """;
 
     public void insert(BaseProductRow row) {
         jdbc.sql("""
-                        INSERT INTO base_product (id, tenant_id, platform_code, code, name, description, status,
-                            sort_order, schema_hash, created_at, updated_at)
-                        VALUES (:id, :tenantId, :platformCode, :code, :name, :description, :status,
+                        INSERT INTO base_product (id, tenant_id, platform_code, name, nick_name, description,
+                            status, sort_order, schema_hash, created_at, updated_at)
+                        VALUES (:id, :tenantId, :platformCode, :name, :nickName, :description, :status,
                             :sortOrder, :schemaHash, :createdAt, :updatedAt)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
-                .param("platformCode", row.platformCode()).param("code", row.code()).param("name", row.name())
+                .param("platformCode", row.platformCode()).param("name", row.name())
+                .param("nickName", row.nickName())
                 .param("description", row.description()).param("status", row.status())
                 .param("sortOrder", row.sortOrder()).param("schemaHash", row.schemaHash())
                 .param("createdAt", row.createdAt()).param("updatedAt", row.updatedAt()).update();
     }
 
-    public void update(String id, String name, String description, int sortOrder, LocalDateTime updatedAt) {
+    public void update(String id, String name, String nickName, String description, int sortOrder,
+            LocalDateTime updatedAt) {
         jdbc.sql("""
-                        UPDATE base_product SET name = :name, description = :description, sort_order = :sortOrder,
-                            updated_at = :updatedAt
+                        UPDATE base_product SET name = :name, nick_name = :nickName,
+                            description = :description, sort_order = :sortOrder, updated_at = :updatedAt
                         WHERE id = :id
                         """)
-                .param("name", name).param("description", description).param("sortOrder", sortOrder)
+                .param("name", name).param("nickName", nickName).param("description", description)
+                .param("sortOrder", sortOrder)
                 .param("updatedAt", updatedAt).param("id", id).update();
+    }
+
+    /** True when another base product of the platform already carries the name. */
+    public boolean nameTaken(String tenantId, String platformCode, String name, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM base_product
+                        WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                            AND LOWER(name) = LOWER(:name)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("platformCode", platformCode).param("name", name)
+                .param("excludeId", excludeId).query(Long.class).single() > 0;
+    }
+
+    /** True when another base product of the platform already carries the nickname. */
+    public boolean nickNameTaken(String tenantId, String platformCode, String nickName, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM base_product
+                        WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                            AND LOWER(nick_name) = LOWER(:nickName)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("platformCode", platformCode).param("nickName", nickName)
+                .param("excludeId", excludeId).query(Long.class).single() > 0;
     }
 
     public void updateSchemaHash(String id, String schemaHash, LocalDateTime updatedAt) {
@@ -79,12 +106,13 @@ public class BaseProductRepository {
                 .param("tenantId", tenantId).param("id", id).query(this::mapBase).optional();
     }
 
-    public Optional<BaseProductRow> findByCode(String tenantId, String platformCode, String code) {
+    public Optional<BaseProductRow> findByName(String tenantId, String platformCode, String name) {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
                          FROM base_product
-                         WHERE tenant_id = :tenantId AND platform_code = :platformCode AND code = :code
+                         WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                             AND LOWER(name) = LOWER(:name)
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode).param("code", code)
+                .param("tenantId", tenantId).param("platformCode", platformCode).param("name", name)
                 .query(this::mapBase).optional();
     }
 
@@ -92,7 +120,7 @@ public class BaseProductRepository {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
                          FROM base_product
                          WHERE tenant_id = :tenantId AND platform_code = :platformCode
-                         ORDER BY sort_order, code
+                         ORDER BY sort_order, name
                         """)
                 .param("tenantId", tenantId).param("platformCode", platformCode)
                 .query(this::mapBase).list();
@@ -100,7 +128,7 @@ public class BaseProductRepository {
 
     public List<BaseProductRow> listAll(String tenantId) {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
-                         FROM base_product WHERE tenant_id = :tenantId ORDER BY platform_code, sort_order, code
+                         FROM base_product WHERE tenant_id = :tenantId ORDER BY platform_code, sort_order, name
                         """)
                 .param("tenantId", tenantId).query(this::mapBase).list();
     }
@@ -117,18 +145,18 @@ public class BaseProductRepository {
     public void insertField(BaseFieldRow row) {
         jdbc.sql("""
                         INSERT INTO base_product_field (id, tenant_id, base_product_id, field_key, header,
-                            display_name, aliases, value_type_code, role_code, tags, required_flag, business_key,
+                            display_name, aliases, value_type_id, role_id, tags, required_flag, business_key,
                             key_flag, sort_order, remark, format_hint, clone_pattern, validation_expr,
                             created_at, updated_at)
                         VALUES (:id, :tenantId, :baseProductId, :fieldKey, :header, :displayName, :aliases,
-                            :valueTypeCode, :roleCode, :tags, :required, :businessKey, :keyFlag, :sortOrder,
+                            :valueTypeId, :roleId, :tags, :required, :businessKey, :keyFlag, :sortOrder,
                             :remark, :formatHint, :clonePattern, :validationExpr, :now, :now)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
                 .param("baseProductId", row.baseProductId()).param("fieldKey", row.fieldKey())
                 .param("header", row.header()).param("displayName", row.displayName())
                 .param("aliases", TagCodec.encodeAliases(row.aliases()))
-                .param("valueTypeCode", row.valueTypeCode()).param("roleCode", row.roleCode())
+                .param("valueTypeId", row.valueTypeId()).param("roleId", row.roleId())
                 .param("tags", TagCodec.encode(row.tags())).param("required", row.required())
                 .param("businessKey", row.businessKey()).param("keyFlag", row.keyFlag())
                 .param("sortOrder", row.sortOrder())
@@ -141,8 +169,8 @@ public class BaseProductRepository {
     public void updateField(BaseFieldRow row, LocalDateTime updatedAt) {
         jdbc.sql("""
                         UPDATE base_product_field SET field_key = :fieldKey, header = :header,
-                            display_name = :displayName, aliases = :aliases, value_type_code = :valueTypeCode,
-                            role_code = :roleCode, tags = :tags, required_flag = :required,
+                            display_name = :displayName, aliases = :aliases, value_type_id = :valueTypeId,
+                            role_id = :roleId, tags = :tags, required_flag = :required,
                             business_key = :businessKey, key_flag = :keyFlag, sort_order = :sortOrder,
                             remark = :remark, format_hint = :formatHint, clone_pattern = :clonePattern,
                             validation_expr = :validationExpr, updated_at = :updatedAt
@@ -150,7 +178,7 @@ public class BaseProductRepository {
                         """)
                 .param("fieldKey", row.fieldKey()).param("header", row.header())
                 .param("displayName", row.displayName()).param("aliases", TagCodec.encodeAliases(row.aliases()))
-                .param("valueTypeCode", row.valueTypeCode()).param("roleCode", row.roleCode())
+                .param("valueTypeId", row.valueTypeId()).param("roleId", row.roleId())
                 .param("tags", TagCodec.encode(row.tags())).param("required", row.required())
                 .param("businessKey", row.businessKey()).param("keyFlag", row.keyFlag())
                 .param("sortOrder", row.sortOrder())
@@ -205,9 +233,10 @@ public class BaseProductRepository {
 
     private BaseProductRow mapBase(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
         return new BaseProductRow(rs.getString("id"), rs.getString("tenant_id"),
-                rs.getString("platform_code"), rs.getString("code"), rs.getString("name"),
-                rs.getString("description"), rs.getString("status"), rs.getInt("sort_order"),
-                rs.getString("schema_hash"), rs.getObject("created_at", LocalDateTime.class),
+                rs.getString("platform_code"), rs.getString("name"),
+                rs.getString("nick_name"), rs.getString("description"), rs.getString("status"),
+                rs.getInt("sort_order"), rs.getString("schema_hash"),
+                rs.getObject("created_at", LocalDateTime.class),
                 rs.getObject("updated_at", LocalDateTime.class));
     }
 
@@ -215,7 +244,7 @@ public class BaseProductRepository {
         return new BaseFieldRow(rs.getString("id"), rs.getString("tenant_id"),
                 rs.getString("base_product_id"), rs.getString("field_key"), rs.getString("header"),
                 rs.getString("display_name"), TagCodec.splitAliases(rs.getString("aliases")),
-                rs.getString("value_type_code"), rs.getString("role_code"), TagCodec.decode(rs.getString("tags")),
+                rs.getString("value_type_id"), rs.getString("role_id"), TagCodec.decode(rs.getString("tags")),
                 rs.getBoolean("required_flag"), rs.getBoolean("business_key"), rs.getBoolean("key_flag"),
                 rs.getInt("sort_order"), rs.getString("remark"), rs.getString("format_hint"),
                 rs.getString("clone_pattern"), rs.getString("validation_expr"));

@@ -758,7 +758,7 @@ function renderBulkSets(root, sets, mode) {
   const previous = select.value;
   const options = ['<option value="">不指定（自由输入）</option>'];
   sets.filter((set) => (set.type || 'VALUE') === wanted).forEach((set) => {
-    options.push(`<option value="${ui.escapeHtml(set.code)}">${ui.escapeHtml(set.name)}`
+    options.push(`<option value="${ui.escapeHtml(set.id)}">${ui.escapeHtml(set.name)}`
       + ` · ${set.itemCount}</option>`);
   });
   select.innerHTML = options.join('');
@@ -767,9 +767,9 @@ function renderBulkSets(root, sets, mode) {
 
 /** Loads the items of the chosen set into the value dropdown. */
 async function renderBulkSetItems(root, sets) {
-  const setCode = root.querySelector('#bulkSet').value;
+  const setId = root.querySelector('#bulkSet').value;
   const select = root.querySelector('#bulkValueSelect');
-  if (!setCode) {
+  if (!setId) {
     select.hidden = true;
     select.innerHTML = '';
     root.querySelector('#bulkValue').hidden = false;
@@ -777,18 +777,18 @@ async function renderBulkSetItems(root, sets) {
     root.querySelector('#bulkValueRowLabel').textContent = '值';
     return;
   }
-  const set = sets.find((entry) => entry.code === setCode);
+  const set = sets.find((entry) => entry.id === setId);
   let items = [];
   try {
-    items = await get(`/api/meta/sets/${encodeURIComponent(setCode)}/items`);
+    items = await get(`/api/meta/sets/${encodeURIComponent(setId)}/items`);
   } catch (error) {
     ui.showError(error);
   }
   const usable = items.filter((item) => item.enabled);
   select.innerHTML = usable.length
     ? usable.map((item) => {
-      const text = item.content || item.code;
-      return `<option value="${ui.escapeHtml(item.code)}">${ui.escapeHtml(item.label)}`
+      const text = item.content || item.label;
+      return `<option value="${ui.escapeHtml(item.id)}">${ui.escapeHtml(item.label)}`
         + ` · ${ui.escapeHtml(text)}</option>`;
     }).join('')
     : '<option value="">该集合没有可用枚举值</option>';

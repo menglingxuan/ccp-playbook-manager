@@ -15,7 +15,8 @@ import org.springframework.stereotype.Service;
 /**
  * Global search across the product catalogue: base products, derived products and their fields.
  *
- * <p>Matches column headers, aliases, tags, remarks and product names/codes. The result is a flat
+ * <p>Matches column headers, aliases, tags, remarks, base product names and aliases, and product
+ * names and codes. The result is a flat
  * list ordered by kind so the UI can group it without a second round trip.
  */
 @Service
@@ -54,7 +55,6 @@ public class ProductSearchService {
      * @param kind            hit kind
      * @param platformCode    owning platform
      * @param baseProductId   owning base product id
-     * @param baseProductCode owning base product code
      * @param baseProductName owning base product name
      * @param productId       product id, only for product kinds
      * @param productCode     product code, only for product kinds
@@ -65,7 +65,7 @@ public class ProductSearchService {
      * @param matchedIn       attribute that matched
      * @param snippet         text around the match, already collapsed
      */
-    public record Hit(Kind kind, String platformCode, String baseProductId, String baseProductCode,
+    public record Hit(Kind kind, String platformCode, String baseProductId,
             String baseProductName, String productId, String productCode, String productName, String fieldId,
             String header, List<String> tags, Match matchedIn, String snippet) {
 
@@ -143,12 +143,12 @@ public class ProductSearchService {
     }
 
     private void collectBaseProduct(BaseProductRow base, String q, List<Hit> sink) {
-        Match match = matchNameOrCode(base.name(), base.code(), q);
+        Match match = matchNameOrCode(base.name(), base.nickName(), q);
         if (match == null) {
             return;
         }
-        String source = match == Match.NAME ? base.name() : base.code();
-        sink.add(new Hit(Kind.BASE_PRODUCT, base.platformCode(), base.id(), base.code(), base.name(),
+        String source = match == Match.NAME ? base.name() : base.nickName();
+        sink.add(new Hit(Kind.BASE_PRODUCT, base.platformCode(), base.id(), base.name(),
                 null, null, null, null, null, List.of(), match, snippet(source, q)));
     }
 
@@ -158,7 +158,7 @@ public class ProductSearchService {
             return;
         }
         String source = match == Match.NAME ? product.name() : product.code();
-        sink.add(new Hit(Kind.PRODUCT, base.platformCode(), base.id(), base.code(), base.name(),
+        sink.add(new Hit(Kind.PRODUCT, base.platformCode(), base.id(), base.name(),
                 product.id(), product.code(), product.name(), null, null, List.of(), match, snippet(source, q)));
     }
 
@@ -168,7 +168,7 @@ public class ProductSearchService {
         if (match == null) {
             return;
         }
-        sink.add(new Hit(kind, base.platformCode(), base.id(), base.code(), base.name(),
+        sink.add(new Hit(kind, base.platformCode(), base.id(), base.name(),
                 product == null ? null : product.id(), product == null ? null : product.code(),
                 product == null ? null : product.name(), field.id(), field.header(), field.tags(), match,
                 snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
@@ -181,7 +181,7 @@ public class ProductSearchService {
         if (match == null) {
             return;
         }
-        sink.add(new Hit(Kind.PRODUCT_FIELD, base.platformCode(), base.id(), base.code(), base.name(),
+        sink.add(new Hit(Kind.PRODUCT_FIELD, base.platformCode(), base.id(), base.name(),
                 product.id(), product.code(), product.name(), field.id(), field.header(), field.tags(), match,
                 snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
                         q, tagLabels), q)));

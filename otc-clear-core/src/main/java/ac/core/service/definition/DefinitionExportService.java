@@ -67,16 +67,17 @@ public class DefinitionExportService {
             for (BaseProductRepository.BaseProductRow base : bases.listAll(tenantId)) {
                 tables.get(DefinitionTable.BASE_PRODUCT).add(DefinitionBundle.Row.of(Map.of())
                         .put("platform_code", base.platformCode())
-                        .put("code", base.code())
+                        .put("id", base.id())
                         .put("name", base.name())
+                        .put("nick_name", base.nickName())
                         .put("description", base.description())
                         .put("status", base.status())
                         .put("sort_order", Integer.toString(base.sortOrder()))
                         .put("schema_hash", base.schemaHash()));
                 for (BaseProductRepository.BaseFieldRow field : bases.listFields(tenantId, base.id())) {
-                    tables.get(DefinitionTable.BASE_FIELD).add(fieldRow(base.platformCode(), base.code(),
+                    tables.get(DefinitionTable.BASE_FIELD).add(fieldRow(base.platformCode(), base.id(),
                             field.fieldKey(), field.header(), field.displayName(), field.aliases(),
-                            field.valueTypeCode(), field.roleCode(), field.tags(), field.required(),
+                            field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                             field.businessKey(), field.keyFlag(), field.sortOrder(), field.remark(),
                             field.formatHint(), field.clonePattern(), field.validationExpr()));
                 }
@@ -84,7 +85,7 @@ public class DefinitionExportService {
             for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
                 tables.get(DefinitionTable.PRODUCT).add(DefinitionBundle.Row.of(Map.of())
                         .put("platform_code", product.platformCode())
-                        .put("base_code", product.baseProductCode())
+                        .put("base_id", product.baseProductId())
                         .put("code", product.code())
                         .put("name", product.name())
                         .put("description", product.description())
@@ -98,8 +99,8 @@ public class DefinitionExportService {
                             .put("header", field.header())
                             .put("display_name", field.displayName())
                             .put("aliases", join(field.aliases()))
-                            .put("value_type_code", field.valueTypeCode())
-                            .put("role_code", field.roleCode())
+                            .put("value_type_id", field.valueTypeId())
+                            .put("role_id", field.roleId())
                             .put("tags", join(field.tags()))
                             .put("required", Boolean.toString(field.required()))
                             .put("business_key", Boolean.toString(field.businessKey()))
@@ -114,8 +115,9 @@ public class DefinitionExportService {
         } else {
             for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
                 tables.get(DefinitionTable.META_SET).add(DefinitionBundle.Row.of(Map.of())
-                        .put("code", set.code())
+                        .put("id", set.id())
                         .put("name", set.name())
+                        .put("nick_name", set.nickName())
                         .put("description", set.description())
                         .put("built_in", Boolean.toString(set.builtIn()))
                         .put("sort_order", Integer.toString(set.sortOrder()))
@@ -123,10 +125,11 @@ public class DefinitionExportService {
             }
             for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
                 tables.get(DefinitionTable.META_ITEM).add(DefinitionBundle.Row.of(Map.of())
-                        .put("set_code", item.setCode())
-                        .put("code", item.code())
+                        .put("set_id", item.setId())
+                        .put("id", item.id())
                         .put("label", item.label())
-                        .put("ref_set_code", item.refSetCode())
+                        .put("nick_name", item.nickName())
+                        .put("ref_set_id", item.refSetId())
                         .put("sort_order", Integer.toString(item.sortOrder()))
                         .put("enabled", Boolean.toString(item.enabled()))
                         .put("remark", item.remark())
@@ -169,19 +172,19 @@ public class DefinitionExportService {
         return prefix + "-" + tenantId + "-" + now.format(STAMP) + "." + extension;
     }
 
-    private static DefinitionBundle.Row fieldRow(String platformCode, String baseCode, String fieldKey,
-            String header, String displayName, List<String> aliases, String valueTypeCode, String roleCode,
+    private static DefinitionBundle.Row fieldRow(String platformCode, String baseId, String fieldKey,
+            String header, String displayName, List<String> aliases, String valueTypeId, String roleId,
             List<String> tags, boolean required, boolean businessKey, boolean keyFlag, int sortOrder,
             String remark, String formatHint, String clonePattern, String validationExpr) {
         return DefinitionBundle.Row.of(Map.of())
                 .put("platform_code", platformCode)
-                .put("base_code", baseCode)
+                .put("base_id", baseId)
                 .put("field_key", fieldKey)
                 .put("header", header)
                 .put("display_name", displayName)
                 .put("aliases", join(aliases))
-                .put("value_type_code", valueTypeCode)
-                .put("role_code", roleCode)
+                .put("value_type_id", valueTypeId)
+                .put("role_id", roleId)
                 .put("tags", join(tags))
                 .put("required", Boolean.toString(required))
                 .put("business_key", Boolean.toString(businessKey))

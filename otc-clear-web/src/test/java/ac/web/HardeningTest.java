@@ -19,7 +19,6 @@ class HardeningTest extends AbstractIntegrationTest {
         String setCode = validationSet();
 
         Map<String, Object> item = new LinkedHashMap<>();
-        item.put("code", "CATASTROPHIC_" + suffix());
         item.put("label", "catastrophic");
         item.put("content", "(.*a){14}");
         item.put("ruleType", "REGEX");
@@ -128,14 +127,8 @@ class HardeningTest extends AbstractIntegrationTest {
 
     /** A fresh VALIDATION meta set, so the test does not depend on the seeded rules. */
     private String validationSet() {
-        String code = "VAL_" + suffix().toUpperCase();
-        Map<String, Object> set = new LinkedHashMap<>();
-        set.put("code", code);
-        set.put("name", code);
-        set.put("type", "VALIDATION");
-        var created = api.post("/api/meta/sets", api.toJson(set));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        return code;
+        String name = "VAL_" + suffix().toUpperCase();
+        return createMetaSet(Map.of("name", name, "type", "VALIDATION"));
     }
 
     private static String suffix() {

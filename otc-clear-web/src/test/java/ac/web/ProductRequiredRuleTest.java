@@ -42,7 +42,7 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
     private JsonNode addBaseField(String baseId, String header, String roleCode, boolean required) {
         var created = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", header, "valueTypeCode", "TEXT", "roleCode", roleCode, "required", required)));
+                "header", header, "valueTypeId", valueType("TEXT"), "roleId", role(roleCode), "required", required)));
         assertThat(created.ok()).as(created.body()).isTrue();
         return created.json();
     }
@@ -86,8 +86,8 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
         payload.put("header", stored.get("header").asString());
         payload.put("displayName", stored.get("displayName").asString());
         payload.put("aliases", List.of());
-        payload.put("valueTypeCode", stored.get("valueTypeCode").asString());
-        payload.put("roleCode", stored.get("roleCode").asString());
+        payload.put("valueTypeId", stored.get("valueTypeId").asString());
+        payload.put("roleId", stored.get("roleId").asString());
         payload.put("tags", List.of());
         payload.put("required", required);
         payload.put("remark", null);

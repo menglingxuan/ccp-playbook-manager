@@ -1,5 +1,7 @@
 package ac.core.persistence;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,18 +25,18 @@ public class MetaRepository {
     }
 
     /** Meta set row; {@code setType} is {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION}. */
-    public record MetaSetRow(String code, String name, String description, boolean builtIn, int sortOrder,
-            String setType) {
+    public record MetaSetRow(String id, String name, String nickName, String description, boolean builtIn,
+            int sortOrder, String setType) {
     }
 
     /**
-     * Meta item row; {@code refSetCode} turns the item into a reference to another set,
-     * {@code content} holds the value text (VALUE sets), the formula (FORMULA sets) or the pattern
-     * (VALIDATION sets), {@code ruleType} is {@code REGEX} or {@code WILDCARD} for that pattern and
-     * {@code severity} is {@code WARN} or {@code ERROR} for a rule that rejects a value.
+     * Meta item row; {@code refSetId} turns the item into a reference to another set, {@code content}
+     * holds the value text (VALUE sets), the formula (FORMULA sets) or the pattern (VALIDATION sets),
+     * {@code ruleType} is {@code REGEX} or {@code WILDCARD} for that pattern and {@code severity} is
+     * {@code WARN} or {@code ERROR} for a rule that rejects a value.
      */
-    public record MetaItemRow(String setCode, String code, String label, String refSetCode, int sortOrder,
-            boolean enabled, String remark, String content, String ruleType, String severity) {
+    public record MetaItemRow(String setId, String id, String label, String nickName, String refSetId,
+            int sortOrder, boolean enabled, String remark, String content, String ruleType, String severity) {
     }
 
     public void upsertPlatform(PlatformRow row) {
@@ -72,75 +74,96 @@ public class MetaRepository {
                 .optional();
     }
 
+    // ------------------------------------------------------------------ meta sets
+
     public void insertSet(String tenantId, MetaSetRow row, LocalDateTime now) {
         jdbc.sql("""
-                        INSERT INTO meta_set (tenant_id, code, name, description, built_in, sort_order, set_type,
-                            created_at, updated_at)
-                        VALUES (:tenantId, :code, :name, :description, :builtIn, :sortOrder, :setType, :now, :now)
+                        INSERT INTO meta_set (id, tenant_id, name, nick_name, description, built_in,
+                            sort_order, set_type, created_at, updated_at)
+                        VALUES (:id, :tenantId, :name, :nickName, :description, :builtIn, :sortOrder,
+                            :setType, :now, :now)
                         """)
-                .param("tenantId", tenantId).param("code", row.code()).param("name", row.name())
+                .param("id", row.id()).param("tenantId", tenantId).param("name", row.name())
+                .param("nickName", row.nickName())
                 .param("description", row.description()).param("builtIn", row.builtIn())
                 .param("sortOrder", row.sortOrder()).param("setType", row.setType())
                 .param("now", now).update();
     }
 
-    public void updateSet(String tenantId, String code, String name, String description, int sortOrder,
-            String setType, LocalDateTime now) {
+    public void updateSet(String tenantId, String setId, String name, String nickName, String description,
+            int sortOrder, String setType, LocalDateTime now) {
         jdbc.sql("""
-                        UPDATE meta_set SET name = :name, description = :description, sort_order = :sortOrder,
-                            set_type = :setType, updated_at = :now
-                        WHERE tenant_id = :tenantId AND code = :code
+                        UPDATE meta_set SET name = :name, nick_name = :nickName, description = :description,
+                            sort_order = :sortOrder, set_type = :setType, updated_at = :now
+                        WHERE tenant_id = :tenantId AND id = :setId
                         """)
-                .param("name", name).param("description", description).param("sortOrder", sortOrder)
-                .param("setType", setType).param("now", now)
-                .param("tenantId", tenantId).param("code", code).update();
+                .param("name", name).param("nickName", nickName).param("description", description)
+                .param("sortOrder", sortOrder).param("setType", setType).param("now", now)
+                .param("tenantId", tenantId).param("setId", setId).update();
     }
 
-    public void deleteSet(String tenantId, String code) {
-        jdbc.sql("DELETE FROM meta_item WHERE tenant_id = :tenantId AND set_code = :code")
-                .param("tenantId", tenantId).param("code", code).update();
-        jdbc.sql("DELETE FROM meta_set WHERE tenant_id = :tenantId AND code = :code")
-                .param("tenantId", tenantId).param("code", code).update();
+    public void deleteSet(String tenantId, String setId) {
+        jdbc.sql("DELETE FROM meta_item WHERE tenant_id = :tenantId AND set_id = :setId")
+                .param("tenantId", tenantId).param("setId", setId).update();
+        jdbc.sql("DELETE FROM meta_set WHERE tenant_id = :tenantId AND id = :setId")
+                .param("tenantId", tenantId).param("setId", setId).update();
     }
 
     public List<MetaSetRow> sets(String tenantId) {
         return jdbc.sql("""
-                        SELECT code, name, description, built_in, sort_order, set_type FROM meta_set
-                        WHERE tenant_id = :tenantId ORDER BY sort_order, code
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        WHERE tenant_id = :tenantId ORDER BY sort_order, name
                         """)
                 .param("tenantId", tenantId)
-                .query((rs, rowNum) -> new MetaSetRow(rs.getString("code"), rs.getString("name"),
-                        rs.getString("description"), rs.getBoolean("built_in"), rs.getInt("sort_order"),
-                        rs.getString("set_type")))
-                .list();
+                .query(this::mapSet).list();
     }
 
-    public Optional<MetaSetRow> set(String tenantId, String code) {
+    public Optional<MetaSetRow> set(String tenantId, String setId) {
         return jdbc.sql("""
-                        SELECT code, name, description, built_in, sort_order, set_type FROM meta_set
-                        WHERE tenant_id = :tenantId AND code = :code
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        WHERE tenant_id = :tenantId AND id = :setId
                         """)
-                .param("tenantId", tenantId).param("code", code)
-                .query((rs, rowNum) -> new MetaSetRow(rs.getString("code"), rs.getString("name"),
-                        rs.getString("description"), rs.getBoolean("built_in"), rs.getInt("sort_order"),
-                        rs.getString("set_type")))
-                .optional();
+                .param("tenantId", tenantId).param("setId", setId)
+                .query(this::mapSet).optional();
     }
 
-    public boolean setExists(String tenantId, String code) {
-        return jdbc.sql("SELECT COUNT(*) FROM meta_set WHERE tenant_id = :tenantId AND code = :code")
-                .param("tenantId", tenantId).param("code", code).query(Long.class).single() > 0;
+    public Optional<MetaSetRow> setByName(String tenantId, String name) {
+        return jdbc.sql("""
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        WHERE tenant_id = :tenantId AND LOWER(name) = LOWER(:name)
+                        """)
+                .param("tenantId", tenantId).param("name", name)
+                .query(this::mapSet).optional();
     }
+
+    /** True when another set of the tenant already carries the nickname. */
+    public boolean setNickNameTaken(String tenantId, String nickName, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM meta_set
+                        WHERE tenant_id = :tenantId AND LOWER(nick_name) = LOWER(:nickName)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("nickName", nickName).param("excludeId", excludeId)
+                .query(Long.class).single() > 0;
+    }
+
+    public boolean setExists(String tenantId, String setId) {
+        return jdbc.sql("SELECT COUNT(*) FROM meta_set WHERE tenant_id = :tenantId AND id = :setId")
+                .param("tenantId", tenantId).param("setId", setId).query(Long.class).single() > 0;
+    }
+
+    // ------------------------------------------------------------------ meta items
 
     public void insertItem(String tenantId, MetaItemRow row, LocalDateTime now) {
         jdbc.sql("""
-                        INSERT INTO meta_item (tenant_id, set_code, code, label, ref_set_code, sort_order,
-                            enabled, remark, content, rule_type, severity, created_at, updated_at)
-                        VALUES (:tenantId, :setCode, :code, :label, :refSetCode, :sortOrder, :enabled,
-                            :remark, :content, :ruleType, :severity, :now, :now)
+                        INSERT INTO meta_item (id, tenant_id, set_id, label, nick_name, ref_set_id,
+                            sort_order, enabled, remark, content, rule_type, severity, created_at, updated_at)
+                        VALUES (:id, :tenantId, :setId, :label, :nickName, :refSetId, :sortOrder,
+                            :enabled, :remark, :content, :ruleType, :severity, :now, :now)
                         """)
-                .param("tenantId", tenantId).param("setCode", row.setCode()).param("code", row.code())
-                .param("label", row.label()).param("refSetCode", row.refSetCode())
+                .param("id", row.id()).param("tenantId", tenantId).param("setId", row.setId())
+                .param("label", row.label()).param("nickName", row.nickName())
+                .param("refSetId", row.refSetId())
                 .param("sortOrder", row.sortOrder()).param("enabled", row.enabled())
                 .param("remark", row.remark()).param("content", row.content())
                 .param("ruleType", row.ruleType())
@@ -148,78 +171,122 @@ public class MetaRepository {
                 .param("now", now).update();
     }
 
-    public void updateItem(String tenantId, String setCode, String code, String label, String refSetCode,
-            int sortOrder, boolean enabled, String remark, String content, String ruleType,
-            String severity, LocalDateTime now) {
+    public void updateItem(String tenantId, String setId, String itemId, String label, String nickName,
+            String refSetId, int sortOrder, boolean enabled, String remark, String content,
+            String ruleType, String severity, LocalDateTime now) {
         jdbc.sql("""
-                        UPDATE meta_item SET label = :label, ref_set_code = :refSetCode, sort_order = :sortOrder,
+                        UPDATE meta_item SET label = :label, nick_name = :nickName,
+                            ref_set_id = :refSetId, sort_order = :sortOrder,
                             enabled = :enabled, remark = :remark, content = :content, rule_type = :ruleType,
                             severity = :severity, updated_at = :now
-                        WHERE tenant_id = :tenantId AND set_code = :setCode AND code = :code
+                        WHERE tenant_id = :tenantId AND set_id = :setId AND id = :itemId
                         """)
-                .param("label", label).param("refSetCode", refSetCode).param("sortOrder", sortOrder)
+                .param("label", label).param("nickName", nickName).param("refSetId", refSetId)
+                .param("sortOrder", sortOrder)
                 .param("enabled", enabled).param("remark", remark).param("content", content)
                 .param("ruleType", ruleType).param("severity", severity)
-                .param("now", now).param("tenantId", tenantId).param("setCode", setCode)
-                .param("code", code).update();
+                .param("now", now).param("tenantId", tenantId).param("setId", setId)
+                .param("itemId", itemId).update();
     }
 
-    public void deleteItem(String tenantId, String setCode, String code) {
-        jdbc.sql("DELETE FROM meta_item WHERE tenant_id = :tenantId AND set_code = :setCode AND code = :code")
-                .param("tenantId", tenantId).param("setCode", setCode).param("code", code).update();
+    public void deleteItem(String tenantId, String setId, String itemId) {
+        jdbc.sql("DELETE FROM meta_item WHERE tenant_id = :tenantId AND set_id = :setId AND id = :itemId")
+                .param("tenantId", tenantId).param("setId", setId).param("itemId", itemId).update();
     }
 
-    public List<MetaItemRow> items(String tenantId, String setCode) {
+    public List<MetaItemRow> items(String tenantId, String setId) {
         return jdbc.sql("""
-                        SELECT set_code, code, label, ref_set_code, sort_order, enabled, remark, content, rule_type, severity FROM meta_item
-                        WHERE tenant_id = :tenantId AND set_code = :setCode ORDER BY sort_order, code
+                        SELECT set_id, id, label, nick_name, ref_set_id, sort_order, enabled, remark, content,
+                            rule_type, severity FROM meta_item
+                        WHERE tenant_id = :tenantId AND set_id = :setId ORDER BY sort_order, label
                         """)
-                .param("tenantId", tenantId).param("setCode", setCode)
+                .param("tenantId", tenantId).param("setId", setId)
                 .query(this::mapItem).list();
     }
 
     public List<MetaItemRow> allItems(String tenantId) {
         return jdbc.sql("""
-                        SELECT set_code, code, label, ref_set_code, sort_order, enabled, remark, content, rule_type, severity FROM meta_item
-                        WHERE tenant_id = :tenantId ORDER BY set_code, sort_order, code
+                        SELECT set_id, id, label, nick_name, ref_set_id, sort_order, enabled, remark, content,
+                            rule_type, severity FROM meta_item
+                        WHERE tenant_id = :tenantId ORDER BY set_id, sort_order, label
                         """)
                 .param("tenantId", tenantId)
                 .query(this::mapItem).list();
     }
 
-    public Optional<MetaItemRow> item(String tenantId, String setCode, String code) {
+    public Optional<MetaItemRow> item(String tenantId, String setId, String itemId) {
         return jdbc.sql("""
-                        SELECT set_code, code, label, ref_set_code, sort_order, enabled, remark, content, rule_type, severity FROM meta_item
-                        WHERE tenant_id = :tenantId AND set_code = :setCode AND code = :code
+                        SELECT set_id, id, label, nick_name, ref_set_id, sort_order, enabled, remark, content,
+                            rule_type, severity FROM meta_item
+                        WHERE tenant_id = :tenantId AND set_id = :setId AND id = :itemId
                         """)
-                .param("tenantId", tenantId).param("setCode", setCode).param("code", code)
+                .param("tenantId", tenantId).param("setId", setId).param("itemId", itemId)
                 .query(this::mapItem).optional();
     }
 
-    public long itemCount(String tenantId, String setCode) {
-        return jdbc.sql("SELECT COUNT(*) FROM meta_item WHERE tenant_id = :tenantId AND set_code = :setCode")
-                .param("tenantId", tenantId).param("setCode", setCode).query(Long.class).single();
+    public Optional<MetaItemRow> itemById(String tenantId, String itemId) {
+        return jdbc.sql("""
+                        SELECT set_id, id, label, nick_name, ref_set_id, sort_order, enabled, remark, content,
+                            rule_type, severity FROM meta_item
+                        WHERE tenant_id = :tenantId AND id = :itemId
+                        """)
+                .param("tenantId", tenantId).param("itemId", itemId)
+                .query(this::mapItem).optional();
+    }
+
+    public Optional<MetaItemRow> itemByLabel(String tenantId, String setId, String label) {
+        return jdbc.sql("""
+                        SELECT set_id, id, label, nick_name, ref_set_id, sort_order, enabled, remark, content,
+                            rule_type, severity FROM meta_item
+                        WHERE tenant_id = :tenantId AND set_id = :setId AND LOWER(label) = LOWER(:label)
+                        """)
+                .param("tenantId", tenantId).param("setId", setId).param("label", label)
+                .query(this::mapItem).optional();
+    }
+
+    /** True when another item of the same set already carries the nickname. */
+    public boolean itemNickNameTaken(String tenantId, String setId, String nickName, String excludeId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM meta_item
+                        WHERE tenant_id = :tenantId AND set_id = :setId
+                            AND LOWER(nick_name) = LOWER(:nickName)
+                            AND (:excludeId IS NULL OR id <> :excludeId)
+                        """)
+                .param("tenantId", tenantId).param("setId", setId).param("nickName", nickName)
+                .param("excludeId", excludeId).query(Long.class).single() > 0;
+    }
+
+    public long itemCount(String tenantId, String setId) {
+        return jdbc.sql("SELECT COUNT(*) FROM meta_item WHERE tenant_id = :tenantId AND set_id = :setId")
+                .param("tenantId", tenantId).param("setId", setId).query(Long.class).single();
     }
 
     public Map<String, Long> itemCounts(String tenantId) {
         Map<String, Long> counts = new LinkedHashMap<>();
         jdbc.sql("""
-                        SELECT set_code, COUNT(*) AS total FROM meta_item WHERE tenant_id = :tenantId
-                        GROUP BY set_code
+                        SELECT set_id, COUNT(*) AS total FROM meta_item WHERE tenant_id = :tenantId
+                        GROUP BY set_id
                         """)
                 .param("tenantId", tenantId)
                 .query(rs -> {
                     while (rs.next()) {
-                        counts.put(rs.getString("set_code"), rs.getLong("total"));
+                        counts.put(rs.getString("set_id"), rs.getLong("total"));
                     }
                     return counts;
                 });
         return counts;
     }
 
-    private MetaItemRow mapItem(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
-        return new MetaItemRow(rs.getString("set_code"), rs.getString("code"), rs.getString("label"),
-                rs.getString("ref_set_code"), rs.getInt("sort_order"), rs.getBoolean("enabled"),
-                rs.getString("remark"), rs.getString("content"), rs.getString("rule_type"), rs.getString("severity"));
+    private MetaSetRow mapSet(ResultSet rs, int rowNum) throws SQLException {
+        return new MetaSetRow(rs.getString("id"), rs.getString("name"), rs.getString("nick_name"),
+                rs.getString("description"), rs.getBoolean("built_in"), rs.getInt("sort_order"),
+                rs.getString("set_type"));
+    }
+
+    private MetaItemRow mapItem(ResultSet rs, int rowNum) throws SQLException {
+        return new MetaItemRow(rs.getString("set_id"), rs.getString("id"), rs.getString("label"),
+                rs.getString("nick_name"), rs.getString("ref_set_id"), rs.getInt("sort_order"),
+                rs.getBoolean("enabled"), rs.getString("remark"), rs.getString("content"),
+                rs.getString("rule_type"), rs.getString("severity"));
     }
 }

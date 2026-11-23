@@ -61,15 +61,10 @@ public class ProductDefinitionController {
         return search.search(tenantId(), platform, query);
     }
 
-    @GetMapping("/base-codes/suggestions")
-    public List<String> suggestedBaseCodes() {
-        return definitions.suggestedBaseCodes();
-    }
-
     @PostMapping("/platforms/{platform}/base-products")
     public BaseProductSummary createBaseProduct(@PathVariable String platform,
             @RequestBody BaseProductRequest request) {
-        return definitions.createBaseProduct(tenantId(), platform, request.code(), request.name(),
+        return definitions.createBaseProduct(tenantId(), platform, request.name(), request.nickName(),
                 request.description());
     }
 
@@ -83,8 +78,8 @@ public class ProductDefinitionController {
     @PatchMapping("/base-products/{id}")
     public BaseProductDetail updateBaseProduct(@PathVariable String id,
             @RequestBody BaseProductUpdate request) {
-        definitions.updateBaseProduct(tenantId(), id, request.name(), request.description(),
-                request.sortOrder());
+        definitions.updateBaseProduct(tenantId(), id, request.name(), request.nickName(),
+                request.description(), request.sortOrder());
         return definitions.baseProductDetail(tenantId(), id);
     }
 
@@ -220,21 +215,22 @@ public class ProductDefinitionController {
     /**
      * New base product payload.
      *
-     * @param code        free form code, unique per platform
-     * @param name        display name; defaults to the known label or the code
+     * @param name        display name, unique per platform
+     * @param nickName    optional alias, unique per platform
      * @param description free form note
      */
-    public record BaseProductRequest(String code, String name, String description) {
+    public record BaseProductRequest(String name, String nickName, String description) {
     }
 
     /**
      * Base product update payload.
      *
      * @param name        display name
+     * @param nickName    optional alias
      * @param description free form note
      * @param sortOrder   display order within the platform
      */
-    public record BaseProductUpdate(String name, String description, Integer sortOrder) {
+    public record BaseProductUpdate(String name, String nickName, String description, Integer sortOrder) {
     }
 
     /**

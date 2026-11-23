@@ -19,13 +19,14 @@ import tools.jackson.databind.JsonNode;
  */
 class MetaBuiltInSetTest extends AbstractIntegrationTest {
 
-    private JsonNode setOf(String code) {
+    private JsonNode setOf(String key) {
+        String id = seedSetId(key);
         for (JsonNode entry : api.get("/api/meta/sets").json()) {
-            if (code.equals(entry.get("set").get("code").asString())) {
+            if (id.equals(entry.get("set").get("id").asString())) {
                 return entry.get("set");
             }
         }
-        throw new IllegalStateException("Meta set " + code + " not found");
+        throw new IllegalStateException("Meta set " + key + " not found");
     }
 
     @Test
@@ -40,48 +41,38 @@ class MetaBuiltInSetTest extends AbstractIntegrationTest {
     @Test
     void targetDictionariesCanBeEdited() {
         // renaming is allowed now, so the sample sets are ordinary data
-        var renamed = api.patch("/api/meta/sets/FIELD_TAG", api.toJson(Map.of("name", "字段标签（自定义）",
+        var renamed = api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签（自定义）",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
         assertThat(renamed.ok()).as(renamed.body()).isTrue();
         assertThat(setOf("FIELD_TAG").get("name").asString()).isEqualTo("字段标签（自定义）");
-        api.patch("/api/meta/sets/FIELD_TAG", api.toJson(Map.of("name", "字段标签",
+        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
     }
 
     @Test
     void valueInUseCannotBeRemoved() {
         // the seeded fields carry the CLEARING tag, so its definition is still referenced
-        var deleteUsedTag = api.delete("/api/meta/sets/FIELD_TAG/items/CLEARING");
+        var deleteUsedTag = api.delete("/api/meta/sets/" + seedSetId("FIELD_TAG") + "/items/" + tagIds("CLEARING").get(0));
         assertThat(deleteUsedTag.status()).isEqualTo(409);
         assertThat(deleteUsedTag.body()).contains("field definition");
 
         // a tag nothing uses can be removed, and the same goes for its set once it is empty of usage
-        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        var created = api.post("/api/meta/sets/FIELD_TAG/items", api.toJson(Map.of(
-                "code", "TMP_" + suffix, "label", "Temporary", "sortOrder", 90)));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        assertThat(api.delete("/api/meta/sets/FIELD_TAG/items/TMP_" + suffix).ok()).isTrue();
+        String temporary = createMetaItem(seedSetId("FIELD_TAG"), Map.of("label", "Temporary", "sortOrder", 90));
+        assertThat(api.delete("/api/meta/sets/" + seedSetId("FIELD_TAG") + "/items/" + temporary).ok()).isTrue();
 
         // the set itself is referenced by those tags, so the whole dictionary stays
-        assertThat(api.delete("/api/meta/sets/FIELD_TAG").status()).isEqualTo(409);
+        assertThat(api.delete("/api/meta/sets/" + seedSetId("FIELD_TAG")).status()).isEqualTo(409);
         // CONV_METHOD is referenced by the VALUE_TYPE value of the same name
-        assertThat(api.delete("/api/meta/sets/CONV_METHOD").status()).isEqualTo(409);
+        assertThat(api.delete("/api/meta/sets/" + seedSetId("CONV_METHOD")).status()).isEqualTo(409);
     }
 
     @Test
     void deletingAFreeSetIsPossible() {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String code = "FREE_" + suffix;
-        var created = api.post("/api/meta/sets", api.toJson(Map.of(
-                "code", code, "name", "Free set", "type", "VALUE")));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("code", "A");
-        item.put("label", "Value A");
-        item.put("sortOrder", 1);
-        assertThat(api.post("/api/meta/sets/" + code + "/items", api.toJson(item)).ok()).isTrue();
+        String code = createMetaSet(Map.of("name", "Free set " + suffix, "type", "VALUE"));
+        String item = createMetaItem(code, Map.of("label", "Value A", "sortOrder", 1));
 
-        assertThat(api.delete("/api/meta/sets/" + code + "/items/A").ok()).isTrue();
+        assertThat(api.delete("/api/meta/sets/" + code + "/items/" + item).ok()).isTrue();
         assertThat(api.delete("/api/meta/sets/" + code).ok()).isTrue();
         assertThat(api.get("/api/meta/sets/" + code + "/items").status()).isEqualTo(404);
     }
@@ -90,10 +81,9 @@ class MetaBuiltInSetTest extends AbstractIntegrationTest {
     void tagsStaySelectableForTheFieldEditor() {
         // the tag dictionary still feeds the field editor, it is just no longer protected
         JsonNode options = api.get("/api/meta/options").json();
-        assertThat(options.get("FIELD_TAG")).isNotNull();
-        List<String> codes = options.get("FIELD_TAG").valueStream()
-                .map(node -> node.get("code").asString()).toList();
-        assertThat(codes).contains("CLEARING", "REPORT");
-        assertThat(api.get("/api/meta/sets/FIELD_TAG/items").ok()).isTrue();
+        List<String> tagIds = options.get("tags").valueStream()
+                .map(node -> node.get("id").asString()).toList();
+        assertThat(tagIds).containsAll(tagIds("CLEARING", "REPORT"));
+        assertThat(api.get("/api/meta/sets/" + seedSetId("FIELD_TAG") + "/items").ok()).isTrue();
     }
 }

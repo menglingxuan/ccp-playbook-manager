@@ -1,59 +1,78 @@
 package ac.core.service.meta;
 
+import ac.domain.product.FieldType;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 
 /**
  * Meta values the application itself relies on.
  *
  * <p>The value types and roles below map to the internal {@code FieldType} / {@code FieldRole}
- * enumerations, so they must always exist and must never be renamed, disabled or deleted. Everything
- * else in the dictionaries is data the user may maintain freely.
+ * enumerations, so they must always exist and must never be renamed, disabled or deleted. Their ids
+ * are fixed, so a restored backup and a fresh install agree on them. Everything else in the
+ * dictionaries is data the user may maintain freely.
  */
 public final class RequiredMeta {
 
     /** One required value of a built-in set. */
-    public record ItemDef(String code, String label, String refSetCode) {
+    public record ItemDef(String id, String label, FieldType fieldType, String refSetId) {
     }
 
     /** One built-in set with its required values. */
-    public record SetDef(String code, String name, String description, List<ItemDef> items) {
+    public record SetDef(String id, String name, String description, List<ItemDef> items) {
     }
 
-    public static final String VALUE_TYPE_SET = "VALUE_TYPE";
-    public static final String FIELD_ROLE_SET = "FIELD_ROLE";
+    public static final String VALUE_TYPE_SET_ID = "10000000-0000-4000-8000-000000000001";
+    public static final String FIELD_ROLE_SET_ID = "10000000-0000-4000-8000-000000000002";
+    /** The tag dictionary the seed creates; it stays ordinary data the user may rename or delete. */
+    public static final String FIELD_TAG_SET_ID = "10000000-0000-4000-8000-000000000003";
+
+    public static final String TEXT_ID = "20000000-0000-4000-8000-000000000001";
+    public static final String INTEGER_ID = "20000000-0000-4000-8000-000000000002";
+    public static final String DECIMAL_ID = "20000000-0000-4000-8000-000000000003";
+    public static final String DATE_ID = "20000000-0000-4000-8000-000000000004";
+    public static final String TIME_ID = "20000000-0000-4000-8000-000000000005";
+    public static final String DATETIME_ID = "20000000-0000-4000-8000-000000000006";
+    public static final String BOOLEAN_ID = "20000000-0000-4000-8000-000000000007";
+
+    public static final String BUSINESS_ID = "30000000-0000-4000-8000-000000000001";
+    public static final String MANAGED_ID = "30000000-0000-4000-8000-000000000002";
 
     public static final List<SetDef> SETS = List.of(
-            new SetDef(VALUE_TYPE_SET, "值类型", "字段取值的类型", List.of(
-                    new ItemDef("TEXT", "文本", null),
-                    new ItemDef("INTEGER", "整数", null),
-                    new ItemDef("DECIMAL", "小数", null),
-                    new ItemDef("DATE", "日期", null),
-                    new ItemDef("TIME", "时间", null),
-                    new ItemDef("DATETIME", "日期时间", null),
-                    new ItemDef("BOOLEAN", "布尔", null))),
-            new SetDef(FIELD_ROLE_SET, "角色类型", "字段在交易块中的角色", List.of(
-                    new ItemDef("BUSINESS", "业务字段", null),
-                    new ItemDef("MANAGED", "管理字段", null))));
+            new SetDef(VALUE_TYPE_SET_ID, "值类型", "字段取值的类型", List.of(
+                    new ItemDef(TEXT_ID, "文本", FieldType.TEXT, null),
+                    new ItemDef(INTEGER_ID, "整数", FieldType.INTEGER, null),
+                    new ItemDef(DECIMAL_ID, "小数", FieldType.DECIMAL, null),
+                    new ItemDef(DATE_ID, "日期", FieldType.DATE, null),
+                    new ItemDef(TIME_ID, "时间", FieldType.TIME, null),
+                    new ItemDef(DATETIME_ID, "日期时间", FieldType.DATETIME, null),
+                    new ItemDef(BOOLEAN_ID, "布尔", FieldType.BOOLEAN, null))),
+            new SetDef(FIELD_ROLE_SET_ID, "角色类型", "字段在交易块中的角色", List.of(
+                    new ItemDef(BUSINESS_ID, "业务字段", FieldType.TEXT, null),
+                    new ItemDef(MANAGED_ID, "管理字段", FieldType.TEXT, null))));
 
     private RequiredMeta() {
     }
 
-    /** Definition of one required set. */
-    public static Optional<SetDef> set(String setCode) {
-        String normalized = normalize(setCode);
-        return SETS.stream().filter(def -> def.code().equals(normalized)).findFirst();
+    /** Definition of one built-in set. */
+    public static Optional<SetDef> set(String setId) {
+        return SETS.stream().filter(def -> def.id().equals(setId)).findFirst();
     }
 
-    /** True when the value is required by the application and therefore read only. */
-    public static boolean isProtected(String setCode, String itemCode) {
-        String normalizedItem = normalize(itemCode);
-        return set(setCode).map(def -> def.items().stream()
-                .anyMatch(item -> item.code().equals(normalizedItem))).orElse(false);
+    /** True when the value belongs to a built-in set and therefore must not change. */
+    public static boolean isProtected(String setId, String itemId) {
+        return set(setId).map(def -> def.items().stream()
+                .anyMatch(item -> item.id().equals(itemId))).orElse(false);
     }
 
-    private static String normalize(String value) {
-        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    /** Parser kind of a built-in value type, empty for the items the user defined. */
+    public static Optional<FieldType> valueTypeKind(String itemId) {
+        return set(VALUE_TYPE_SET_ID).flatMap(def -> def.items().stream()
+                .filter(item -> item.id().equals(itemId)).map(ItemDef::fieldType).findFirst());
+    }
+
+    /** True when the role is the managed one. */
+    public static boolean isManagedRole(String roleId) {
+        return MANAGED_ID.equals(roleId);
     }
 }

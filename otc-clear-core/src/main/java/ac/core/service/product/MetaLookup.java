@@ -1,26 +1,23 @@
 package ac.core.service.product;
 
 import ac.core.persistence.MetaRepository;
+import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.FieldType;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
  * Resolves the field meta information into the values used by field definitions.
  *
- * <p>Value types are fully meta driven: an item either names a built-in parser kind
- * ({@code TEXT}, {@code INTEGER}, {@code DECIMAL}, {@code DATE}, {@code TIME}, {@code DATETIME},
- * {@code BOOLEAN}) or references another meta set, turning the field into an enumerated value.
+ * <p>Value types are fully meta driven: an item either names a built-in parser kind (the fixed
+ * {@link RequiredMeta} ids for text, numbers, dates and booleans) or references another meta set,
+ * turning the field into an enumerated value.
  */
 @Component
 public class MetaLookup {
-
-    public static final String VALUE_TYPE_SET = "VALUE_TYPE";
-    public static final String FIELD_ROLE_SET = "FIELD_ROLE";
-    public static final String FIELD_TAG_SET = "FIELD_TAG";
 
     private final MetaRepository meta;
 
@@ -31,12 +28,12 @@ public class MetaLookup {
     /**
      * Resolved value type.
      *
-     * @param code       meta item code
+     * @param id         meta item id
      * @param label      display label
      * @param fieldType  parser kind used at import time
      * @param enumValues allowed values for {@link FieldType#ENUM}, empty otherwise
      */
-    public record ValueTypeSpec(String code, String label, FieldType fieldType, List<String> enumValues) {
+    public record ValueTypeSpec(String id, String label, FieldType fieldType, List<String> enumValues) {
 
         public ValueTypeSpec {
             enumValues = List.copyOf(enumValues);
@@ -46,20 +43,25 @@ public class MetaLookup {
     /**
      * Snapshot of the meta information needed to map product rows.
      *
-     * @param valueTypes value type code to specification
-     * @param roleLabels role code to label
-     * @param tagLabels  tag code to label
+     * @param valueTypes value type id to specification
+     * @param roleLabels role id to label
+     * @param tagLabels  tag id to label
      */
     public record Lookup(Map<String, ValueTypeSpec> valueTypes, Map<String, String> roleLabels,
             Map<String, String> tagLabels) {
 
-        public ValueTypeSpec valueType(String code) {
-            ValueTypeSpec spec = valueTypes.get(code);
-            return spec == null ? new ValueTypeSpec(code, code, FieldType.TEXT, List.of()) : spec;
+        public ValueTypeSpec valueType(String id) {
+            ValueTypeSpec spec = valueTypes.get(id);
+            return spec == null ? new ValueTypeSpec(id, id, FieldType.TEXT, List.of()) : spec;
         }
 
-        public boolean hasValueType(String code) {
-            return valueTypes.containsKey(code);
+        public boolean hasValueType(String id) {
+            return valueTypes.containsKey(id);
+        }
+
+        /** Display label of a tag, falling back to the raw id of a value nothing defines. */
+        public String tagLabel(String id) {
+            return tagLabels.getOrDefault(id, id);
         }
     }
 
@@ -67,30 +69,38 @@ public class MetaLookup {
         List<MetaRepository.MetaItemRow> allItems = meta.allItems(tenantId);
         Map<String, List<MetaRepository.MetaItemRow>> bySet = new LinkedHashMap<>();
         for (MetaRepository.MetaItemRow item : allItems) {
-            bySet.computeIfAbsent(item.setCode(), key -> new java.util.ArrayList<>()).add(item);
+            bySet.computeIfAbsent(item.setId(), key -> new ArrayList<>()).add(item);
         }
 
         Map<String, List<String>> enumValues = new LinkedHashMap<>();
-        bySet.forEach((setCode, items) -> enumValues.put(setCode,
+        bySet.forEach((setId, items) -> enumValues.put(setId,
                 items.stream().filter(MetaRepository.MetaItemRow::enabled)
                         .map(MetaRepository.MetaItemRow::label).toList()));
 
         Map<String, ValueTypeSpec> valueTypes = new LinkedHashMap<>();
-        for (MetaRepository.MetaItemRow item : bySet.getOrDefault(VALUE_TYPE_SET, List.of())) {
+        for (MetaRepository.MetaItemRow item : bySet.getOrDefault(RequiredMeta.VALUE_TYPE_SET_ID, List.of())) {
             if (!item.enabled()) {
                 continue;
             }
-            if (item.refSetCode() != null && !item.refSetCode().isBlank()) {
-                valueTypes.put(item.code(), new ValueTypeSpec(item.code(), item.label(), FieldType.ENUM,
-                        enumValues.getOrDefault(item.refSetCode(), List.of())));
+            if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(), FieldType.ENUM,
+                        enumValues.getOrDefault(item.refSetId(), List.of())));
             } else {
-                valueTypes.put(item.code(),
-                        new ValueTypeSpec(item.code(), item.label(), baseType(item.code()), List.of()));
+                valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(),
+                        RequiredMeta.valueTypeKind(item.id()).orElse(FieldType.TEXT), List.of()));
             }
         }
 
-        Map<String, String> roleLabels = labels(bySet.getOrDefault(FIELD_ROLE_SET, List.of()));
-        Map<String, String> tagLabels = labels(bySet.getOrDefault(FIELD_TAG_SET, List.of()));
+        Map<String, String> roleLabels = labels(bySet.getOrDefault(RequiredMeta.FIELD_ROLE_SET_ID, List.of()));
+        Map<String, String> tagLabels = new LinkedHashMap<>();
+        tagLabels.putAll(labels(bySet.getOrDefault(RequiredMeta.FIELD_TAG_SET_ID, List.of())));
+        for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
+            if (!"TAG".equalsIgnoreCase(set.setType())
+                    || RequiredMeta.FIELD_TAG_SET_ID.equals(set.id())) {
+                continue;
+            }
+            tagLabels.putAll(labels(bySet.getOrDefault(set.id(), List.of())));
+        }
         return new Lookup(valueTypes, roleLabels, tagLabels);
     }
 
@@ -98,26 +108,14 @@ public class MetaLookup {
         Map<String, String> labels = new LinkedHashMap<>();
         for (MetaRepository.MetaItemRow item : items) {
             if (item.enabled()) {
-                labels.put(item.code(), item.label());
+                labels.put(item.id(), item.label());
             }
         }
         return labels;
     }
 
-    /** Maps a built-in value type code to the parser kind; unknown codes fall back to text. */
-    public static FieldType baseType(String code) {
-        if (code == null) {
-            return FieldType.TEXT;
-        }
-        return switch (code.trim().toUpperCase(Locale.ROOT)) {
-            case "INTEGER" -> FieldType.INTEGER;
-            case "DECIMAL" -> FieldType.DECIMAL;
-            case "DATE" -> FieldType.DATE;
-            case "TIME" -> FieldType.TIME;
-            case "DATETIME" -> FieldType.DATETIME;
-            case "BOOLEAN" -> FieldType.BOOLEAN;
-            case "ENUM" -> FieldType.ENUM;
-            default -> FieldType.TEXT;
-        };
+    /** Parser kind of a built-in value type id; everything else is text until its item is resolved. */
+    public static FieldType baseType(String itemId) {
+        return RequiredMeta.valueTypeKind(itemId).orElse(FieldType.TEXT);
     }
 }

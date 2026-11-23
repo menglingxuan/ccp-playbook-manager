@@ -17,13 +17,14 @@ public final class ProductViews {
     }
 
     /** Base product summary. */
-    public record BaseProductSummary(String id, String platformCode, String code, String name,
-            String description, int sortOrder, long fieldCount, long productCount, String schemaHash) {
+    public record BaseProductSummary(String id, String platformCode, String name,
+            String nickName, String description, int sortOrder, long fieldCount, long productCount,
+            String schemaHash) {
     }
 
     /** Base product field. */
     public record BaseFieldView(String id, String fieldKey, String header, String displayName,
-            List<String> aliases, String valueTypeCode, String valueTypeLabel, String roleCode, String roleLabel,
+            List<String> aliases, String valueTypeId, String valueTypeLabel, String roleId, String roleLabel,
             List<String> tags, boolean required, int sortOrder, String remark, String validationExpr) {
 
         public BaseFieldView {
@@ -33,7 +34,7 @@ public final class ProductViews {
     }
 
     /** Concrete product summary. */
-    public record ProductSummary(String id, String platformCode, String baseProductCode, String code, String name,
+    public record ProductSummary(String id, String platformCode, String baseProductId, String code, String name,
             String description, String status, boolean strictMatch, int fieldCount, long caseCount,
             String schemaHash, boolean definitionValid) {
     }
@@ -45,8 +46,8 @@ public final class ProductViews {
      * @param baseSortOrder   order of the owning base product field, shown as the parent number
      */
     public record ProductFieldView(String id, String baseFieldId, String fieldKey, String header,
-            String displayName, List<String> aliases, String valueTypeCode, String valueTypeLabel,
-            String roleCode, String roleLabel, List<String> tags, boolean required, boolean requiredFromBase,
+            String displayName, List<String> aliases, String valueTypeId, String valueTypeLabel,
+            String roleId, String roleLabel, List<String> tags, boolean required, boolean requiredFromBase,
             int sortOrder, int baseSortOrder, String remark, String validationExpr) {
 
         public ProductFieldView {

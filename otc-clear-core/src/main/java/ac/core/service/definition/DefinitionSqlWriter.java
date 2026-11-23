@@ -67,20 +67,21 @@ public final class DefinitionSqlWriter {
                     + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
                     + text(row.get("description")) + ", " + number(row.getInt("sort_order", 0)) + ", "
                     + bool(row.getBoolean("enabled", true)) + ");";
-            case BASE_PRODUCT -> "INSERT INTO base_product (id, tenant_id, platform_code, code, name, "
-                    + "description, status, sort_order, schema_hash, created_at, updated_at) VALUES ("
-                    + id() + ", " + text(tenantId) + ", " + text(row.get("platform_code")) + ", "
-                    + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
+            case BASE_PRODUCT -> "INSERT INTO base_product (id, tenant_id, platform_code, name, "
+                    + "nick_name, description, status, sort_order, schema_hash, created_at, updated_at) VALUES ("
+                    + text(row.get("id")) + ", " + text(tenantId) + ", " + text(row.get("platform_code")) + ", "
+                    + text(row.get("name", "")) + ", "
+                    + text(row.get("nick_name")) + ", "
                     + text(row.get("description")) + ", " + text(row.get("status", "ACTIVE")) + ", "
                     + number(row.getInt("sort_order", 0)) + ", " + text(row.get("schema_hash"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);";
             case BASE_FIELD -> "INSERT INTO base_product_field (id, tenant_id, base_product_id, field_key, "
-                    + "header, display_name, aliases, value_type_code, role_code, tags, required_flag, "
+                    + "header, display_name, aliases, value_type_id, role_id, tags, required_flag, "
                     + "business_key, key_flag, sort_order, remark, format_hint, clone_pattern, validation_expr, "
                     + "created_at, updated_at) SELECT " + id() + ", " + text(tenantId) + ", b.id, "
                     + text(row.get("field_key")) + ", " + text(row.get("header", "")) + ", "
                     + text(row.get("display_name")) + ", " + text(row.get("aliases")) + ", "
-                    + text(row.get("value_type_code", "TEXT")) + ", " + text(row.get("role_code", "BUSINESS"))
+                    + text(row.get("value_type_id")) + ", " + text(row.get("role_id"))
                     + ", " + text(row.get("tags")) + ", " + bool(row.getBoolean("required", false)) + ", "
                     + bool(row.getBoolean("business_key", true)) + ", "
                     + bool(row.getBoolean("key_flag", false)) + ", " + number(row.getInt("sort_order", 0))
@@ -88,27 +89,27 @@ public final class DefinitionSqlWriter {
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
                     + text(tenantId) + " AND b.platform_code = " + text(row.get("platform_code"))
-                    + " AND b.code = " + text(row.get("base_code")) + ";";
+                    + " AND b.id = " + text(row.get("base_id")) + ";";
             case PRODUCT -> "INSERT INTO product (id, tenant_id, platform_code, base_product_id, "
-                    + "base_product_code, code, name, description, status, strict_match, schema_hash, "
+                    + "code, name, description, status, strict_match, schema_hash, "
                     + "created_at, updated_at) SELECT " + id() + ", " + text(tenantId) + ", "
-                    + text(row.get("platform_code")) + ", b.id, " + text(row.get("base_code")) + ", "
+                    + text(row.get("platform_code")) + ", b.id, "
                     + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
                     + text(row.get("description")) + ", " + text(row.get("status", "ACTIVE")) + ", "
                     + bool(row.getBoolean("strict_match", false)) + ", " + text(row.get("schema_hash"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
                     + text(tenantId) + " AND b.platform_code = " + text(row.get("platform_code"))
-                    + " AND b.code = " + text(row.get("base_code")) + ";";
+                    + " AND b.id = " + text(row.get("base_id")) + ";";
             case PRODUCT_FIELD -> "INSERT INTO product_field (id, tenant_id, product_id, base_field_id, "
-                    + "field_key, header, display_name, aliases, value_type_code, role_code, tags, "
+                    + "field_key, header, display_name, aliases, value_type_id, role_id, tags, "
                     + "required_flag, business_key, key_flag, sort_order, remark, format_hint, clone_pattern, "
                     + "validation_expr, created_at, updated_at) SELECT " + id() + ", " + text(tenantId)
                     + ", p.id, (SELECT f.id FROM base_product_field f WHERE f.base_product_id = "
                     + "p.base_product_id AND f.field_key = " + text(row.get("field_key"))
                     + " FETCH FIRST 1 ROWS ONLY), " + text(row.get("field_key")) + ", "
                     + text(row.get("header", "")) + ", " + text(row.get("display_name")) + ", "
-                    + text(row.get("aliases")) + ", " + text(row.get("value_type_code", "TEXT")) + ", "
-                    + text(row.get("role_code", "BUSINESS")) + ", " + text(row.get("tags")) + ", "
+                    + text(row.get("aliases")) + ", " + text(row.get("value_type_id")) + ", "
+                    + text(row.get("role_id")) + ", " + text(row.get("tags")) + ", "
                     + bool(row.getBoolean("required", false)) + ", "
                     + bool(row.getBoolean("business_key", true)) + ", "
                     + bool(row.getBoolean("key_flag", false)) + ", " + number(row.getInt("sort_order", 0))
@@ -116,16 +117,18 @@ public final class DefinitionSqlWriter {
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM product p WHERE p.tenant_id = "
                     + text(tenantId) + " AND p.code = " + text(row.get("product_code")) + ";";
-            case META_SET -> "INSERT INTO meta_set (tenant_id, code, name, description, built_in, "
-                    + "sort_order, set_type, created_at, updated_at) VALUES (" + text(tenantId) + ", "
-                    + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
+            case META_SET -> "INSERT INTO meta_set (id, tenant_id, name, nick_name, description, built_in, "
+                    + "sort_order, set_type, created_at, updated_at) VALUES (" + text(row.get("id")) + ", "
+                    + text(tenantId) + ", " + text(row.get("name", "")) + ", "
+                    + text(row.get("nick_name")) + ", "
                     + text(row.get("description")) + ", " + bool(row.getBoolean("built_in", false)) + ", "
                     + number(row.getInt("sort_order", 0)) + ", " + text(row.get("type", "VALUE"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);";
-            case META_ITEM -> "INSERT INTO meta_item (tenant_id, set_code, code, label, ref_set_code, "
+            case META_ITEM -> "INSERT INTO meta_item (id, tenant_id, set_id, label, nick_name, ref_set_id, "
                     + "sort_order, enabled, remark, content, rule_type, severity, created_at, updated_at) VALUES ("
-                    + text(tenantId) + ", " + text(row.get("set_code")) + ", " + text(row.get("code")) + ", "
-                    + text(row.get("label", "")) + ", " + text(row.get("ref_set_code")) + ", "
+                    + text(row.get("id")) + ", " + text(tenantId) + ", " + text(row.get("set_id")) + ", "
+                    + text(row.get("label", "")) + ", " + text(row.get("nick_name")) + ", "
+                    + text(row.get("ref_set_id")) + ", "
                     + number(row.getInt("sort_order", 0)) + ", " + bool(row.getBoolean("enabled", true)) + ", "
                     + text(row.get("remark")) + ", " + text(row.get("content")) + ", "
                     + text(row.get("rule_type")) + ", " + text(row.get("severity", "WARN"))

@@ -589,26 +589,25 @@ public class CaseService {
         if (!request.fromSet()) {
             return mode == BulkFieldUpdateRequest.Mode.FORMULA ? request.formula() : request.value();
         }
-        String setCode = request.valueSet().trim().toUpperCase(java.util.Locale.ROOT);
-        MetaRepository.MetaSetRow set = metaStore.set(tenantId, setCode)
-                .orElseThrow(() -> ApiException.notFound("Meta set '" + setCode + "' does not exist"));
+        String setId = request.valueSet().trim();
+        MetaRepository.MetaSetRow set = metaStore.set(tenantId, setId)
+                .orElseThrow(() -> ApiException.notFound("Meta set '" + setId + "' does not exist"));
         String expected = mode == BulkFieldUpdateRequest.Mode.FORMULA ? MetaSetType.FORMULA.name()
                 : MetaSetType.VALUE.name();
         if (!expected.equals(set.setType())) {
-            throw ApiException.invalid("Meta set '" + setCode + "' holds "
+            throw ApiException.invalid("Meta set '" + set.name() + "' holds "
                     + set.setType().toLowerCase(java.util.Locale.ROOT) + "s, not "
                     + expected.toLowerCase(java.util.Locale.ROOT) + "s");
         }
-        String itemCode = request.valueItem() == null ? "" : request.valueItem().trim().toUpperCase(
-                java.util.Locale.ROOT);
-        if (itemCode.isEmpty()) {
-            throw ApiException.invalid("Choose an item of meta set '" + setCode + "'");
+        String itemId = request.valueItem() == null ? "" : request.valueItem().trim();
+        if (itemId.isEmpty()) {
+            throw ApiException.invalid("Choose an item of meta set '" + set.name() + "'");
         }
-        MetaRepository.MetaItemRow item = metaStore.item(tenantId, setCode, itemCode)
+        MetaRepository.MetaItemRow item = metaStore.item(tenantId, setId, itemId)
                 .filter(MetaRepository.MetaItemRow::enabled)
                 .orElseThrow(() -> ApiException.invalid(
-                        "Item '" + itemCode + "' is not an enabled item of meta set '" + setCode + "'"));
-        String content = item.content() == null || item.content().isBlank() ? item.code() : item.content();
+                        "Item is not an enabled item of meta set '" + set.name() + "'"));
+        String content = item.content() == null || item.content().isBlank() ? item.label() : item.content();
         return content;
     }
 

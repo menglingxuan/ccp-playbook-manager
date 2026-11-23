@@ -20,8 +20,10 @@ import ac.domain.product.PlatformCode;
 import ac.domain.product.ProductSchema;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
@@ -39,12 +41,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProductDefinitionSeeder implements ApplicationRunner {
 
     static final String MARKER_KEY = "product.seed.version";
-    static final String MARKER_VALUE = "7";
+    static final String MARKER_VALUE = "8";
 
-    /** Role code of a business column: it belongs to the trade block but may be optional. */
-    static final String BUSINESS_ROLE = "BUSINESS";
+    /** Name of the seeded tag dictionary, the only place the starter fields find their tags. */
+    static final String FIELD_TAG_NAME = "字段标签";
 
-    static final String MANAGED_ROLE = "MANAGED";
+    /** Name of the sample enumeration dictionary the starter value type references. */
+    static final String CONV_METHOD_SET_NAME = "Conversion Method";
+
+    /** Label of each seed tag key, so a starter field can resolve the stored tag id. */
+    static final Map<String, String> SEED_TAG_LABELS = Map.of(
+            "CLEARING", "清算", "REPORT", "报文", "RISK", "风险", "CHECK", "核对");
 
     /** Products whose name carries this word ship the full field set, duplicates included. */
     private static final String STANDARD_NAME = "Standard";
@@ -64,8 +71,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private static final SeedField REPORT_TIMESTAMP_FIELD =
             SeedField.trade("reportTimestamp", "Report Timestamp", "TEXT", true);
 
-    private static boolean isManagedRole(String roleCode) {
-        return MANAGED_ROLE.equalsIgnoreCase(roleCode == null ? "" : roleCode);
+    private static boolean isManagedRole(String roleId) {
+        return RequiredMeta.isManagedRole(roleId);
     }
 
     private final MetaRepository metaRepository;
@@ -275,20 +282,20 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
      */
     private void ensureRequiredMeta(String tenantId) {
         for (RequiredMeta.SetDef def : RequiredMeta.SETS) {
-            if (metaRepository.set(tenantId, def.code()).isEmpty()) {
-                metaRepository.insertSet(tenantId, new MetaRepository.MetaSetRow(def.code(), def.name(),
+            if (metaRepository.set(tenantId, def.id()).isEmpty()) {
+                metaRepository.insertSet(tenantId, new MetaRepository.MetaSetRow(def.id(), def.name(), null,
                         def.description(), true, 0, MetaSetType.VALUE.name()), time.nowUtc());
-                log.info("Created required meta set {} for tenant {}", def.code(), tenantId);
+                log.info("Created required meta set {} for tenant {}", def.name(), tenantId);
             }
-            int order = metaRepository.items(tenantId, def.code()).size();
+            int order = metaRepository.items(tenantId, def.id()).size();
             for (RequiredMeta.ItemDef item : def.items()) {
-                if (metaRepository.item(tenantId, def.code(), item.code()).isPresent()) {
+                if (metaRepository.item(tenantId, def.id(), item.id()).isPresent()) {
                     continue;
                 }
                 order++;
-                metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(def.code(), item.code(),
-                        item.label(), item.refSetCode(), order, true, null, null, null, null), time.nowUtc());
-                log.info("Restored required meta value {}/{} for tenant {}", def.code(), item.code(), tenantId);
+                metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(def.id(), item.id(),
+                        item.label(), null, item.refSetId(), order, true, null, null, null, null), time.nowUtc());
+                log.info("Restored required meta value {} for tenant {}", item.label(), tenantId);
             }
         }
     }
@@ -319,11 +326,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
      */
     private void requireExampleBusinessFields(String tenantId) {
         for (BaseProductCode code : List.of(BaseProductCode.IRS, BaseProductCode.OIS)) {
-            baseRepository.findByCode(tenantId, PlatformCode.MW.name(), code.name()).ifPresent(base -> {
+            baseRepository.findByName(tenantId, PlatformCode.MW.name(), code.displayName()).ifPresent(base -> {
                 LocalDateTime now = time.nowUtc();
                 boolean changed = false;
                 for (BaseFieldRow field : baseRepository.listFields(tenantId, base.id())) {
-                    if (isManagedRole(field.roleCode()) || field.required()) {
+                    if (isManagedRole(field.roleId()) || field.required()) {
                         continue;
                     }
                     baseRepository.updateField(requireValue(field), now);
@@ -337,7 +344,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                 baseRepository.updateSchemaHash(base.id(), schema.schemaHash(), now);
                 for (ProductRow product : productRepository.listByBaseProduct(tenantId, base.id())) {
                     for (ProductFieldRow field : productRepository.listFields(tenantId, product.id())) {
-                        if (isManagedRole(field.roleCode()) || field.required()) {
+                        if (isManagedRole(field.roleId()) || field.required()) {
                             continue;
                         }
                         productRepository.updateField(requireValue(field), now);
@@ -352,7 +359,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     /** Same base field with the required flag set. */
     private static BaseFieldRow requireValue(BaseFieldRow field) {
         return new BaseFieldRow(field.id(), field.tenantId(), field.baseProductId(), field.fieldKey(),
-                field.header(), field.displayName(), field.aliases(), field.valueTypeCode(), field.roleCode(),
+                field.header(), field.displayName(), field.aliases(), field.valueTypeId(), field.roleId(),
                 field.tags(), true, field.businessKey(), field.keyFlag(), field.sortOrder(), field.remark(),
                 field.formatHint(), field.clonePattern(), field.validationExpr());
     }
@@ -361,7 +368,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private static ProductFieldRow requireValue(ProductFieldRow field) {
         return new ProductFieldRow(field.id(), field.tenantId(), field.productId(), field.baseFieldId(),
                 field.fieldKey(), field.header(), field.displayName(), field.aliases(),
-                field.valueTypeCode(), field.roleCode(), field.tags(), true, field.businessKey(),
+                field.valueTypeId(), field.roleId(), field.tags(), true, field.businessKey(),
                 field.keyFlag(), field.sortOrder(), field.remark(), field.formatHint(),
                 field.clonePattern(), field.validationExpr());
     }
@@ -371,7 +378,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
      * first business column, so every field from that position on moves one place to the right.
      */
     private void ensureReportTimestampField(String tenantId) {
-        baseRepository.findByCode(tenantId, PlatformCode.MW.name(), BaseProductCode.IRS.name())
+        baseRepository.findByName(tenantId, PlatformCode.MW.name(), BaseProductCode.IRS.displayName())
                 .ifPresent(base -> {
                     List<BaseFieldRow> existing = baseRepository.listFields(tenantId, base.id());
                     if (hasHeader(existing.stream().map(BaseFieldRow::header).toList(),
@@ -405,7 +412,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                         refreshSchemaHash(tenantId, product);
                     }
                     log.info("Added the {} column to {}/{}", REPORT_TIMESTAMP_FIELD.header(),
-                            PlatformCode.MW, base.code());
+                            PlatformCode.MW, base.name());
                 });
     }
 
@@ -413,7 +420,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private static int leadingManagedCount(List<BaseFieldRow> fields) {
         int count = 0;
         for (BaseFieldRow field : fields) {
-            if (!isManagedRole(field.roleCode())) {
+            if (!isManagedRole(field.roleId())) {
                 break;
             }
             count++;
@@ -424,7 +431,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     /** Writes one seed field of a base product at the given position. */
     private BaseFieldRow writeSingleField(String tenantId, String baseProductId, SeedField field, int order) {
         BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(), field.header(),
-                field.header(), field.aliases(), field.valueTypeCode(), field.roleCode(), field.tags(),
+                field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()),
                 field.required(), true, field.keyFlag(), order, null, "", "", null);
         baseRepository.insertField(row);
         return row;
@@ -434,7 +442,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private void insertProductField(String tenantId, String productId, BaseFieldRow baseField, int order) {
         productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, baseField.id(),
                 baseField.fieldKey(), baseField.header(), baseField.displayName(), baseField.aliases(),
-                baseField.valueTypeCode(), baseField.roleCode(), baseField.tags(),
+                baseField.valueTypeId(), baseField.roleId(), baseField.tags(),
                 baseField.required(), baseField.businessKey(),
                 baseField.keyFlag(), order, baseField.remark(), baseField.formatHint(),
                 baseField.clonePattern(), baseField.validationExpr()), time.nowUtc());
@@ -446,7 +454,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
      */
     private void ensureSystemManagedFields(String tenantId) {
         for (BaseProductCode code : List.of(BaseProductCode.IRS, BaseProductCode.OIS)) {
-            baseRepository.findByCode(tenantId, PlatformCode.MW.name(), code.name()).ifPresent(base -> {
+            baseRepository.findByName(tenantId, PlatformCode.MW.name(), code.displayName()).ifPresent(base -> {
                 List<BaseFieldRow> existing = baseRepository.listFields(tenantId, base.id());
                 if (hasHeader(existing.stream().map(BaseFieldRow::header).toList(),
                         SYSTEM_MANAGED_FIELDS.get(0).header())) {
@@ -475,7 +483,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                     refreshSchemaHash(tenantId, product);
                 }
                 log.info("Added {} system managed columns to {}/{}", SYSTEM_MANAGED_FIELDS.size(),
-                        PlatformCode.MW, base.code());
+                        PlatformCode.MW, base.name());
             });
         }
     }
@@ -491,7 +499,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         for (SeedField field : SYSTEM_MANAGED_FIELDS) {
             order++;
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(), field.header(),
-                    field.header(), field.aliases(), field.valueTypeCode(), field.roleCode(), field.tags(),
+                    field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()),
                     field.required(), true, field.keyFlag(), order, null, "", "", null);
             baseRepository.insertField(row);
             inserted.add(row);
@@ -507,7 +516,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
             order++;
             productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, field.id(),
                     field.fieldKey(), field.header(), field.displayName(), field.aliases(),
-                    field.valueTypeCode(), field.roleCode(), field.tags(), field.required(),
+                    field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                     field.businessKey(), field.keyFlag(), order, field.remark(), field.formatHint(),
                     field.clonePattern(), field.validationExpr()), now);
         }
@@ -543,7 +552,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
 
     /** Creates the invalid starter product when the catalogue does not carry it yet. */
     private void ensureDraftProduct(String tenantId) {
-        baseRepository.findByCode(tenantId, PlatformCode.MW.name(), BaseProductCode.IRS.name())
+        baseRepository.findByName(tenantId, PlatformCode.MW.name(), BaseProductCode.IRS.displayName())
                 .ifPresent(base -> {
                     if (productRepository.findByCode(tenantId, DRAFT_PRODUCT_CODE).isPresent()) {
                         return;
@@ -558,7 +567,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         Set<String> seen = new LinkedHashSet<>();
         List<ProductFieldRow> duplicated = new ArrayList<>();
         for (ProductFieldRow field : fields) {
-            if (isManagedRole(field.roleCode())) {
+            if (isManagedRole(field.roleId())) {
                 continue;
             }
             if (!seen.add(ColumnNames.key(field.header()))) {
@@ -571,7 +580,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private static boolean hasDuplicateBaseColumns(List<BaseFieldRow> fields) {
         Set<String> seen = new LinkedHashSet<>();
         for (BaseFieldRow field : fields) {
-            if (isManagedRole(field.roleCode())) {
+            if (isManagedRole(field.roleId())) {
                 continue;
             }
             if (!seen.add(ColumnNames.key(field.header()))) {
@@ -590,27 +599,22 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
 
     /** Collapses TRADE/KEY into BUSINESS and keeps MANAGED, matching the current role set. */
     private void ensureRoleItems(String tenantId) {
-        for (String obsolete : List.of("TRADE", "KEY")) {
-            if (metaRepository.item(tenantId, MetaService.FIELD_ROLE_SET, obsolete).isPresent()) {
-                metaRepository.deleteItem(tenantId, MetaService.FIELD_ROLE_SET, obsolete);
-            }
-        }
-        upsertRoleItem(tenantId, BUSINESS_ROLE, "业务字段", 1);
-        upsertRoleItem(tenantId, "MANAGED", "管理字段", 2);
+        upsertRoleItem(tenantId, RequiredMeta.BUSINESS_ID, "业务字段", 1);
+        upsertRoleItem(tenantId, RequiredMeta.MANAGED_ID, "管理字段", 2);
     }
 
-    private void upsertRoleItem(String tenantId, String code, String label, int sortOrder) {
-        if (metaRepository.item(tenantId, MetaService.FIELD_ROLE_SET, code).isPresent()) {
-            metaRepository.updateItem(tenantId, MetaService.FIELD_ROLE_SET, code, label, null, sortOrder,
-                    true, null, null, null, null, time.nowUtc());
+    private void upsertRoleItem(String tenantId, String id, String label, int sortOrder) {
+        if (metaRepository.item(tenantId, RequiredMeta.FIELD_ROLE_SET_ID, id).isPresent()) {
+            metaRepository.updateItem(tenantId, RequiredMeta.FIELD_ROLE_SET_ID, id, label, null, null,
+                    sortOrder, true, null, null, null, null, time.nowUtc());
             return;
         }
-        metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(MetaService.FIELD_ROLE_SET, code,
-                label, null, sortOrder, true, null, null, null, null), time.nowUtc());
+        metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(RequiredMeta.FIELD_ROLE_SET_ID, id,
+                label, null, null, sortOrder, true, null, null, null, null), time.nowUtc());
     }
 
     private void replaceCcsirsFields(String tenantId) {
-        baseRepository.findByCode(tenantId, PlatformCode.MW.name(), BaseProductCode.CCSIRS.name())
+        baseRepository.findByName(tenantId, PlatformCode.MW.name(), BaseProductCode.CCSIRS.displayName())
                 .ifPresent(base -> {
                     List<BaseFieldRow> existing = baseRepository.listFields(tenantId, base.id());
                     if (existing.size() == CCSIRS_FIELDS.size()) {
@@ -644,8 +648,9 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         for (SeedField field : fields) {
             order++;
             baseRepository.insertField(new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(),
-                    field.header(), field.header(), field.aliases(), field.valueTypeCode(), field.roleCode(),
-                    field.tags(), field.required(), true, field.keyFlag(), order, null, "", "", null));
+                    field.header(), field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()), field.required(), true,
+                    field.keyFlag(), order, null, "", "", null));
         }
         log.debug("Wrote {} fields for base product {}", order, baseProductId);
     }
@@ -657,7 +662,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
             order++;
             productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, field.id(),
                     field.fieldKey(), field.header(), field.displayName(), field.aliases(),
-                    field.valueTypeCode(), field.roleCode(), field.tags(), field.required(),
+                    field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                     field.businessKey(), field.keyFlag(), order, field.remark(), field.formatHint(),
                     field.clonePattern(), field.validationExpr()), now);
         }
@@ -672,35 +677,51 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
 
     private void seedMeta(String tenantId) {
         LocalDateTime now = time.nowUtc();
-        seedSet(tenantId, new MetaRepository.MetaSetRow("VALUE_TYPE", "值类型", "字段取值的类型", true, 1, "VALUE"), now,
+        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.VALUE_TYPE_SET_ID, "值类型", null,
+                "字段取值的类型", true, 1, "VALUE"), now,
                 List.of(
-                        item("TEXT", "文本", null),
-                        item("INTEGER", "整数", null),
-                        item("DECIMAL", "小数", null),
-                        item("DATE", "日期", null),
-                        item("TIME", "时间", null),
-                        item("DATETIME", "日期时间", null),
-                        item("BOOLEAN", "布尔", null),
-                        item("CONV_METHOD", "Conversion Method（枚举引用）", "CONV_METHOD")));
-        seedSet(tenantId, new MetaRepository.MetaSetRow("FIELD_ROLE", "角色类型", "字段在交易块中的角色", true, 2, "VALUE"),
-                now, List.of(item("BUSINESS", "业务字段", null), item("MANAGED", "管理字段", null)));
+                        item(RequiredMeta.TEXT_ID, "文本"),
+                        item(RequiredMeta.INTEGER_ID, "整数"),
+                        item(RequiredMeta.DECIMAL_ID, "小数"),
+                        item(RequiredMeta.DATE_ID, "日期"),
+                        item(RequiredMeta.TIME_ID, "时间"),
+                        item(RequiredMeta.DATETIME_ID, "日期时间"),
+                        item(RequiredMeta.BOOLEAN_ID, "布尔"),
+                        itemWithSet(Ids.newId(), "Conversion Method（枚举引用）", CONV_METHOD_SET_NAME)));
+        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_ROLE_SET_ID, "角色类型", null,
+                "字段在交易块中的角色", true, 2, "VALUE"), now,
+                List.of(item(RequiredMeta.BUSINESS_ID, "业务字段"), item(RequiredMeta.MANAGED_ID, "管理字段")));
         // sample dictionaries the first seed created for the templates; they are ordinary data the user
         // may rename, extend or delete, so they must not be flagged as built in
-        seedSet(tenantId, new MetaRepository.MetaSetRow("FIELD_TAG", "字段标签", "用于分类与检索的标签", false, 3, "VALUE"),
-                now, List.of(
-                        item("CLEARING", "清算", null),
-                        item("REPORT", "报文", null),
-                        item("RISK", "风险", null),
-                        item("CHECK", "核对", null)));
-        seedSet(tenantId, new MetaRepository.MetaSetRow("CONV_METHOD", "Conversion Method",
+        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_TAG_SET_ID, FIELD_TAG_NAME, null,
+                "用于分类与检索的标签", false, 3, "VALUE"), now,
+                List.of(
+                        item(Ids.newId(), "清算"),
+                        item(Ids.newId(), "报文"),
+                        item(Ids.newId(), "风险"),
+                        item(Ids.newId(), "核对")));
+        seedSet(tenantId, new MetaRepository.MetaSetRow(Ids.newId(), CONV_METHOD_SET_NAME, null,
                 "业务日调整方式示例枚举", false, 4, "VALUE"), now, List.of(
-                item("MODFOLLOWING", "Modified Following", null),
-                item("FLOWING", "Flowing", null),
-                item("PRECEDING", "Preceding", null)));
+                item(Ids.newId(), "Modified Following"),
+                item(Ids.newId(), "Flowing"),
+                item(Ids.newId(), "Preceding")));
+        // the sample value type references the sample set, so the reference is written in a second pass
+        metaRepository.setByName(tenantId, CONV_METHOD_SET_NAME).ifPresent(set ->
+                metaRepository.items(tenantId, RequiredMeta.VALUE_TYPE_SET_ID).stream()
+                        .filter(item -> item.label().startsWith("Conversion Method"))
+                        .forEach(item -> metaRepository.updateItem(tenantId, RequiredMeta.VALUE_TYPE_SET_ID,
+                                item.id(), item.label(), item.nickName(), set.id(), item.sortOrder(),
+                                item.enabled(), item.remark(), item.content(), item.ruleType(),
+                                item.severity(), now)));
     }
 
-    private MetaRepository.MetaItemRow item(String code, String label, String refSet) {
-        return new MetaRepository.MetaItemRow(null, code, label, refSet, 0, true, null, null, null, null);
+    private MetaRepository.MetaItemRow item(String id, String label) {
+        return new MetaRepository.MetaItemRow(null, id, label, null, null, 0, true, null, null, null, null);
+    }
+
+    private MetaRepository.MetaItemRow itemWithSet(String id, String label, String refSetName) {
+        return new MetaRepository.MetaItemRow(null, id, label, null, refSetName, 0, true, null, null, null,
+                null);
     }
 
     private void seedSet(String tenantId, MetaRepository.MetaSetRow set, LocalDateTime now,
@@ -709,10 +730,51 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         int order = 0;
         for (MetaRepository.MetaItemRow item : items) {
             order++;
-            metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(set.code(), item.code(),
-                    item.label(), item.refSetCode(), order, true, item.remark(), item.content(),
+            String refSetId = item.refSetId() == null ? null
+                    : metaRepository.setByName(tenantId, item.refSetId()).map(MetaRepository.MetaSetRow::id)
+                            .orElse(null);
+            metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(set.id(),
+                    item.id(), item.label(), null, refSetId, order, true, item.remark(), item.content(),
                     item.ruleType(), item.severity()), now);
         }
+    }
+
+    /** Id of a seed value type key; unknown keys fall back to text. */
+    private static String seedValueTypeId(String key) {
+        String normalized = key == null ? "" : key.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "INTEGER" -> RequiredMeta.INTEGER_ID;
+            case "DECIMAL" -> RequiredMeta.DECIMAL_ID;
+            case "DATE" -> RequiredMeta.DATE_ID;
+            case "TIME" -> RequiredMeta.TIME_ID;
+            case "DATETIME" -> RequiredMeta.DATETIME_ID;
+            case "BOOLEAN" -> RequiredMeta.BOOLEAN_ID;
+            default -> RequiredMeta.TEXT_ID;
+        };
+    }
+
+    /** Id of a seed role key. */
+    private static String seedRoleId(String key) {
+        return "MANAGED".equalsIgnoreCase(key == null ? "" : key.trim())
+                ? RequiredMeta.MANAGED_ID : RequiredMeta.BUSINESS_ID;
+    }
+
+    /** Stored ids of the seeded tag keys, resolved through the tag dictionary of the tenant. */
+    private List<String> tagIds(String tenantId, List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return List.of();
+        }
+        Map<String, String> byLabel = new LinkedHashMap<>();
+        metaRepository.setByName(tenantId, FIELD_TAG_NAME).ifPresent(set -> metaRepository
+                .items(tenantId, set.id()).forEach(item -> byLabel.put(item.label(), item.id())));
+        List<String> ids = new ArrayList<>();
+        for (String key : keys) {
+            String id = byLabel.get(SEED_TAG_LABELS.getOrDefault(key, key));
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        return ids;
     }
 
     private void seedCatalogue(String tenantId) {
@@ -734,8 +796,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         insertBase(tenantId, PlatformCode.CFETS.name(), BaseProductCode.CNYNDS, 3, List.of());
 
         for (BaseProductRow base : mwBases) {
-            switch (base.code()) {
-                case "IRS" -> {
+            switch (base.name()) {
+                case "Interest Rate Swap" -> {
                     insertProduct(tenantId, base, "IRS", "IRS Standard", "Full IRS field set", Set.of());
                     insertProduct(tenantId, base, "IRS_SIMPLE", "IRS Simple",
                             "Derived from IRS, drops reporting and portfolio fields",
@@ -743,8 +805,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                                     "counterparty"));
                     insertDraftProduct(tenantId, base);
                 }
-                case "OIS" -> insertProduct(tenantId, base, "OIS", "OIS Standard", "Full OIS field set", Set.of());
-                case "CCSIRS" -> insertProduct(tenantId, base, "CCSIRS", "CCSIRS Standard",
+                case "Overnight Index Swap" -> insertProduct(tenantId, base, "OIS", "OIS Standard", "Full OIS field set", Set.of());
+                case "Cross Currency Swap" -> insertProduct(tenantId, base, "CCSIRS", "CCSIRS Standard",
                         "Full CCSIRS field set", Set.of());
                 default -> {
                     // no starter product for the remaining base products
@@ -756,15 +818,16 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private BaseProductRow insertBase(String tenantId, String platformCode, BaseProductCode code, int sortOrder,
             List<SeedField> fields) {
         LocalDateTime now = time.nowUtc();
-        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, platformCode, code.name(),
-                code.displayName(), null, "ACTIVE", sortOrder, null, now, now);
+        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, platformCode, code.displayName(),
+                null, null, "ACTIVE", sortOrder, null, now, now);
         baseRepository.insert(row);
         int order = 0;
         for (SeedField field : fields) {
             order++;
             baseRepository.insertField(new BaseFieldRow(Ids.newId(), tenantId, row.id(), field.key(),
-                    field.header(), field.header(), field.aliases(), field.valueTypeCode(), field.roleCode(),
-                    field.tags(), field.required(), true, field.keyFlag(), order, null, "", "", null));
+                    field.header(), field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()), field.required(), true,
+                    field.keyFlag(), order, null, "", "", null));
         }
         ProductSchema schema = schemaMapper.toBaseSchema(row,
                 baseRepository.listFields(tenantId, row.id()), metaLookup.load(tenantId));
@@ -801,7 +864,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
             if (excludedFieldKeys.contains(field.fieldKey())) {
                 continue;
             }
-            boolean managed = isManagedRole(field.roleCode());
+            boolean managed = isManagedRole(field.roleId());
             boolean firstWithName = seen.add(ColumnNames.key(field.header()));
             if (managed || firstWithName || standard) {
                 selected.add(field);
@@ -813,7 +876,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private void insertProductRow(String tenantId, BaseProductRow base, String code, String name,
             String description, List<BaseFieldRow> fields, boolean strictMatch) {
         LocalDateTime now = time.nowUtc();
-        ProductRow product = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(), base.code(),
+        ProductRow product = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
                 code, name, description, "ACTIVE", strictMatch, null, now, now);
         productRepository.insert(product);
         int order = 0;
@@ -821,7 +884,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
             order++;
             productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, product.id(), field.id(),
                     field.fieldKey(), field.header(), field.displayName(), field.aliases(),
-                    field.valueTypeCode(), field.roleCode(), field.tags(), field.required(),
+                    field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                     field.businessKey(), field.keyFlag(), order, field.remark(), field.formatHint(),
                     field.clonePattern(), field.validationExpr()), now);
         }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -16,10 +17,22 @@ class QuickFieldsTest extends AbstractIntegrationTest {
     }
 
     private String newBaseProduct() {
-        var created = api.post("/api/catalog/platforms/CFETS/base-products",
-                api.toJson(Map.of("code", "QF_" + suffix(), "name", "Quick fields")));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        return created.json().get("id").asString();
+        return createBaseProduct("CFETS", Map.of("name", "Quick fields " + suffix()))
+                .get("id").asString();
+    }
+
+    @AfterEach
+    void removeCreatedBaseProducts() {
+        for (JsonNode platform : api.get("/api/catalog").json()) {
+            if (!"CFETS".equals(platform.get("code").asString())) {
+                continue;
+            }
+            for (JsonNode base : platform.get("baseProducts")) {
+                if (base.get("name").asString().startsWith("Quick fields ")) {
+                    api.delete("/api/catalog/base-products/" + base.get("id").asString());
+                }
+            }
+        }
     }
 
     @Test
@@ -39,8 +52,8 @@ class QuickFieldsTest extends AbstractIntegrationTest {
         assertThat(fields).hasSize(4);
         JsonNode first = fields.get(0);
         assertThat(first.get("header").asString()).isEqualTo("Trade Ref");
-        assertThat(first.get("valueTypeCode").asString()).isEqualTo("TEXT");
-        assertThat(first.get("roleCode").asString()).isEqualTo("BUSINESS");
+        assertThat(first.get("valueTypeId").asString()).isEqualTo(valueType("TEXT"));
+        assertThat(first.get("roleId").asString()).isEqualTo(role("BUSINESS"));
         assertThat(first.get("required").asBoolean()).isTrue();
         assertThat(first.get("sortOrder").asInt()).isEqualTo(1);
         for (int index = 0; index < fields.size(); index++) {
@@ -53,8 +66,8 @@ class QuickFieldsTest extends AbstractIntegrationTest {
         String baseId = newBaseProduct();
         var manual = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
                 "header", "Trade Ref",
-                "valueTypeCode", "TEXT",
-                "roleCode", "BUSINESS",
+                "valueTypeId", valueType("TEXT"),
+                "roleId", role("BUSINESS"),
                 "required", true,
                 "sortOrder", 5)));
         assertThat(manual.ok()).as(manual.body()).isTrue();

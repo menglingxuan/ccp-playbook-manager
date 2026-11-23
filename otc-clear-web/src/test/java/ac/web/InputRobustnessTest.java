@@ -110,7 +110,7 @@ class InputRobustnessTest extends AbstractIntegrationTest {
             for (int index = 0; index < header.size(); index++) {
                 head.createCell(index).setCellValue(header.get(index));
             }
-            Map<String, String> row = Map.of("code", "NO_SORT_" + suffix(), "name", "No sort",
+            Map<String, String> row = Map.of("id", "NO_SORT_" + suffix(), "name", "No sort", "nick_name", "",
                     "description", "", "built_in", "false", column, value, "type", "VALUE");
             Row data = sheet.createRow(1);
             for (int index = 0; index < header.size(); index++) {

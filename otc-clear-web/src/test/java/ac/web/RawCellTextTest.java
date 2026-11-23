@@ -44,9 +44,9 @@ class RawCellTextTest extends AbstractIntegrationTest {
     @Test
     void validationAndComparisonUseTheOriginalText() {
         String setCode = createRuleSet();
-        createRule(setCode, "PLAIN_TRADE_ID", "WILDCARD", "T-*");
+        String plainRule = createRule(setCode, "PLAIN_TRADE_ID", "WILDCARD", "T-*");
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
-        bindRule(product, "tradeId", "PLAIN_TRADE_ID");
+        bindRule(product, "tradeId", plainRule);
 
         String suffix = UUID.randomUUID().toString().substring(0, 6);
         String batchId = importCsv(product, "rawcmp_" + suffix, HEADER + "\n"
@@ -85,12 +85,12 @@ class RawCellTextTest extends AbstractIntegrationTest {
 
     @Test
     void requiredMetaValuesAreReadOnlyAndRestoredWhenMissing() {
-        var edit = api.patch("/api/meta/sets/VALUE_TYPE/items/TEXT", api.toJson(Map.of(
+        var edit = api.patch("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("TEXT"), api.toJson(Map.of(
                 "label", "任意文本", "sortOrder", 1, "enabled", true)));
         assertThat(edit.status()).as(edit.body()).isEqualTo(409);
-        var remove = api.delete("/api/meta/sets/VALUE_TYPE/items/TEXT");
+        var remove = api.delete("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("TEXT"));
         assertThat(remove.status()).as(remove.body()).isEqualTo(409);
-        var disableRole = api.patch("/api/meta/sets/FIELD_ROLE/items/BUSINESS", api.toJson(Map.of(
+        var disableRole = api.patch("/api/meta/sets/" + seedSetId("FIELD_ROLE") + "/items/" + role("BUSINESS"), api.toJson(Map.of(
                 "label", "业务字段", "sortOrder", 1, "enabled", false)));
         assertThat(disableRole.status()).as(disableRole.body()).isEqualTo(409);
 
@@ -102,10 +102,10 @@ class RawCellTextTest extends AbstractIntegrationTest {
         assertThat(renamed.ok()).as(renamed.body()).isTrue();
 
         // the item view flags the required values so the screen can hide the actions
-        JsonNode items = api.get("/api/meta/sets/VALUE_TYPE/items").json();
+        JsonNode items = api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json();
         boolean textReadonly = false;
         for (JsonNode item : items) {
-            if ("TEXT".equals(item.get("code").asString())) {
+            if (valueType("TEXT").equals(item.get("id").asString())) {
                 textReadonly = item.get("readonly").asBoolean();
             }
         }
@@ -177,25 +177,25 @@ class RawCellTextTest extends AbstractIntegrationTest {
     @Test
     void testOnlyValueTypesAreNoLongerRequired() {
         // CONV_METHOD was a test type: it may be renamed now
-        var renamed = api.patch("/api/meta/sets/VALUE_TYPE/items/CONV_METHOD", api.toJson(Map.of(
-                "label", "Conversion Method", "enabled", true, "refSetCode", "CONV_METHOD")));
+        var renamed = api.patch("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("CONV_METHOD"), api.toJson(Map.of(
+                "label", "Conversion Method", "enabled", true, "refSetId", seedSetId("CONV_METHOD"))));
         assertThat(renamed.ok()).as(renamed.body()).isTrue();
 
-        JsonNode items = api.get("/api/meta/sets/VALUE_TYPE/items").json();
+        JsonNode items = api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json();
         boolean convReadonly = true;
         boolean textReadonly = false;
         for (JsonNode item : items) {
-            if ("CONV_METHOD".equals(item.get("code").asString())) {
+            if (valueType("CONV_METHOD").equals(item.get("id").asString())) {
                 convReadonly = item.get("readonly").asBoolean();
             }
-            if ("TEXT".equals(item.get("code").asString())) {
+            if (valueType("TEXT").equals(item.get("id").asString())) {
                 textReadonly = item.get("readonly").asBoolean();
             }
         }
         assertThat(convReadonly).isFalse();
         assertThat(textReadonly).isTrue();
         // the required set now carries the time types used by the normalization rule
-        assertThat(items.toString()).contains("TIME").contains("DATETIME");
+        assertThat(items.toString()).contains(valueType("TIME")).contains(valueType("DATETIME"));
     }
 
     @Test
@@ -300,7 +300,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
             }
         }
         var created = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", header, "valueTypeCode", valueTypeCode, "roleCode", "BUSINESS",
+                "header", header, "valueTypeId", valueType(valueTypeCode), "roleId", role("BUSINESS"),
                 "required", false)));
         assertThat(created.ok()).as(created.body()).isTrue();
         return created.json().get("fieldKey").asString();
@@ -321,7 +321,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
                 continue;
             }
             for (JsonNode base : platform.get("baseProducts")) {
-                if (baseCode.equals(base.get("code").asString())) {
+                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
                     return base.get("id").asString();
                 }
             }
@@ -360,18 +360,12 @@ class RawCellTextTest extends AbstractIntegrationTest {
     }
 
     private String createRuleSet() {
-        String code = "VR" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        var created = api.post("/api/meta/sets", api.toJson(Map.of(
-                "code", code, "name", "Validation " + code, "type", "VALIDATION")));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        return code;
+        String suffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return createMetaSet(Map.of("name", "Validation " + suffix, "type", "VALIDATION"));
     }
 
-    private String createRule(String setCode, String ruleCode, String ruleType, String content) {
-        var created = api.post("/api/meta/sets/" + setCode + "/items", api.toJson(Map.of(
-                "code", ruleCode, "label", ruleCode, "content", content, "ruleType", ruleType)));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        return created.json().get("code").asString();
+    private String createRule(String setCode, String label, String ruleType, String content) {
+        return createMetaItem(setCode, Map.of("label", label, "content", content, "ruleType", ruleType));
     }
 
     private void bindRule(String productCode, String fieldKey, String expression) {

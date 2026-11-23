@@ -176,7 +176,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         }
         // the shipped OIS template marks every business column required
         for (JsonNode field : fields) {
-            if ("BUSINESS".equals(field.get("roleCode").asString())) {
+            if (role("BUSINESS").equals(field.get("roleId").asString())) {
                 assertThat(field.get("required").asBoolean())
                         .as("business field %s is required", field.get("fieldKey").asString())
                         .isTrue();
@@ -189,24 +189,24 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String baseId = baseIdOf("CFETS", "NDS");
         var first = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", "Order A", "valueTypeCode", "TEXT", "roleCode", "BUSINESS", "required", true,
+                "header", "Order A", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true,
                 "sortOrder", 1)));
         assertThat(first.ok()).as(first.body()).isTrue();
         var second = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", "Order B", "valueTypeCode", "TEXT", "roleCode", "BUSINESS", "required", true,
+                "header", "Order B", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true,
                 "sortOrder", 2)));
         assertThat(second.ok()).as(second.body()).isTrue();
         String firstId = first.json().get("id").asString();
         String secondId = second.json().get("id").asString();
 
         var clash = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", "Order C", "valueTypeCode", "TEXT", "roleCode", "BUSINESS", "required", true,
+                "header", "Order C", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true,
                 "sortOrder", 2)));
         assertThat(clash.status()).isEqualTo(409);
         assertThat(clash.body()).contains("already used");
 
         var moved = api.patch("/api/catalog/base-products/" + baseId + "/fields/" + firstId, api.toJson(Map.of(
-                "header", "Order A", "valueTypeCode", "TEXT", "roleCode", "BUSINESS", "required", true,
+                "header", "Order A", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true,
                 "sortOrder", 2)));
         assertThat(moved.status()).isEqualTo(409);
 
@@ -304,7 +304,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
                 continue;
             }
             for (JsonNode base : platform.get("baseProducts")) {
-                if (baseCode.equals(base.get("code").asString())) {
+                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
                     return base.get("id").asString();
                 }
             }

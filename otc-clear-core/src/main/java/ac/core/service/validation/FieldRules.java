@@ -45,7 +45,7 @@ public class FieldRules {
      * @param fieldKey  internal field key
      * @param header    display header
      * @param expression parsed expression, {@code null} for an implicit collection rule
-     * @param ruleSet   code of the referenced meta set when the value type declares one
+     * @param ruleSet   name of the referenced meta set when the value type declares one
      */
     public record Binding(String fieldKey, String header, RuleExpression expression, String ruleSet) {
 
@@ -124,13 +124,13 @@ public class FieldRules {
         return new Plan(bindings, rules, unruled);
     }
 
-    /** Field key to the meta set its value type references, for the fields that declare one. */
+    /** Field key to the name of the meta set its value type references, for the fields that declare one. */
     private Map<String, String> referencedSets(String tenantId, String productCode) {
         Map<String, String> sets = new LinkedHashMap<>();
         products.findByCode(tenantId, productCode).ifPresent(product -> {
-            Map<String, String> byValueType = metaService.valueTypeSets(tenantId);
+            Map<String, String> byValueType = metaService.valueTypeSetNames(tenantId);
             for (ProductRepository.ProductFieldRow field : products.listFields(tenantId, product.id())) {
-                String set = byValueType.get(field.valueTypeCode());
+                String set = byValueType.get(field.valueTypeId());
                 if (set != null) {
                     sets.put(field.fieldKey(), set);
                 }

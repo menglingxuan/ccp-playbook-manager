@@ -18,12 +18,12 @@ public final class DefinitionKeys {
     public static List<String> keyColumns(DefinitionTable table) {
         return switch (table) {
             case PLATFORM -> List.of("code");
-            case BASE_PRODUCT -> List.of("platform_code", "code");
-            case BASE_FIELD -> List.of("platform_code", "base_code", "field_key");
+            case BASE_PRODUCT -> List.of("platform_code", "id");
+            case BASE_FIELD -> List.of("platform_code", "base_id", "field_key");
             case PRODUCT -> List.of("code");
             case PRODUCT_FIELD -> List.of("product_code", "field_key");
-            case META_SET -> List.of("code");
-            case META_ITEM -> List.of("set_code", "code");
+            case META_SET -> List.of("id");
+            case META_ITEM -> List.of("set_id", "id");
         };
     }
 
