@@ -57,11 +57,13 @@ public class MetaService {
      * @param description description
      * @param builtIn     true for the sets the application relies on
      * @param sortOrder   display order
-     * @param type        {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION}
+     * @param type        {@code VALUE}, {@code FORMULA}, {@code TAG}, {@code VALIDATION} or {@code SYSTEM}
+     * @param kind        kind shown as the set type: the stored type, or {@code VALUE} for a system set,
+     *                    which holds plain values whatever the internal marker is
      * @param itemCount   number of items
      */
     public record SetView(String id, String name, String nickName, String description, boolean builtIn,
-            int sortOrder, String type, long itemCount) {
+            int sortOrder, String type, String kind, long itemCount) {
     }
 
     /**
@@ -112,7 +114,7 @@ public class MetaService {
         List<SetView> views = new ArrayList<>();
         for (MetaRepository.MetaSetRow row : meta.sets(tenantId)) {
             views.add(new SetView(row.id(), row.name(), row.nickName(), row.description(), row.builtIn(),
-                    row.sortOrder(), row.setType(), counts.getOrDefault(row.id(), 0L)));
+                    row.sortOrder(), row.setType(), displayKind(row), counts.getOrDefault(row.id(), 0L)));
         }
         return views;
     }
@@ -156,7 +158,7 @@ public class MetaService {
     @Transactional
     public SetView createSet(String tenantId, String name, String nickName, String description,
             Integer sortOrder, String type) {
-        String label = requireText(name, "Set name");
+        String label = requireSetName(name);
         requireFreeSetName(tenantId, label, null);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.setNickNameTaken(tenantId, nick, null)) {
@@ -170,14 +172,15 @@ public class MetaService {
                 setType), time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, id, "CREATE",
                 Map.of("name", label, "type", setType));
-        return new SetView(id, label, nick, description, false, order, setType, 0);
+        return new SetView(id, label, nick, description, false, order, setType, setType, 0);
     }
 
     @Transactional
     public void updateSet(String tenantId, String setId, String name, String nickName, String description,
             Integer sortOrder, String type) {
         MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
-        String label = requireText(name, "Set name");
+        requireEditableSet(row);
+        String label = requireSetName(name);
         requireFreeSetName(tenantId, label, setId);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.setNickNameTaken(tenantId, nick, setId)) {
@@ -194,6 +197,9 @@ public class MetaService {
     @Transactional
     public void deleteSet(String tenantId, String setId) {
         MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
+        if (isSystemSet(row)) {
+            throw ApiException.invalid("System meta set '" + row.name() + "' cannot be deleted");
+        }
         if (row.builtIn()) {
             throw ApiException.invalid("Built-in meta set '" + row.name() + "' cannot be deleted");
         }
@@ -232,6 +238,7 @@ public class MetaService {
     public ItemView createItem(String tenantId, String setId, String label, String nickName, String refSetId,
             Integer sortOrder, String remark, String content, String ruleType, String severity) {
         MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditableSet(set);
         String text = requireText(label, "Item label");
         requireFreeItemLabel(tenantId, setId, text, null);
         String nick = normalizeNickName(nickName);
@@ -263,6 +270,7 @@ public class MetaService {
             String refSetId, Integer sortOrder, Boolean enabled, String remark, String content,
             String ruleType, String severity) {
         MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditableSet(set);
         MetaRepository.MetaItemRow row = meta.item(tenantId, setId, itemId)
                 .orElseThrow(() -> ApiException.notFound(
                         "Item '" + itemId + "' does not exist in set '" + set.name() + "'"));
@@ -315,6 +323,7 @@ public class MetaService {
     @Transactional
     public void deleteItem(String tenantId, String setId, String itemId) {
         MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditableSet(set);
         requireEditable(setId, itemId);
         long usage = countFieldUsage(tenantId, itemId);
         if (usage > 0) {
@@ -458,7 +467,35 @@ public class MetaService {
         if (!meta.setExists(tenantId, ref)) {
             throw ApiException.invalid("Referenced meta set does not exist");
         }
+        if (meta.set(tenantId, ref).map(MetaService::isSystemSet).orElse(false)) {
+            throw ApiException.invalid("A system meta set cannot be referenced by another set");
+        }
         return ref;
+    }
+
+    /** Tells whether the set is one of the dictionaries the application maintains itself. */
+    private static boolean isSystemSet(MetaRepository.MetaSetRow set) {
+        return MetaSetType.SYSTEM.name().equals(set.setType());
+    }
+
+    /**
+     * Kind shown as the set type. A system set is marked {@link MetaSetType#SYSTEM} internally but
+     * still holds plain values, so the screens keep reporting {@code VALUE} for it.
+     */
+    private static String displayKind(MetaRepository.MetaSetRow set) {
+        return isSystemSet(set) ? MetaSetType.VALUE.name() : set.setType();
+    }
+
+    /**
+     * Refuses every change of a system set: the value types and field roles belong to the
+     * application, so their names, values and ordering are not user data.
+     *
+     * @throws ApiException invalid when the set is a system set
+     */
+    private void requireEditableSet(MetaRepository.MetaSetRow set) {
+        if (isSystemSet(set)) {
+            throw new ApiException(ErrorCode.CONFLICT, "System meta set '" + set.name() + "' is read-only");
+        }
     }
 
     private ItemView toView(MetaRepository.MetaItemRow row) {
@@ -489,13 +526,21 @@ public class MetaService {
         return ValidationSeverity.of(severity).name();
     }
 
-    /** Parses the requested set type, rejecting unknown codes with a 400. */
+    /**
+     * Parses the requested set type, rejecting unknown codes with a 400. {@link MetaSetType#SYSTEM}
+     * is not a user selectable type: the system sets are created by the seed and the migrations.
+     */
     public static MetaSetType requireSetType(String value) {
+        MetaSetType type;
         try {
-            return MetaSetType.of(value);
+            type = MetaSetType.of(value);
         } catch (IllegalArgumentException e) {
             throw ApiException.invalid("Set type must be VALUE, FORMULA, TAG or VALIDATION");
         }
+        if (type.isSystem()) {
+            throw ApiException.invalid("Set type must be VALUE, FORMULA, TAG or VALIDATION");
+        }
+        return type;
     }
 
     /**
@@ -579,6 +624,19 @@ public class MetaService {
             throw ApiException.invalid(e.getMessage());
         }
         return normalized;
+    }
+
+    /**
+     * Validates a set name: a letter or {@code $} first, then letters, digits, {@code _} or {@code $},
+     * at most {@value MetaSetNames#MAX_LENGTH} characters. The name doubles as the identifier shown
+     * in rule expressions ({@code SET:<name>}), so it cannot hold spaces or other punctuation.
+     */
+    private String requireSetName(String name) {
+        String text = requireText(name, "Set name");
+        if (!MetaSetNames.isValid(text)) {
+            throw ApiException.invalid(MetaSetNames.message(text));
+        }
+        return text;
     }
 
     /** Rejects a second set with the same name inside the tenant. */

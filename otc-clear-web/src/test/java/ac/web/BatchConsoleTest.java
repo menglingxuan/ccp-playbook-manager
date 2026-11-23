@@ -126,8 +126,8 @@ class BatchConsoleTest extends AbstractIntegrationTest {
     @Test
     void predefinedTagsComeFromTagSetsOnly() {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase(java.util.Locale.ROOT);
-        String tagSet = createMetaSet(Map.of("name", "Batch tags " + suffix, "type", "TAG"));
-        String valueSet = createMetaSet(Map.of("name", "Plain values " + suffix, "type", "VALUE"));
+        String tagSet = createMetaSet(Map.of("name", "BATCH_TAGS_" + suffix, "type", "TAG"));
+        String valueSet = createMetaSet(Map.of("name", "PLAIN_VALUES_" + suffix, "type", "VALUE"));
         String priority = createMetaItem(tagSet,
                 Map.of("label", "Priority", "content", " 高优先级 "));
         assertThat(priority).isNotBlank();
@@ -154,7 +154,7 @@ class BatchConsoleTest extends AbstractIntegrationTest {
         assertThat(stored.get("type").asString()).isEqualTo("TAG");
 
         assertThat(api.post("/api/meta/sets",
-                api.toJson(Map.of("name", "Bad " + suffix, "type", "TAGS"))).status())
+                api.toJson(Map.of("name", "BAD_" + suffix, "type", "TAGS"))).status())
                 .isEqualTo(400);
 
         api.delete("/api/meta/sets/" + tagSet);

@@ -175,27 +175,17 @@ class RawCellTextTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void testOnlyValueTypesAreNoLongerRequired() {
-        // CONV_METHOD was a test type: it may be renamed now
-        var renamed = api.patch("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("CONV_METHOD"), api.toJson(Map.of(
-                "label", "Conversion Method", "enabled", true, "refSetId", seedSetId("CONV_METHOD"))));
-        assertThat(renamed.ok()).as(renamed.body()).isTrue();
-
-        JsonNode items = api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json();
-        boolean convReadonly = true;
-        boolean textReadonly = false;
-        for (JsonNode item : items) {
-            if (valueType("CONV_METHOD").equals(item.get("id").asString())) {
-                convReadonly = item.get("readonly").asBoolean();
-            }
-            if (valueType("TEXT").equals(item.get("id").asString())) {
-                textReadonly = item.get("readonly").asBoolean();
-            }
+    void systemValueTypesAreReadOnly() {
+        // the value types are a system set now: neither the sample enumeration type nor any other
+        // value can be renamed, added or removed
+        for (JsonNode item : api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json()) {
+            assertThat(item.get("refSetId").isNull()).as(item.get("label").asString()).isTrue();
+            assertThat(item.get("readonly").asBoolean()).as(item.get("label").asString()).isTrue();
         }
-        assertThat(convReadonly).isFalse();
-        assertThat(textReadonly).isTrue();
-        // the required set now carries the time types used by the normalization rule
-        assertThat(items.toString()).contains(valueType("TIME")).contains(valueType("DATETIME"));
+        assertThat(api.patch("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("TEXT"),
+                api.toJson(Map.of("label", "任意文本"))).status()).isEqualTo(409);
+        assertThat(api.post("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items",
+                api.toJson(Map.of("label", "Extra"))).status()).isEqualTo(409);
     }
 
     @Test
@@ -361,7 +351,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
 
     private String createRuleSet() {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        return createMetaSet(Map.of("name", "Validation " + suffix, "type", "VALIDATION"));
+        return createMetaSet(Map.of("name", "VALIDATION_" + suffix, "type", "VALIDATION"));
     }
 
     private String createRule(String setCode, String label, String ruleType, String content) {

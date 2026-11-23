@@ -31,21 +31,49 @@ class MetaBuiltInSetTest extends AbstractIntegrationTest {
 
     @Test
     void sampleDictionariesAreNotBuiltIn() {
-        assertThat(setOf("VALUE_TYPE").get("builtIn").asBoolean()).isTrue();
-        assertThat(setOf("FIELD_ROLE").get("builtIn").asBoolean()).isTrue();
+        // the value types and the field roles are system sets: maintained by the application
+        assertThat(setOf("VALUE_TYPE").get("type").asString()).isEqualTo("SYSTEM");
+        assertThat(setOf("FIELD_ROLE").get("type").asString()).isEqualTo("SYSTEM");
+        assertThat(setOf("VALUE_TYPE").get("name").asString()).isEqualTo("$FIELD_VALUE_TYPE");
+        assertThat(setOf("FIELD_ROLE").get("name").asString()).isEqualTo("$FIELD_ROLE_TYPE");
         // sample data of the templates: editable and deletable like a user created set
         assertThat(setOf("FIELD_TAG").get("builtIn").asBoolean()).isFalse();
         assertThat(setOf("CONV_METHOD").get("builtIn").asBoolean()).isFalse();
+        assertThat(setOf("FIELD_TAG").get("type").asString()).isEqualTo("VALUE");
+    }
+
+    @Test
+    void systemSetsAreReadOnlyAndNeverReferenced() {
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String systemSet = seedSetId("VALUE_TYPE");
+        // the set cannot be renamed, retyped or deleted
+        assertThat(api.patch("/api/meta/sets/" + systemSet, api.toJson(Map.of("name", "$FIELD_VALUE_TYPE",
+                "description", "x", "sortOrder", 1, "type", "VALUE"))).status()).isEqualTo(409);
+        assertThat(api.delete("/api/meta/sets/" + systemSet).status()).isEqualTo(400);
+        // and its values cannot be added, edited or removed
+        assertThat(api.post("/api/meta/sets/" + systemSet + "/items", api.toJson(Map.of("label", "X")))
+                .status()).isEqualTo(409);
+        assertThat(api.patch("/api/meta/sets/" + systemSet + "/items/" + valueType("TEXT"),
+                api.toJson(Map.of("label", "Text"))).status()).isEqualTo(409);
+        assertThat(api.delete("/api/meta/sets/" + systemSet + "/items/" + valueType("TEXT")).status())
+                .isEqualTo(409);
+        // the type is not user selectable and the system set cannot be referenced
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "SYS_TRY_" + suffix, "type", "SYSTEM")))
+                .status()).isEqualTo(400);
+        String valueSet = createMetaSet(Map.of("name", "REFS_SYS_" + suffix));
+        assertThat(api.post("/api/meta/sets/" + valueSet + "/items", api.toJson(Map.of(
+                "label", "Ref", "refSetId", systemSet))).status()).isEqualTo(400);
+        assertThat(api.delete("/api/meta/sets/" + valueSet).ok()).isTrue();
     }
 
     @Test
     void targetDictionariesCanBeEdited() {
         // renaming is allowed now, so the sample sets are ordinary data
-        var renamed = api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签（自定义）",
+        var renamed = api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "FIELD_TAG_CUSTOM",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
         assertThat(renamed.ok()).as(renamed.body()).isTrue();
-        assertThat(setOf("FIELD_TAG").get("name").asString()).isEqualTo("字段标签（自定义）");
-        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签",
+        assertThat(setOf("FIELD_TAG").get("name").asString()).isEqualTo("FIELD_TAG_CUSTOM");
+        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "FIELD_TAG",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
     }
 
@@ -62,14 +90,20 @@ class MetaBuiltInSetTest extends AbstractIntegrationTest {
 
         // the set itself is referenced by those tags, so the whole dictionary stays
         assertThat(api.delete("/api/meta/sets/" + seedSetId("FIELD_TAG")).status()).isEqualTo(409);
-        // CONV_METHOD is referenced by the VALUE_TYPE value of the same name
+        // a dictionary stays while a value of another set references it
+        String referenceHolder = createMetaSet(Map.of("name", "REFERS_CONV_" + UUID.randomUUID().toString()
+                .substring(0, 6).toUpperCase()));
+        String referenceItem = createMetaItem(referenceHolder, Map.of("label", "Ref",
+                "refSetId", seedSetId("CONV_METHOD"), "sortOrder", 1));
         assertThat(api.delete("/api/meta/sets/" + seedSetId("CONV_METHOD")).status()).isEqualTo(409);
+        assertThat(api.delete("/api/meta/sets/" + referenceHolder + "/items/" + referenceItem).ok()).isTrue();
+        assertThat(api.delete("/api/meta/sets/" + referenceHolder).ok()).isTrue();
     }
 
     @Test
     void deletingAFreeSetIsPossible() {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String code = createMetaSet(Map.of("name", "Free set " + suffix, "type", "VALUE"));
+        String code = createMetaSet(Map.of("name", "FREE_SET_" + suffix, "type", "VALUE"));
         String item = createMetaItem(code, Map.of("label", "Value A", "sortOrder", 1));
 
         assertThat(api.delete("/api/meta/sets/" + code + "/items/" + item).ok()).isTrue();

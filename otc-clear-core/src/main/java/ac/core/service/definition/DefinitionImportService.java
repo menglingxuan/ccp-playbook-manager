@@ -9,6 +9,7 @@ import ac.core.persistence.ProductRepository;
 import ac.core.service.audit.AuditModule;
 import ac.core.service.audit.AuditService;
 import ac.core.service.product.MetaLookup;
+import ac.core.service.meta.MetaSetNames;
 import ac.core.service.meta.MetaSetType;
 import ac.core.service.meta.RequiredMeta;
 import ac.core.service.product.ProductSchemaMapper;
@@ -536,6 +537,11 @@ public class DefinitionImportService {
 
     private Checked checkMetaSet(DefinitionBundle.Row row, Snapshot snapshot, List<String> problems) {
         requireColumns(row, List.of("id", "name", "type"), problems);
+        String name = row.get("name");
+        if (!MetaSetNames.isValid(name)) {
+            problems.add("集合名称只能使用字母、数字、下划线或 $，且必须以字母或 $ 开头（最多 "
+                    + MetaSetNames.MAX_LENGTH + " 字符）：" + name);
+        }
         String type = row.get("type", "VALUE").toUpperCase(Locale.ROOT);
         try {
             MetaSetType.of(type);

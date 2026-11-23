@@ -39,7 +39,7 @@ public final class RequiredMeta {
     public static final String MANAGED_ID = "30000000-0000-4000-8000-000000000002";
 
     public static final List<SetDef> SETS = List.of(
-            new SetDef(VALUE_TYPE_SET_ID, "值类型", "字段取值的类型", List.of(
+            new SetDef(VALUE_TYPE_SET_ID, "$FIELD_VALUE_TYPE", "系统集合：字段取值的类型，应用依赖，只读", List.of(
                     new ItemDef(TEXT_ID, "文本", FieldType.TEXT, null),
                     new ItemDef(INTEGER_ID, "整数", FieldType.INTEGER, null),
                     new ItemDef(DECIMAL_ID, "小数", FieldType.DECIMAL, null),
@@ -47,7 +47,7 @@ public final class RequiredMeta {
                     new ItemDef(TIME_ID, "时间", FieldType.TIME, null),
                     new ItemDef(DATETIME_ID, "日期时间", FieldType.DATETIME, null),
                     new ItemDef(BOOLEAN_ID, "布尔", FieldType.BOOLEAN, null))),
-            new SetDef(FIELD_ROLE_SET_ID, "角色类型", "字段在交易块中的角色", List.of(
+            new SetDef(FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE", "系统集合：字段在交易块中的角色，应用依赖，只读", List.of(
                     new ItemDef(BUSINESS_ID, "业务字段", FieldType.TEXT, null),
                     new ItemDef(MANAGED_ID, "管理字段", FieldType.TEXT, null))));
 

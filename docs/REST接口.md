@@ -108,19 +108,19 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION`），枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
+| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION` / `SYSTEM`）/ `kind`（界面显示的集合类型：系统集合仍返回 `VALUE`），枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
 | GET | `/api/meta/tags` | 可作批次标签的文本：内置标签字典（`FIELD_TAG`）与所有 `TAG` 集合中已启用的取值，按 `content` 优先、缺省用取值名称，忽略集合名 |
 | GET | `/api/meta/options` | 字段编辑器使用的字典：`{valueTypes: {id, name, type, items:[…]}, roles: {…}, tags: [{id, label, …}]}`，其中 `valueTypes` / `roles` 是集合视图（`id` 为对应内置集合的 id），`tags` 是标签取值数组 |
 | GET | `/api/meta/rules` | 所有 `VALIDATION` 集合的启用规则（`id` / `label` / `content` / `ruleType` / `severity`），字段编辑器用作规则提示（插入的是 `id`） |
 | POST | `/api/meta/rules/test` | `{expression, text}` → `{valid, matched, message, problems}`；编译并求值字段表达式（`AND` / `OR` / `NOT` / 括号，叶子是规则 `id`） |
 | POST | `/api/meta/rules/match` | `{ruleType, expression, text}` → `{valid, matched, message}`；编译单条规则并与文本做全匹配，供规则编辑器即时测试。表达式长度上限 300 字符、样本文本上限 4000 字符（超出时 `valid=true, matched=false` 并在 `message` 说明），且拒绝「在已含 `*`/`+`/`{m,}` 的分组上再加重词」的写法（如 `(.*a){14}`、`(a+)+`），这类嵌套量词会指数级回溯 |
 | GET | `/api/meta/sets/{setId}/items` | 单个集合的枚举值（批量更新对话框按集合取新值时使用）；返回值带 `readonly`，为 `true` 表示业务处理依赖该取值，界面不提供编辑 / 删除 |
-| POST | `/api/meta/sets` | `{name, nickName?, description?, sortOrder?, type?}`；`id` 由服务端生成（UUID）；`name` 租户内唯一、`nickName` 租户内唯一（忽略大小写，空串按未设置处理，冲突返回 409）；`type` 缺省为 `VALUE`，`sortOrder` 省略时追加到末尾 |
-| PATCH | `/api/meta/sets/{setId}` | 更新集合（含 `type`）；`sortOrder` / `type` 为 `null` 时保持原值，`nickName` 传 `null`/空串表示清空 |
-| DELETE | `/api/meta/sets/{setId}` | **内置集合**（仅值类型与角色类型）返回 400；被其他集合的取值通过「引用集合」指向、集合内任一取值被字段定义使用、或（`VALIDATION` 集合）规则被字段表达式引用时返回 409。标签字典与示例枚举集合是种子写入的示例数据，已标记为非内置，可改名或删除 |
-| POST | `/api/meta/sets/{setId}/items` | `{label, nickName?, refSetId, sortOrder, enabled, remark, content, ruleType}`；`id` 由服务端生成（UUID）；`label` 同一集合内唯一、`nickName` 同一集合内唯一（忽略大小写，冲突返回 409）；`content` 为值文本（`VALUE`）、公式（`FORMULA`，须以 `=` 开头）或校验表达式（`VALIDATION`，`ruleType` 为 `REGEX` / `WILDCARD`，编译失败返回 400；`severity` 为 `WARN`（默认）/ `ERROR`，其他值返回 400，非 `VALIDATION` 集合恒为 `WARN`）；`sortOrder`/`enabled` 省略时追加、默认启用；序号重复返回 409 |
-| PATCH | `/api/meta/sets/{setId}/items/{itemId}` | 更新枚举值（含 `label` / `nickName` / `content` / `ruleType` / `severity`）；`sortOrder` / `enabled` 为 `null` 时保持原值，序号重复返回 409；内置的必须取值（值类型的 7 个类型与角色的 2 个取值，`readonly=true`）不可编辑，返回 409 |
-| DELETE | `/api/meta/sets/{setId}/items/{itemId}` | 被字段定义引用时返回 409（标签按「引用该标签的字段数」计数）；上面列出的必须取值同样返回 409 |
+| POST | `/api/meta/sets` | `{name, nickName?, description?, sortOrder?, type?}`；`id` 由服务端生成（UUID）；`name` 必须是**标识符风格**（字母或 `$` 开头，只能含字母 / 数字 / `_` / `$`，≤ 64 字符，不合规返回 400）、租户内唯一，`nickName` 租户内唯一（忽略大小写，空串按未设置处理，冲突返回 409）；`type` 缺省为 `VALUE`，`sortOrder` 省略时追加到末尾 |
+| PATCH | `/api/meta/sets/{setId}` | 更新集合（含 `type`）；`name` 规则同创建（标识符风格，≤ 64 字符）；`sortOrder` / `type` 为 `null` 时保持原值，`nickName` 传 `null`/空串表示清空；**系统集合**（`type=SYSTEM`，如 `$FIELD_VALUE_TYPE` / `$FIELD_ROLE_TYPE`）一律返回 409 |
+| DELETE | `/api/meta/sets/{setId}` | **系统集合**（值类型与角色类型）与**内置集合**返回 400；被其他集合的取值通过「引用集合」指向、集合内任一取值被字段定义使用、或（`VALIDATION` 集合）规则被字段表达式引用时返回 409。标签字典与示例枚举集合是种子写入的示例数据，已标记为非内置，可改名或删除 |
+| POST | `/api/meta/sets/{setId}/items` | `{label, nickName?, refSetId, sortOrder, enabled, remark, content, ruleType}`；`id` 由服务端生成（UUID）；**系统集合**返回 409；`refSetId` 指向系统集合返回 400（系统集合既不引用别人也不被引用）；`label` 同一集合内唯一、`nickName` 同一集合内唯一（忽略大小写，冲突返回 409）；`content` 为值文本（`VALUE`）、公式（`FORMULA`，须以 `=` 开头）或校验表达式（`VALIDATION`，`ruleType` 为 `REGEX` / `WILDCARD`，编译失败返回 400；`severity` 为 `WARN`（默认）/ `ERROR`，其他值返回 400，非 `VALIDATION` 集合恒为 `WARN`）；`sortOrder`/`enabled` 省略时追加、默认启用；序号重复返回 409 |
+| PATCH | `/api/meta/sets/{setId}/items/{itemId}` | 更新枚举值（含 `label` / `nickName` / `content` / `ruleType` / `severity`）；`sortOrder` / `enabled` 为 `null` 时保持原值，序号重复返回 409；**系统集合**的取值一律返回 409；内置的必须取值（值类型的 7 个类型与角色的 2 个取值，`readonly=true`）不可编辑，返回 409 |
+| DELETE | `/api/meta/sets/{setId}/items/{itemId}` | 被字段定义引用时返回 409（标签按「引用该标签的字段数」计数）；**系统集合**的取值与上面列出的必须取值同样返回 409 |
 
 ## 定义备份与还原
 

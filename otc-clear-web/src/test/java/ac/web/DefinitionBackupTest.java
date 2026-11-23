@@ -64,8 +64,8 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         // an existing set that the file will update, a new set, and a row pointing nowhere
         Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
         sheets.put("META_SET", List.of(
-                List.of(newSet, "New set", "", "", "false", "90", "VALUE"),
-                List.of(seedSetId("FIELD_TAG"), "Field tags", "", "renamed", "false", "3", "VALUE")));
+                List.of(newSet, "NEW_SET_" + suffix, "", "", "false", "90", "VALUE"),
+                List.of(seedSetId("FIELD_TAG"), "FIELD_TAG", "", "renamed", "false", "3", "VALUE")));
         sheets.put("META_ITEM", List.of(
                 List.of(newSet, "A", "Value A", "", "", "1", "true", "", "alpha", "", ""),
                 List.of("MISSING_SET", "X", "Broken", "", "", "1", "true", "", "", "", "")));
@@ -96,20 +96,31 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
                 .filter(node -> seedSetId("FIELD_TAG").equals(node.get("id").asString())).findFirst()
                 .orElseThrow();
         assertThat(tagSet.get("description").asString()).isEqualTo("renamed");
-        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "字段标签",
+        api.patch("/api/meta/sets/" + seedSetId("FIELD_TAG"), api.toJson(Map.of("name", "FIELD_TAG",
                 "description", "用于分类与检索的标签", "sortOrder", 3, "type", "VALUE")));
         api.delete("/api/meta/sets/" + newSet);
     }
 
     @Test
+    void importRejectsSetNamesThatAreNotIdentifiers() throws Exception {
+        Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
+        sheets.put("META_SET", List.of(List.of("SET_BAD", "Bad name", "", "", "false", "90", "VALUE")));
+
+        JsonNode plan = preview("META", workbook(sheets));
+
+        assertThat(plan.get("counts").get("INVALID").asInt()).isEqualTo(1);
+        assertThat(rowOf(plan, "INVALID").get("messages").toString()).contains("集合名称");
+    }
+
+    @Test
     void mergeSkipKeepsStoredDefinitionsAndFullRestoreReplacesThem() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        String setCode = createMetaSet(Map.of("name", "Restore me " + suffix, "type", "VALUE"));
+        String setCode = createMetaSet(Map.of("name", "RESTORE_ME_" + suffix, "type", "VALUE"));
         String oldCode = createMetaItem(setCode, Map.of("label", "Old value", "content", "old"));
 
         Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
         sheets.put("META_SET",
-                List.of(List.of(setCode, "Restored name", "", "from file", "false", "95", "VALUE")));
+                List.of(List.of(setCode, "RESTORED_NAME", "", "from file", "false", "95", "VALUE")));
         sheets.put("META_ITEM",
                 List.of(List.of(setCode, "NEW", "New value", "", "", "1", "true", "", "new", "", "")));
         JsonNode plan = preview("META", workbook(sheets));
@@ -121,7 +132,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         assertThat(skipped.get("skipped").asInt()).isEqualTo(1);
         JsonNode stored = api.get("/api/meta/sets").json().findValues("set").stream()
                 .filter(node -> setCode.equals(node.get("id").asString())).findFirst().orElseThrow();
-        assertThat(stored.get("name").asString()).isEqualTo("Restore me " + suffix);
+        assertThat(stored.get("name").asString()).isEqualTo("RESTORE_ME_" + suffix);
 
         // a full restore needs the complete dictionary, so it starts from a fresh export
         byte[] complete = api.getBytes("/api/definitions/export?scope=META");

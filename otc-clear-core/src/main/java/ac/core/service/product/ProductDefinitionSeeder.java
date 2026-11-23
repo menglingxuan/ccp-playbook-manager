@@ -44,10 +44,10 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     static final String MARKER_VALUE = "8";
 
     /** Name of the seeded tag dictionary, the only place the starter fields find their tags. */
-    static final String FIELD_TAG_NAME = "字段标签";
+    static final String FIELD_TAG_NAME = "FIELD_TAG";
 
     /** Name of the sample enumeration dictionary the starter value type references. */
-    static final String CONV_METHOD_SET_NAME = "Conversion Method";
+    static final String CONV_METHOD_SET_NAME = "CONV_METHOD";
 
     /** Label of each seed tag key, so a starter field can resolve the stored tag id. */
     static final Map<String, String> SEED_TAG_LABELS = Map.of(
@@ -285,7 +285,7 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         for (RequiredMeta.SetDef def : RequiredMeta.SETS) {
             if (metaRepository.set(tenantId, def.id()).isEmpty()) {
                 metaRepository.insertSet(tenantId, new MetaRepository.MetaSetRow(def.id(), def.name(), null,
-                        def.description(), true, 0, MetaSetType.VALUE.name()), time.nowUtc());
+                        def.description(), true, 0, MetaSetType.SYSTEM.name()), time.nowUtc());
                 log.info("Created required meta set {} for tenant {}", def.name(), tenantId);
             }
             int order = metaRepository.items(tenantId, def.id()).size();
@@ -678,8 +678,8 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
 
     private void seedMeta(String tenantId) {
         LocalDateTime now = time.nowUtc();
-        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.VALUE_TYPE_SET_ID, "值类型", null,
-                "字段取值的类型", true, 1, "VALUE"), now,
+        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.VALUE_TYPE_SET_ID, "$FIELD_VALUE_TYPE",
+                null, "系统集合：字段取值的类型，应用依赖，只读", true, 1, "SYSTEM"), now,
                 List.of(
                         item(RequiredMeta.TEXT_ID, "文本"),
                         item(RequiredMeta.INTEGER_ID, "整数"),
@@ -687,10 +687,9 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                         item(RequiredMeta.DATE_ID, "日期"),
                         item(RequiredMeta.TIME_ID, "时间"),
                         item(RequiredMeta.DATETIME_ID, "日期时间"),
-                        item(RequiredMeta.BOOLEAN_ID, "布尔"),
-                        itemWithSet(Ids.newId(), "Conversion Method（枚举引用）", CONV_METHOD_SET_NAME)));
-        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_ROLE_SET_ID, "角色类型", null,
-                "字段在交易块中的角色", true, 2, "VALUE"), now,
+                        item(RequiredMeta.BOOLEAN_ID, "布尔")));
+        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE",
+                null, "系统集合：字段在交易块中的角色，应用依赖，只读", true, 2, "SYSTEM"), now,
                 List.of(item(RequiredMeta.BUSINESS_ID, "业务字段"), item(RequiredMeta.MANAGED_ID, "管理字段")));
         // sample dictionaries the first seed created for the templates; they are ordinary data the user
         // may rename, extend or delete, so they must not be flagged as built in
@@ -706,23 +705,10 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                 item(Ids.newId(), "Modified Following"),
                 item(Ids.newId(), "Flowing"),
                 item(Ids.newId(), "Preceding")));
-        // the sample value type references the sample set, so the reference is written in a second pass
-        metaRepository.setByName(tenantId, CONV_METHOD_SET_NAME).ifPresent(set ->
-                metaRepository.items(tenantId, RequiredMeta.VALUE_TYPE_SET_ID).stream()
-                        .filter(item -> item.label().startsWith("Conversion Method"))
-                        .forEach(item -> metaRepository.updateItem(tenantId, RequiredMeta.VALUE_TYPE_SET_ID,
-                                item.id(), item.label(), item.nickName(), set.id(), item.sortOrder(),
-                                item.enabled(), item.remark(), item.content(), item.ruleType(),
-                                item.severity(), now)));
     }
 
     private MetaRepository.MetaItemRow item(String id, String label) {
         return new MetaRepository.MetaItemRow(null, id, label, null, null, 0, true, null, null, null, null);
-    }
-
-    private MetaRepository.MetaItemRow itemWithSet(String id, String label, String refSetName) {
-        return new MetaRepository.MetaItemRow(null, id, label, null, refSetName, 0, true, null, null, null,
-                null);
     }
 
     private void seedSet(String tenantId, MetaRepository.MetaSetRow set, LocalDateTime now,

@@ -298,38 +298,24 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(invalid.status()).as(invalid.body()).isEqualTo(400);
 
         // a plain value set has no severity, so the level is normalised away
-        String textValue = createMetaItem(seedSetId("VALUE_TYPE"),
+        String plainValues = createMetaSet(Map.of("name", "SEV_VALUES_"
+                + UUID.randomUUID().toString().substring(0, 6).toUpperCase(), "type", "VALUE"));
+        String textValue = createMetaItem(plainValues,
                 Map.of("label", "Sev Text", "content", "x", "severity", "ERROR"));
-        assertThat(itemOf(seedSetId("VALUE_TYPE"), textValue).get("severity").asString()).isEqualTo("WARN");
-        assertThat(api.delete("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + textValue)
-                .status()).isEqualTo(200);
+        assertThat(itemOf(plainValues, textValue).get("severity").asString()).isEqualTo("WARN");
+        assertThat(api.delete("/api/meta/sets/" + plainValues + "/items/" + textValue).status())
+                .isEqualTo(200);
+        api.delete("/api/meta/sets/" + plainValues);
     }
 
     @Test
-    void valueTypeReferencingASetCountsAsCovered() {
-        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        JsonNode base = createBaseProduct("MW", Map.of("name", "SEVBASE_" + suffix));
-        String baseId = base.get("id").asString();
-        addField(baseId, "testCaseId", "_TestCaseId", "TEXT", "MANAGED", true);
-        addField(baseId, "remarks", "_Remarks", "TEXT", "MANAGED", false);
-        addField(baseId, "tradeId", "Trade ID", "TEXT", "BUSINESS", true);
-        // CONV_METHOD is a value type that references the CONV_METHOD set, so it is already validated
-        addField(baseId, "convMethod", "Conv Method", "CONV_METHOD", "BUSINESS", false);
-
-        String product = "SEVBASE_" + suffix;
-        var created = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("name", product)));
-        assertThat(created.ok()).as(created.body()).isTrue();
-        String productId = created.json().get("id").asString();
-
-        String batchId = importCsv(productId, "enum_" + suffix, "_TestCaseId,_Remarks,Trade ID,Conv Method\n"
-                + "TC-1,,TD-1,Modified Following\n");
-        JsonNode result = api.get("/api/batches/" + batchId + "/validation").json();
-        assertThat(texts(result.get("unruledFields"))).doesNotContain("Conv Method");
-        JsonNode stat = fieldStat(result, "convMethod");
-        assertThat(stat.get("ruled").asBoolean()).isTrue();
-        assertThat(stat.get("implicit").asBoolean()).isTrue();
-        assertThat(stat.get("expression").asString()).isEqualTo("SET:Conversion Method");
+    void systemSetsHoldPlainValuesOnly() {
+        // the value types are a system set: read-only, no reference to another dictionary
+        for (JsonNode item : api.get("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items").json()) {
+            assertThat(item.get("refSetId").isNull()).as(item.get("label").asString()).isTrue();
+        }
+        assertThat(api.post("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items", api.toJson(Map.of(
+                "label", "Enum", "refSetId", seedSetId("CONV_METHOD")))).status()).isEqualTo(409);
     }
 
     @Test
@@ -398,7 +384,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
 
     private String createRuleSet() {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        return createMetaSet(Map.of("name", "Validation " + suffix, "type", "VALIDATION"));
+        return createMetaSet(Map.of("name", "VALIDATION_" + suffix, "type", "VALIDATION"));
     }
 
     private String createRule(String setCode, String label, String ruleType, String content) {

@@ -179,7 +179,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         List<String> caseIds = caseIds(batchId);
 
         // a VALUE set whose item content supplies the new value
-        String valueSetName = "CUR " + suffix.toUpperCase();
+        String valueSetName = "CUR_" + suffix.toUpperCase();
         Map<String, Object> set = new LinkedHashMap<>();
         set.put("name", valueSetName);
         set.put("type", "VALUE");
@@ -202,7 +202,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
         assertThat(caseDetail(caseIds.get(0)).get("values").get("notionalCurrency").asString()).isEqualTo("JPY");
 
         // a FORMULA set drives the formula of the same batch
-        String formulaSetName = "FML " + suffix.toUpperCase();
+        String formulaSetName = "FML_" + suffix.toUpperCase();
         Map<String, Object> formulaSetBody = new LinkedHashMap<>();
         formulaSetBody.put("name", formulaSetName);
         formulaSetBody.put("type", "FORMULA");
@@ -242,7 +242,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
     void formulaSetRejectsContentWithoutEquals() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         Map<String, Object> set = new LinkedHashMap<>();
-        set.put("name", "FMLBAD " + suffix.toUpperCase());
+        set.put("name", "FMLBAD_" + suffix.toUpperCase());
         set.put("type", "FORMULA");
         var createdSet = api.post("/api/meta/sets", api.toJson(set));
         assertThat(createdSet.ok()).as(createdSet.body()).isTrue();
@@ -258,7 +258,7 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
 
         // the set kind is editable: switching to VALUE accepts plain text
         Map<String, Object> patch = new LinkedHashMap<>();
-        patch.put("name", "FMLBAD " + suffix.toUpperCase());
+        patch.put("name", "FMLBAD_" + suffix.toUpperCase());
         patch.put("type", "VALUE");
         assertThat(api.patch("/api/meta/sets/" + setCode, api.toJson(patch)).ok()).isTrue();
         Map<String, Object> plain = new LinkedHashMap<>();

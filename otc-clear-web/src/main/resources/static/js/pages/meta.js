@@ -12,6 +12,9 @@ const state = {
 
 /** Display label of a meta set kind. */
 function kindLabel(type) {
+  if (type === 'SYSTEM') {
+    return t('meta.kind.system');
+  }
   if (type === 'FORMULA') {
     return t('meta.kind.formula');
   }
@@ -19,6 +22,11 @@ function kindLabel(type) {
     return t('meta.kind.tag');
   }
   return type === 'VALIDATION' ? t('meta.kind.validation') : t('meta.kind.value');
+}
+
+/** True when the current set is maintained by the application and therefore read-only. */
+function isSystemSet(entry) {
+  return Boolean(entry && entry.set.type === 'SYSTEM');
 }
 
 /** True when the current set holds field validation rules. */
@@ -46,14 +54,15 @@ function renderSetList() {
   host.innerHTML = state.sets
     .map(({ set }) => {
       const active = set.id === state.setId ? 'active' : '';
-      const kind = set.builtIn ? t('meta.builtIn') : t('meta.customSet');
-      const setKind = kindLabel(set.type);
+      const source = set.type === 'SYSTEM'
+        ? t('meta.kind.system')
+        : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
+      const setKind = kindLabel(set.kind || set.type);
       const alias = set.nickName ? ` · ${set.nickName}` : '';
       return `<div class="item ${active}" data-set="${ui.escapeHtml(set.id)}">
         <div class="item-id">${ui.escapeHtml(set.name)}</div>
-        <div class="item-sub">${ui.escapeHtml(alias)}${set.itemCount} · ${
-  ui.escapeHtml(setKind)}
-          · ${ui.escapeHtml(kind)}</div>
+        <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(source)} · ${
+  ui.escapeHtml(setKind)} · ${set.itemCount}</div>
       </div>`;
     })
     .join('');
@@ -68,9 +77,10 @@ function renderSetList() {
 
 function renderSetPanel() {
   const entry = currentSet();
-  ui.byId('btnEditSet').disabled = !entry;
-  ui.byId('btnDeleteSet').disabled = !entry || entry.set.builtIn;
-  ui.byId('btnNewItem').disabled = !entry;
+  const system = isSystemSet(entry);
+  ui.byId('btnEditSet').disabled = !entry || system;
+  ui.byId('btnDeleteSet').disabled = !entry || entry.set.builtIn || system;
+  ui.byId('btnNewItem').disabled = !entry || system;
   ui.byId('setPlaceholder').classList.toggle('hidden', Boolean(entry));
   ui.byId('setMeta').classList.toggle('hidden', !entry);
   ui.byId('setTableWrap').classList.toggle('hidden', !entry);
@@ -79,15 +89,16 @@ function renderSetPanel() {
     return;
   }
   const set = entry.set;
-  const setKind = kindLabel(set.type);
+  const setKind = kindLabel(set.kind || set.type);
   const setAlias = set.nickName ? ` · ${set.nickName}` : '';
+  const sourceLabel = system ? t('meta.systemReadOnly')
+    : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
   ui.byId('setTitle').textContent = `${set.name}${setAlias} · ${setKind}`;
+  ui.byId('setTitle').title = `ID: ${set.id}`;
   ui.byId('setMeta').innerHTML = `
     <div class="kv">
       <span class="k">${ui.escapeHtml(t('products.form.nickName'))}</span>
       <span class="v">${ui.escapeHtml(set.nickName || '—')}</span>
-      <span class="k">${ui.escapeHtml(t('meta.form.setId'))}</span>
-      <span class="v mono">${ui.escapeHtml(set.id)}</span>
       <span class="k">${ui.escapeHtml(t('common.description'))}</span>
       <span class="v">${ui.escapeHtml(set.description || '—')}</span>
       <span class="k">${ui.escapeHtml(t('meta.column.items'))}</span>
@@ -95,16 +106,16 @@ function renderSetPanel() {
       <span class="k">${ui.escapeHtml(t('meta.form.kind'))}</span>
       <span class="v">${ui.escapeHtml(setKind)}</span>
       <span class="k">${ui.escapeHtml(t('meta.column.type'))}</span>
-      <span class="v">${ui.escapeHtml(set.builtIn ? t('meta.builtIn') : t('meta.customSet'))}</span>
+      <span class="v">${ui.escapeHtml(sourceLabel)}</span>
     </div>`;
 
   const rows = entry.items
-    .map((item) => `
+    .map((item) => {
+      const fixed = item.readonly || system;
+      return `
       <tr data-item="${ui.escapeHtml(item.id)}">
         <td class="num">${item.sortOrder}</td>
-        <td class="mono">${ui.escapeHtml(item.id)}${
-  item.readonly ? ' <span class="chip muted" title="业务处理依赖该取值，不可编辑或删除">必须</span>' : ''}</td>
-        <td>${ui.escapeHtml(item.label)}</td>
+        <td title="ID: ${ui.escapeHtml(item.id)}">${ui.escapeHtml(item.label)}</td>
         <td>${item.nickName ? ui.escapeHtml(item.nickName) : '<span class="muted">—</span>'}</td>
         <td class="mono">${item.content ? ui.escapeHtml(item.content) : '<span class="muted">—</span>'}${
   set.type === 'VALIDATION' && item.content
@@ -122,11 +133,12 @@ function renderSetPanel() {
         <td>${ui.longTextCell(item.remark, 26)}</td>
         <td>
           <div class="row-actions">
-            ${item.readonly ? '' : ui.iconButton('edit', t('common.edit'), 'sm', 'data-act="edit"')}
-            ${item.readonly ? '' : ui.iconButton('trash', t('common.delete'), 'sm danger', 'data-act="delete"')}
+            ${fixed ? '' : ui.iconButton('edit', t('common.edit'), 'sm', 'data-act="edit"')}
+            ${fixed ? '' : ui.iconButton('trash', t('common.delete'), 'sm danger', 'data-act="delete"')}
           </div>
         </td>
-      </tr>`)
+      </tr>`;
+    })
     .join('');
   const body = ui.byId('itemRows');
   body.innerHTML = rows || `<tr><td class="empty" colspan="8">${ui.escapeHtml(t('common.none'))}</td></tr>`;
@@ -158,17 +170,56 @@ async function load() {
 
 function setOptions(excludeSetId) {
   return state.sets
-    .filter((entry) => entry.set.id !== excludeSetId)
+    // a system set never references another dictionary, and it cannot be referenced either
+    .filter((entry) => entry.set.id !== excludeSetId && entry.set.type !== 'SYSTEM')
     .map((entry) => `<option value="${ui.escapeHtml(entry.set.id)}">${ui.escapeHtml(
       `${entry.set.name}`)}</option>`)
     .join('');
+}
+
+const SET_NAME_PATTERN = /^[A-Za-z$][A-Za-z0-9_$]*$/;
+
+/** Reason a set name is not acceptable, or null when it is. */
+function setNameError(value) {
+  const text = (value || '').trim();
+  if (!text) {
+    return t('meta.toast.setNameRequired');
+  }
+  return text.length > 64 || !SET_NAME_PATTERN.test(text) ? t('meta.toast.setNameInvalid') : null;
+}
+
+/**
+ * Live validation of the set name field: highlights the hint and disables the save button while the
+ * value is empty or does not match the name rule.
+ *
+ * @param root dialog root
+ * @param inputSelector name input
+ * @param hintSelector hint element below the input
+ * @param saveSelector save button
+ * @returns function telling whether the current value can be saved
+ */
+function bindSetNameInput(root, inputSelector, hintSelector, saveSelector) {
+  const input = root.querySelector(inputSelector);
+  const hint = root.querySelector(hintSelector);
+  const save = root.querySelector(saveSelector);
+  const check = () => {
+    const error = setNameError(input.value);
+    hint.classList.toggle('error', Boolean(error));
+    hint.textContent = error || t('meta.form.setNameHint');
+    save.disabled = Boolean(error);
+    return !error;
+  };
+  input.addEventListener('input', check);
+  check();
+  return check;
 }
 
 function openSetEditor() {
   const modal = ui.openModal(t('meta.btn.newSet'), `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
-        <input id="msName" type="text" placeholder="Conversion Method"></div>
+        <input id="msName" type="text" placeholder="VALUE_TYPE" maxlength="64" autocomplete="off">
+        <div class="hint" id="msNameHint">${ui.escapeHtml(t('meta.form.setNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
         <input id="msNick" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
@@ -183,8 +234,12 @@ function openSetEditor() {
       <input id="msDesc" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>`,
   `<button class="tool-btn" id="msCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="msSave">${ui.escapeHtml(t('common.add'))}</button>`);
+  const checkName = bindSetNameInput(modal.root, '#msName', '#msNameHint', '#msSave');
   modal.root.querySelector('#msCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#msSave').addEventListener('click', async () => {
+    if (!checkName()) {
+      return;
+    }
     try {
       const created = await api.post('/api/meta/sets', {
         name: modal.root.querySelector('#msName').value.trim(),
@@ -211,7 +266,8 @@ function openSetMetaEditor() {
   const modal = ui.openModal(`${t('meta.btn.editSet')} · ${set.name}`, `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
-        <input id="esName" type="text" value="${ui.escapeHtml(set.name)}"></div>
+        <input id="esName" type="text" value="${ui.escapeHtml(set.name)}" maxlength="64" autocomplete="off">
+        <div class="hint" id="esNameHint">${ui.escapeHtml(t('meta.form.setNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
         <input id="esNick" type="text" value="${ui.escapeHtml(set.nickName || '')}" placeholder="${
   ui.escapeHtml(t('products.form.optionalHint'))}"></div>
@@ -235,8 +291,12 @@ function openSetMetaEditor() {
       <input id="esDesc" type="text" value="${ui.escapeHtml(set.description || '')}"></div>`,
   `<button class="tool-btn" id="esCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="esSave">${ui.escapeHtml(t('common.save'))}</button>`);
+  const checkName = bindSetNameInput(modal.root, '#esName', '#esNameHint', '#esSave');
   modal.root.querySelector('#esCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#esSave').addEventListener('click', async () => {
+    if (!checkName()) {
+      return;
+    }
     try {
       await api.patch(`/api/meta/sets/${encodeURIComponent(set.id)}`, {
         name: modal.root.querySelector('#esName').value.trim(),

@@ -58,13 +58,13 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
 
         var conventionField = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
                 "header", "Business Day Convention",
-                "valueTypeId", valueType("CONV_METHOD"),
+                "valueTypeId", valueType("TEXT"),
                 "roleId", role("BUSINESS"),
                 "required", false,
                 "sortOrder", 2)));
         assertThat(conventionField.ok()).as(conventionField.body()).isTrue();
         String conventionFieldId = conventionField.json().get("id").asString();
-        assertThat(conventionField.json().get("valueTypeLabel").asString()).contains("Conversion Method");
+        assertThat(conventionField.json().get("valueTypeLabel").asString()).contains("文本");
 
         String productCode = "BWOIS_" + suffix;
         var product = api.post("/api/catalog/base-products/" + baseId + "/products",
@@ -163,50 +163,6 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         String taskId = importResponse.json().get("taskId").asString();
         assertThat(api.delete("/api/tasks/" + taskId).ok()).isTrue();
         assertThat(api.delete("/api/catalog/products/" + productId).ok()).isTrue();
-    }
-
-    @Test
-    void valueTypeReferencingMetaSetValidatesImportedValues() {
-        String suffix = suffix();
-        JsonNode created = createBaseProduct("CFETS", Map.of("name", "CCSBSW CFETS " + suffix));
-        String baseId = created.get("id").asString();
-
-        assertThat(api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", "Trade Ref", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true)))
-                .ok()).isTrue();
-        assertThat(api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", "BDC", "valueTypeId", valueType("CONV_METHOD"), "roleId", role("BUSINESS"), "required", false)))
-                .ok()).isTrue();
-
-        var product = api.post("/api/catalog/base-products/" + baseId + "/products",
-                api.toJson(Map.of("name", "enum product " + suffix)));
-        assertThat(product.ok()).as(product.body()).isTrue();
-        String productCode = product.json().get("id").asString();
-
-        String invalidCsv = "Trade Ref,BDC\nREF-" + suffix + ",Following\n";
-        var invalidUpload = api.upload("/api/uploads", "enum_bad_" + suffix + ".csv",
-                invalidCsv.getBytes(StandardCharsets.UTF_8));
-        var invalidPreview = api.post("/api/uploads/"
-                + invalidUpload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
-        assertThat(invalidPreview.ok()).as(invalidPreview.body()).isTrue();
-        JsonNode invalidRow = invalidPreview.json().get("preview").get("sampleRows").get(0);
-        assertThat(invalidRow.get("valid").asBoolean()).isFalse();
-        assertThat(invalidPreview.body()).contains("Modified Following");
-
-        String validCsv = "Trade Ref,BDC\nREF-" + suffix + ",modified following\n";
-        var validUpload = api.upload("/api/uploads", "enum_ok_" + suffix + ".csv",
-                validCsv.getBytes(StandardCharsets.UTF_8));
-        var validPreview = api.post("/api/uploads/"
-                + validUpload.json().get("uploadId").asString() + "/preview",
-                api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
-        assertThat(validPreview.ok()).as(validPreview.body()).isTrue();
-        assertThat(validPreview.json().get("preview").get("sampleRows").get(0).get("valid").asBoolean())
-                .isTrue();
-
-        var deleted = api.delete("/api/catalog/products/" + product.json().get("id").asString());
-        assertThat(deleted.ok()).as(deleted.body()).isTrue();
-        assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
     }
 
     @Test
@@ -336,7 +292,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
     @Test
     void newMetaEntriesAreAppendedAndEnabledByDefault() {
         String suffix = suffix();
-        String setName = "No order " + suffix;
+        String setName = "NO_ORDER_" + suffix;
         JsonNode set = api.post("/api/meta/sets",
                 api.toJson(Map.of("name", setName, "description", "appended set"))).json();
         String setCode = set.get("id").asString();
@@ -364,7 +320,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
     @Test
     void metaItemOrderMustBeUnique() {
         String suffix = suffix();
-        String setCode = createMetaSet(Map.of("name", "Order set " + suffix));
+        String setCode = createMetaSet(Map.of("name", "ORDER_SET_" + suffix));
         String firstCode = createMetaItem(setCode, Map.of("label", "A", "sortOrder", 1));
 
         var clash = api.post("/api/meta/sets/" + setCode + "/items",
@@ -407,20 +363,19 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         assertThat(api.delete("/api/meta/sets/" + seedSetId("FIELD_ROLE") + "/items/" + role("BUSINESS"))
                 .status()).isEqualTo(409);
 
-        String setCode = createMetaSet(Map.of("name", "测试枚举 " + suffix, "sortOrder", 9));
+        String setCode = createMetaSet(Map.of("name", "TEST_ENUM_" + suffix, "sortOrder", 9));
         String optionCode = createMetaItem(setCode, Map.of("label", "选项 A", "sortOrder", 1));
 
-        String valueTypeCode = createMetaItem(seedSetId("VALUE_TYPE"), Map.of("label", "引用枚举 " + suffix,
-                "refSetId", setCode, "sortOrder", 20));
-
-        var options = api.get("/api/meta/options");
-        assertThat(options.ok()).isTrue();
-        assertThat(options.body()).contains(valueTypeCode);
+        // a system set holds plain values only: no new value, no reference to another dictionary
+        assertThat(api.post("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items", api.toJson(Map.of(
+                "label", "引用枚举 " + suffix, "refSetId", setCode, "sortOrder", 20))).status())
+                .isEqualTo(409);
+        assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(Map.of(
+                "label", "引用系统集合", "refSetId", seedSetId("VALUE_TYPE"), "sortOrder", 2))).status())
+                .isEqualTo(400);
 
         assertThat(optionCode).isNotBlank();
-        assertThat(api.delete("/api/meta/sets/" + setCode).status()).isEqualTo(409);
-        assertThat(api.delete("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueTypeCode).ok())
-                .isTrue();
+        // nothing points at the set any more, so the whole dictionary can go
         assertThat(api.delete("/api/meta/sets/" + setCode).ok()).isTrue();
     }
 

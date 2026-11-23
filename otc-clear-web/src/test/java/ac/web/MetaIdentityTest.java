@@ -23,7 +23,7 @@ class MetaIdentityTest extends AbstractIntegrationTest {
 
         Map<String, Object> setPayload = new LinkedHashMap<>();
         setPayload.put("code", "MY_OWN_CODE");
-        setPayload.put("name", "Identity set " + suffix);
+        setPayload.put("name", "IDENTITY_SET_" + suffix);
         JsonNode set = api.post("/api/meta/sets", api.toJson(setPayload)).json();
         String setId = set.get("id").asString();
         assertThat(setId).matches(GENERATED).isNotEqualTo("MY_OWN_CODE");
@@ -52,18 +52,18 @@ class MetaIdentityTest extends AbstractIntegrationTest {
     void setNamesAndNicknamesAreUniquePerTenant() {
         String suffix = suffix();
         String nickname = "id-set-" + suffix;
-        String setCode = createMetaSet(Map.of("name", "Identity " + suffix, "nickName", nickname));
+        String setCode = createMetaSet(Map.of("name", "IDENTITY_" + suffix, "nickName", nickname));
 
-        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "Identity " + suffix))).status())
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "IDENTITY_" + suffix))).status())
                 .isEqualTo(409);
-        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "Other " + suffix,
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "OTHER_" + suffix,
                 "nickName", nickname))).status()).isEqualTo(409);
         // the comparison ignores the case so the alias stays readable in any spelling
-        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "Another " + suffix,
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "ANOTHER_" + suffix,
                 "nickName", nickname.toUpperCase(java.util.Locale.ROOT)))).status()).isEqualTo(409);
 
         // a blank nickname is stored as absent, so many sets may leave it empty
-        String plain = createMetaSet(Map.of("name", "Plain " + suffix));
+        String plain = createMetaSet(Map.of("name", "PLAIN_" + suffix));
         assertThat(api.get("/api/meta/sets").json().findValues("set").stream()
                 .filter(node -> plain.equals(node.get("id").asString())).findFirst().orElseThrow()
                 .get("nickName").isNull()).isTrue();
@@ -73,9 +73,35 @@ class MetaIdentityTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void setNameMustLookLikeAnIdentifier() {
+        String suffix = suffix();
+        // letters, digits, '_' and '$' are allowed; the value is stored exactly as written
+        String dollarName = "$set_" + suffix;
+        JsonNode created = api.post("/api/meta/sets", api.toJson(Map.of("name", dollarName))).json();
+        assertThat(created.get("name").asString()).isEqualTo(dollarName);
+
+        for (String bad : java.util.List.of("has space", "has-dash", "中文集合", "1leading", "trailing!")) {
+            assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", bad))).status())
+                    .as(bad).isEqualTo(400);
+        }
+
+        // 64 characters pass, 65 do not
+        String longest = "A" + "b".repeat(63);
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", longest))).ok()).isTrue();
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", longest + "c"))).status())
+                .isEqualTo(400);
+
+        // updates obey the same rule
+        assertThat(api.patch("/api/meta/sets/" + created.get("id").asString(),
+                api.toJson(Map.of("name", "not valid"))).status()).isEqualTo(400);
+
+        assertThat(api.delete("/api/meta/sets/" + created.get("id").asString()).ok()).isTrue();
+    }
+
+    @Test
     void itemLabelsAndNicknamesAreUniqueInsideOneSet() {
         String suffix = suffix();
-        String setCode = createMetaSet(Map.of("name", "Identity items " + suffix));
+        String setCode = createMetaSet(Map.of("name", "IDENTITY_ITEMS_" + suffix));
 
         createMetaItem(setCode, Map.of("label", "First " + suffix, "nickName", "first-" + suffix));
         assertThat(api.post("/api/meta/sets/" + setCode + "/items", api.toJson(Map.of(
@@ -84,7 +110,7 @@ class MetaIdentityTest extends AbstractIntegrationTest {
                 "label", "Second " + suffix, "nickName", "first-" + suffix))).status()).isEqualTo(409);
 
         // the same label is free again in another set
-        String otherSet = createMetaSet(Map.of("name", "Identity items other " + suffix));
+        String otherSet = createMetaSet(Map.of("name", "IDENTITY_ITEMS_OTHER_" + suffix));
         createMetaItem(otherSet, Map.of("label", "First " + suffix, "nickName", "first-" + suffix));
 
         assertThat(api.delete("/api/meta/sets/" + otherSet).ok()).isTrue();

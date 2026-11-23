@@ -97,6 +97,13 @@ const KEY_HELP = [
   ['Esc', '关闭面板 / 清空筛选'],
 ];
 
+const CLICK_HELP = [
+  ['悬停批次方块', '查看批次详情预览'],
+  ['单击批次方块', '加载该批次到控制台'],
+  ['单击批次列表项', '查看批次详情（浮动卡片）'],
+  ['双击批次列表项', '加载该批次到控制台'],
+];
+
 function escapeHtml(value) {
   return ui.escapeHtml(value);
 }
@@ -316,7 +323,8 @@ function renderDock() {
     const active = batch.id === state.cases.batchId;
     const label = `${batch.productName || '—'} · ${batch.createdAt}`
       + (batch.tags && batch.tags.length ? ` · ${batch.tags.join(', ')}` : '')
-      + (batch.note ? ` · ${batch.note}` : '');
+      + (batch.note ? ` · ${batch.note}` : '')
+      + '（悬停预览 · 单击加载）';
     const { month, day } = shortLabel(batch);
     const marks = [];
     if (batch.favorite) {
@@ -343,7 +351,22 @@ function renderDock() {
             aria-label="切换停靠侧">⇄</button>
     <button class="bd-btn" id="dockRefresh" title="刷新批次数据" aria-label="刷新">↻</button>`;
   dock.querySelectorAll('button[data-batch]').forEach((button) => {
-    button.addEventListener('click', () => selectBatch(button.dataset.batch));
+    // hovering previews the batch, a single click loads it
+    button.addEventListener('mouseenter', () => {
+      cancelQuickDetailHide();
+      window.clearTimeout(quickDetail.showTimer);
+      quickDetail.showTimer = window.setTimeout(() => {
+        const batch = findBatch(button.dataset.batch);
+        if (batch) {
+          showQuickDetail(button, batch, 'hover');
+        }
+      }, 200);
+    });
+    button.addEventListener('mouseleave', () => {
+      window.clearTimeout(quickDetail.showTimer);
+      scheduleQuickDetailHide();
+    });
+    button.addEventListener('click', () => loadBatch(button.dataset.batch));
   });
   ui.byId('dockToggle').addEventListener('click', () => togglePanel());
   ui.byId('dockFavorites').addEventListener('click', () => toggleFavorites());
@@ -465,7 +488,7 @@ function batchItemHtml(batch) {
     <div class="bp-item${active ? ' active' : ''}" data-batch="${escapeHtml(batch.id)}">
       <div class="bp-item-head">
         <button class="bp-open" data-open="${escapeHtml(batch.id)}"
-                title="加载该批次的用例与字段（源文件 ${escapeHtml(batch.sourceFilename)}）">${escapeHtml(batch.name || batch.sourceFilename)}</button>
+                title="单击查看批次详情 · 双击加载该批次（源文件 ${escapeHtml(batch.sourceFilename)}）">${escapeHtml(batch.name || batch.sourceFilename)}</button>
         <span class="bp-kind">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind)}</span>
         <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductName || batch.productName || '—')}</span>
         <div class="bp-actions">
@@ -596,6 +619,7 @@ function renderPanel() {
     <div class="bp-chips">${activeFilterChips().map((chip) => `
       <span class="bp-chip" data-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('')}
     </div>
+    <div class="bp-hint">单击查看批次详情 · 双击加载批次</div>
     <div class="bp-list" id="bpList">${rows || '<div class="bp-empty">没有匹配的批次</div>'}</div>
     <div class="bp-foot">
       <div class="pagination" id="bpPager"></div>
@@ -630,13 +654,31 @@ function renderPanel() {
 }
 
 function bindBatchRows(root) {
-  root.querySelectorAll('[data-open]').forEach((node) => {
+  // a single click previews the batch, a double click (or Enter on the name) loads it
+  root.querySelectorAll('.bp-item[data-batch]').forEach((node) => {
+    const ignore = (event) => event.target.closest('.bp-actions') || event.target.closest('.bp-tag');
     node.addEventListener('click', (event) => {
-      if (event.metaKey || event.ctrlKey) {
+      if (ignore(event)) {
         return;
       }
-      event.preventDefault();
-      selectBatch(node.dataset.open);
+      const batch = findBatch(node.dataset.batch);
+      if (batch) {
+        showQuickDetail(node, batch);
+      }
+    });
+    node.addEventListener('dblclick', (event) => {
+      if (ignore(event)) {
+        return;
+      }
+      loadBatch(node.dataset.batch);
+    });
+  });
+  root.querySelectorAll('[data-open]').forEach((node) => {
+    node.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        loadBatch(node.dataset.open);
+      }
     });
   });
   root.querySelectorAll('[data-favorite]').forEach((node) => {
@@ -659,6 +701,135 @@ function bindBatchRows(root) {
 function findBatch(batchId) {
   return state.panel.dock.find((item) => item.id === batchId)
     || state.panel.items.find((item) => item.id === batchId);
+}
+
+// ------------------------------------------------------------------ batch quick detail
+
+const quickDetail = { node: null, batchId: null, anchor: null, mode: 'click', showTimer: 0, hideTimer: 0 };
+
+function quickDetailRow(label, value) {
+  return value ? `<div class="bq-row"><span class="bq-k">${escapeHtml(label)}</span>
+    <span class="bq-v">${value}</span></div>` : '';
+}
+
+/**
+ * Shows the floating detail card of a batch next to the list entry it belongs to.
+ *
+ * @param anchor element the card is placed beside
+ * @param batch  batch row from the list API
+ * @param mode   "hover" for the dock squares (preview while hovering, click loads) or "click"
+ *               for the batch list (single click previews, double click loads)
+ */
+function showQuickDetail(anchor, batch, mode = 'click') {
+  hideQuickDetail();
+  const hover = mode === 'hover';
+  const card = document.createElement('div');
+  card.className = 'batch-qd';
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-label', '批次详情');
+  const tags = (batch.tags || []).map((tag) => `<span class="bp-tag">${escapeHtml(tag)}</span>`).join('');
+  card.innerHTML = `
+    <div class="bq-name" title="${escapeHtml(batch.sourceFilename || '')}">${
+  escapeHtml(batch.name || batch.sourceFilename || batch.id)}</div>
+    <div class="bq-time mono">${escapeHtml(batch.createdAt || '')}</div>
+    <div class="bq-badges">
+      ${ui.statusTag(batch.status)}
+      <span class="dh-chip">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind || '—')}</span>
+      ${batch.productName ? `<span class="dh-chip">${escapeHtml(batch.productName)}</span>` : ''}
+      <span class="dh-chip">${batch.totalRows} 行${
+  batch.invalidRows ? ` · ${batch.invalidRows} 无效` : ''}</span>
+    </div>
+    <div class="bq-kv">
+      ${quickDetailRow('源文件', escapeHtml(batch.sourceFilename || ''))}
+      ${quickDetailRow('Sheet', batch.sheetName ? escapeHtml(batch.sheetName) : '')}
+      ${quickDetailRow('基产品', batch.baseProductName ? escapeHtml(batch.baseProductName) : '')}
+      ${quickDetailRow('备注', batch.note ? escapeHtml(batch.note) : '')}
+      ${quickDetailRow('标签', tags)}
+    </div>
+    <div class="bq-actions">
+      <button class="tool-btn small primary" id="bqLoad"
+              title="加载该批次的用例与字段（${hover ? '单击方块' : '双击列表项'}同效）">加载该批次</button>
+      <a class="tool-btn small" href="/batches/${encodeURIComponent(batch.id)}"
+         title="进入批次详情页">批次详情</a>
+    </div>
+    <div class="bq-hint">${hover ? '悬停预览 · 单击加载该批次' : '单击查看批次详情 · 双击加载批次'}</div>`;
+  document.body.appendChild(card);
+  positionQuickDetail(card, anchor);
+  card.querySelector('#bqLoad').addEventListener('click', () => loadBatch(batch.id));
+  if (hover) {
+    // the pointer has to travel from the square to the card, so keep it while hovering the card
+    card.addEventListener('mouseenter', () => cancelQuickDetailHide());
+    card.addEventListener('mouseleave', () => scheduleQuickDetailHide());
+  }
+  quickDetail.node = card;
+  quickDetail.batchId = batch.id;
+  quickDetail.anchor = anchor;
+  quickDetail.mode = mode;
+}
+
+function cancelQuickDetailHide() {
+  window.clearTimeout(quickDetail.hideTimer);
+  quickDetail.hideTimer = 0;
+}
+
+function scheduleQuickDetailHide() {
+  cancelQuickDetailHide();
+  quickDetail.hideTimer = window.setTimeout(() => hideQuickDetail(), 180);
+}
+
+/** Places the card beside its anchor, flipped to the other side when it would leave the viewport. */
+function positionQuickDetail(card, anchor) {
+  const rect = anchor.getBoundingClientRect();
+  const gap = 10;
+  const width = card.offsetWidth;
+  const height = card.offsetHeight;
+  let left = state.panel.side === 'left' ? rect.right + gap : rect.left - width - gap;
+  if (left < 8 || left + width > window.innerWidth - 8) {
+    left = rect.right + gap;
+  }
+  left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - width - 8));
+  const top = Math.min(Math.max(8, rect.top), Math.max(8, window.innerHeight - height - 8));
+  card.style.left = `${Math.round(left)}px`;
+  card.style.top = `${Math.round(top)}px`;
+}
+
+/** Closes the card; returns true when there was one. */
+function hideQuickDetail() {
+  cancelQuickDetailHide();
+  window.clearTimeout(quickDetail.showTimer);
+  quickDetail.showTimer = 0;
+  if (!quickDetail.node) {
+    return false;
+  }
+  quickDetail.node.remove();
+  quickDetail.node = null;
+  quickDetail.batchId = null;
+  quickDetail.anchor = null;
+  quickDetail.mode = 'click';
+  return true;
+}
+
+/** Loads a batch into the console: the explicit action behind the double click. */
+function loadBatch(batchId) {
+  hideQuickDetail();
+  selectBatch(batchId);
+}
+
+function bindQuickDetailDismiss() {
+  document.addEventListener('pointerdown', (event) => {
+    if (!quickDetail.node) {
+      return;
+    }
+    if (quickDetail.node.contains(event.target)) {
+      return;
+    }
+    if (quickDetail.anchor && quickDetail.anchor.contains(event.target)) {
+      return;
+    }
+    hideQuickDetail();
+  }, true);
+  document.addEventListener('scroll', () => hideQuickDetail(), true);
+  window.addEventListener('resize', () => hideQuickDetail());
 }
 
 /** Toggles the favorite flag of one batch. */
@@ -876,6 +1047,7 @@ function renderFavorites() {
         <button class="bp-icon" id="favClose" title="关闭（Esc）" aria-label="关闭">✕</button>
       </span>
     </div>
+    <div class="bp-hint">单击查看批次详情 · 双击加载批次</div>
     <div class="bp-list">${favorites.map(batchItemHtml).join('')
       || '<div class="bp-empty">还没有收藏的批次：在列表里点 ★</div>'}</div>`;
   ui.byId('favClose').addEventListener('click', () => toggleFavorites(false));
@@ -928,7 +1100,7 @@ function renderSidebar() {
       </button>`;
   });
   ui.setHtml('caseList', rows.join('') || `<div class="cs-empty">${
-    cases.batchId ? '没有匹配的用例' : '从上方 dock 或批次面板选择一个批次'}</div>`);
+    cases.batchId ? '没有匹配的用例' : '在上方 dock 或批次管理里单击查看详情、双击加载批次'}</div>`);
   ui.byId('caseList').querySelectorAll('button[data-case]').forEach((button) => {
     button.addEventListener('click', () => selectCase(button.dataset.case));
   });
@@ -1005,6 +1177,7 @@ async function selectBatch(batchId, options = {}) {
   if (!batchId) {
     return;
   }
+  hideQuickDetail();
   state.cases.batchId = batchId;
   state.cases.page = 1;
   state.cases.items = [];
@@ -1387,6 +1560,10 @@ function showHelp() {
     <div class="help-grid">
       ${KEY_HELP.map(([key, label]) => `<div class="help-row"><kbd>${escapeHtml(key)}</kbd><span>${escapeHtml(label)}</span></div>`).join('')}
     </div>
+    <div class="help-section">批次列表</div>
+    <div class="help-grid">
+      ${CLICK_HELP.map(([key, label]) => `<div class="help-row"><kbd>${escapeHtml(key)}</kbd><span>${escapeHtml(label)}</span></div>`).join('')}
+    </div>
     <div class="help-section">搜索限定词</div>
     <div class="help-grid">
       <div class="help-row"><kbd>tag:x</kbd><span>按批次标签</span></div>
@@ -1404,6 +1581,9 @@ function bindKeys() {
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select'
       || event.target.isContentEditable;
     if (event.key === 'Escape') {
+      if (hideQuickDetail()) {
+        return;
+      }
       if (state.panel.open) {
         togglePanel(false);
       } else if (state.panel.favoritesOpen) {
@@ -1495,6 +1675,7 @@ async function init() {
   ui.byId('consoleHelpBtn').addEventListener('click', showHelp);
   bindSidebar();
   bindKeys();
+  bindQuickDetailDismiss();
 
   await loadFacets();
   await loadDock();

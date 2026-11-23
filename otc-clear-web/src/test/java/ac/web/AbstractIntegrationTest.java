@@ -94,7 +94,7 @@ public abstract class AbstractIntegrationTest {
         }
         for (JsonNode entry : api.get("/api/meta/sets").json()) {
             JsonNode set = entry.get("set");
-            if ("CONV_METHOD".equals(key) && "Conversion Method".equals(set.get("name").asString())) {
+            if ("CONV_METHOD".equals(key) && "CONV_METHOD".equals(set.get("name").asString())) {
                 return set.get("id").asString();
             }
         }
@@ -120,16 +120,10 @@ public abstract class AbstractIntegrationTest {
     /** Id of a value type by its seed key, e.g. {@code TEXT}. */
     protected String valueType(String key) {
         String fixed = SEED_ITEM_IDS.get(key);
-        if (fixed != null) {
-            return fixed;
+        if (fixed == null) {
+            throw new IllegalStateException("Value type " + key + " is not a seeded value type");
         }
-        // the sample enumeration type carries no fixed id, it is the only value type with a reference
-        for (JsonNode item : api.get("/api/meta/sets/" + RequiredMeta.VALUE_TYPE_SET_ID + "/items").json()) {
-            if (item.get("refSetId") != null && !item.get("refSetId").isNull()) {
-                return item.get("id").asString();
-            }
-        }
-        throw new IllegalStateException("Value type " + key + " not found");
+        return fixed;
     }
 
     /** Display name of a seeded base product, given the key the fixtures use. */
