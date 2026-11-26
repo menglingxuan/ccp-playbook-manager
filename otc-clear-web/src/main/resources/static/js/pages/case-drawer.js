@@ -1,5 +1,6 @@
 import { get, patch } from '../api.js';
 import * as ui from '../ui.js';
+import { parseScopedQuery, QUERY_HELP } from '../query.js';
 
 const ADV_MODES = [
   ['KEEP', '不修改'],
@@ -46,9 +47,11 @@ async function setItemText(setId, itemId) {
  *
  * @param {string[]} ids case ids of the current page, used for previous/next navigation
  * @param {number} startIndex index of the case to open
- * @param {{onChanged?: Function}} options callback after an edit
+ * @param {{onChanged?: Function, readOnly?: boolean}} options callback after an edit; readOnly hides
+ *        the edit action so the drawer only browses the values
  */
 export async function openCaseDrawer(ids, startIndex, options = {}) {
+  const readOnly = options.readOnly === true;
   const host = ui.byId('drawerHost') || document.body;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
@@ -62,12 +65,14 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         <div class="row-actions">
           <button class="tool-btn small" id="drawerPrev">‹ 上一条</button>
           <button class="tool-btn small" id="drawerNext">下一条 ›</button>
-          <button class="tool-btn small" id="drawerEdit">编辑</button>
+          ${readOnly ? '' : '<button class="tool-btn small" id="drawerEdit">编辑</button>'}
           <button class="modal-close" id="drawerClose" aria-label="关闭">×</button>
         </div>
       </div>
       <div class="drawer-tools">
-        <input type="search" id="fieldSearch" placeholder="搜索字段名 / 值…" style="flex:1 1 180px">
+        <input type="search" id="fieldSearch" placeholder="搜索字段名 / 值 / 公式…（支持标签语法）"
+               title="支持 field:/value:/formula: 三级标签语法，点右侧「语法」查看" style="flex:1 1 180px">
+        <button class="tool-btn small" id="fieldSearchHelp" title="筛选语法">语法</button>
         <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
           <input type="checkbox" id="onlyFormula"> 仅公式
         </label>
@@ -94,10 +99,43 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   });
 
   const filters = () => ({
-    text: (backdrop.querySelector('#fieldSearch').value || '').toLowerCase(),
+    text: (backdrop.querySelector('#fieldSearch').value || '').trim(),
     onlyFormula: backdrop.querySelector('#onlyFormula').checked,
     onlyEmpty: backdrop.querySelector('#onlyEmpty').checked,
   });
+
+  /** First level of the search syntax: the three things a field row carries. */
+  const searchScopes = {
+    field: (row) => [row.header, row.fieldKey],
+    value: (row) => [row.value],
+    formula: (row) => [row.formula || ''],
+  };
+  const searchAll = (row) => [
+    ...searchScopes.field(row), ...searchScopes.value(row), ...searchScopes.formula(row),
+  ];
+
+  /** Shows the syntax of the search box; the levels two and three are the shared operators. */
+  const showSyntaxHelp = () => {
+    ui.openModal('字段筛选语法', `
+      <p class="muted">空格分隔多个条件即「同时满足」，条件前加 <code>!</code> 或
+        <code>not:</code> 表示取反，含空格的值用双引号。一级标签限定范围，二 / 三级是运算符与取值。</p>
+      <table class="help-table"><tbody>
+        <tr><td colspan="2" class="help-group">一级标签：限定搜索范围</td></tr>
+        <tr><td><code>—</code></td><td>字段名 / 内部键 / 值 / 公式</td></tr>
+        <tr><td><code>field:</code></td><td>字段名与内部键</td></tr>
+        <tr><td><code>value:</code></td><td>单元格值</td></tr>
+        <tr><td><code>formula:</code></td><td>公式</td></tr>
+        <tr><td colspan="2" class="help-group">二 / 三级标签：运算符与取值</td></tr>
+        ${QUERY_HELP.map(([syntax, description]) => `<tr><td><code>${ui.escapeHtml(syntax)}</code></td>
+          <td>${ui.escapeHtml(description)}</td></tr>`).join('')}
+        <tr><td colspan="2" class="help-group">示例</td></tr>
+        <tr><td><code>field:startswith:Trade</code></td><td>字段名以 Trade 开头</td></tr>
+        <tr><td><code>value:&gt;1000</code></td><td>值大于 1000</td></tr>
+        <tr><td><code>formula:empty:</code></td><td>没有公式</td></tr>
+        <tr><td><code>!value:blank:</code></td><td>值不为空</td></tr>
+      </tbody></table>`);
+  };
+  backdrop.querySelector('#fieldSearchHelp').addEventListener('click', showSyntaxHelp);
 
   function renderRows() {
     const body = backdrop.querySelector('#drawerBody');
@@ -106,6 +144,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       return;
     }
     const current = filters();
+    const matchesQuery = parseScopedQuery(current.text, searchScopes, searchAll);
     const sections = view.sections.map((section) => {
       const visible = section.rows.filter((row) => {
         if (current.onlyFormula && !row.formula) {
@@ -114,13 +153,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         if (current.onlyEmpty && row.value !== '') {
           return false;
         }
-        if (current.text) {
-          const haystack = `${row.header} ${row.fieldKey} ${row.value}`.toLowerCase();
-          if (!haystack.includes(current.text)) {
-            return false;
-          }
-        }
-        return true;
+        return matchesQuery(row);
       });
       if (!visible.length) {
         return '';
@@ -159,7 +192,10 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       view = loaded;
       detail = null;
       editing = false;
-      backdrop.querySelector('#drawerEdit').textContent = '编辑';
+      const editButton = backdrop.querySelector('#drawerEdit');
+      if (editButton) {
+        editButton.textContent = '编辑';
+      }
       renderHeader();
       renderRows();
     } catch (error) {
@@ -202,7 +238,10 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     });
     body.querySelector('#cancelEditBtn').addEventListener('click', () => {
       editing = false;
-      backdrop.querySelector('#drawerEdit').textContent = '编辑';
+      const editButton = backdrop.querySelector('#drawerEdit');
+      if (editButton) {
+        editButton.textContent = '编辑';
+      }
       renderRows();
     });
     const saveButton = body.querySelector('#saveCaseBtn');
@@ -436,14 +475,17 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     }
   }
 
-  backdrop.querySelector('#drawerEdit').addEventListener('click', async () => {
+  backdrop.querySelector('#drawerEdit')?.addEventListener('click', async () => {
     if (editing) {
       return;
     }
     try {
       detail = await get(`/api/cases/${encodeURIComponent(ids[index])}`);
       editing = true;
-      backdrop.querySelector('#drawerEdit').textContent = '编辑中';
+      const editButton = backdrop.querySelector('#drawerEdit');
+      if (editButton) {
+        editButton.textContent = '编辑中';
+      }
       renderEditor();
     } catch (error) {
       ui.showError(error);

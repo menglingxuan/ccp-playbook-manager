@@ -26,7 +26,7 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * Backup and restore of the definition catalogue.
  *
- * <p>The same endpoints serve both scopes: {@code PRODUCT} exports the platforms, base products,
+ * <p>The same endpoints serve both scopes: {@code PRODUCT} exports the product groups, base products,
  * derived products and their fields, {@code META} exports the meta sets and their values.
  */
 @RestController

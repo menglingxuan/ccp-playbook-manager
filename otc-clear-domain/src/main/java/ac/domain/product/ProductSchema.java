@@ -14,14 +14,16 @@ import java.util.Set;
 /**
  * Resolved product schema: ordered fields plus lookup helpers.
  *
- * @param id          product id, the identity of the definition inside the tenant
- * @param name        display name
- * @param description free form description shown in the UI
- * @param strictMatch when true, imports must match the business field order exactly
- * @param fields      fields ordered by {@link FieldDef#order()}
- * @param byKey       field lookup by internal key
- * @param uniqueField field flagged as the business key, may be {@code null}
- * @param schemaHash  deterministic fingerprint of the definition
+ * @param id              product id, the identity of the definition inside the tenant
+ * @param name            display name
+ * @param description     free form description shown in the UI
+ * @param strictMatch     when true, imports must match the business field order exactly
+ * @param fields          fields ordered by {@link FieldDef#order()}
+ * @param byKey           field lookup by internal key
+ * @param uniqueField     field flagged as the business key, may be {@code null}
+ * @param valueTypeLabels field key to the label of its value type ({@code $FIELD_VALUE_TYPE} and
+ *                        {@code _FIELD_VALUE_TYPE} merged), empty for schemas built without meta data
+ * @param schemaHash      deterministic fingerprint of the definition
  */
 public record ProductSchema(
         String id,
@@ -31,11 +33,14 @@ public record ProductSchema(
         List<FieldDef> fields,
         Map<String, FieldDef> byKey,
         FieldDef uniqueField,
+        Map<String, String> valueTypeLabels,
         String schemaHash) {
 
     public ProductSchema {
         fields = List.copyOf(fields);
         byKey = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(byKey));
+        valueTypeLabels = java.util.Collections.unmodifiableMap(
+                new java.util.LinkedHashMap<>(valueTypeLabels == null ? Map.of() : valueTypeLabels));
     }
 
     /**
@@ -56,6 +61,17 @@ public record ProductSchema(
      */
     public static ProductSchema assemble(String id, String name, String description, boolean strictMatch,
             List<FieldDef> rawFields) {
+        return assemble(id, name, description, strictMatch, rawFields, Map.of());
+    }
+
+    /**
+     * Builds a schema together with the value type labels of its fields.
+     *
+     * @param valueTypeLabels field key to value type label, may be empty
+     * @throws IllegalStateException when keys or the business key field are invalid
+     */
+    public static ProductSchema assemble(String id, String name, String description, boolean strictMatch,
+            List<FieldDef> rawFields, Map<String, String> valueTypeLabels) {
         if (id == null || id.isBlank()) {
             throw new IllegalStateException("Product id is required");
         }
@@ -94,6 +110,7 @@ public record ProductSchema(
             byKey.put(def.key(), def);
         }
         return new ProductSchema(id, name, description, strictMatch, resolved, byKey, uniqueField,
+                valueTypeLabels,
                 Hashing.sha256Hex(canonicalForm(id, name, strictMatch, resolved)));
     }
 
@@ -129,6 +146,19 @@ public record ProductSchema(
             throw new IllegalArgumentException("Unknown field '" + key + "' for product " + id);
         }
         return def;
+    }
+
+    /**
+     * Label of the value type a field uses, e.g. {@code TEXT} or a type the user added to
+     * {@code _FIELD_VALUE_TYPE}.
+     *
+     * @param key      field key
+     * @param fallback label used when the schema carries no meta information for the field
+     * @return label of the value type, or the fallback
+     */
+    public String valueTypeLabel(String key, String fallback) {
+        String label = valueTypeLabels.get(key);
+        return label == null || label.isBlank() ? fallback : label;
     }
 
     public List<FieldDef> businessFields() {

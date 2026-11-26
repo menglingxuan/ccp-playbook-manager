@@ -180,7 +180,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
         String digits = createRule(setCode, "DIGITS", "REGEX", "[0-9]+");
 
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
-        String baseId = baseProductIdOf("MW", "IRS");
+        String baseId = baseProductId("MW", "IRS");
 
         // bind on the base product only, the derived product follows
         patchBaseField(baseId, "tradeId", iso3);
@@ -465,20 +465,6 @@ class FieldValidationTest extends AbstractIntegrationTest {
             return;
         }
         throw new IllegalStateException("Base field " + fieldKey + " not found");
-    }
-
-    private String baseProductIdOf(String platformCode, String baseCode) {
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
-                continue;
-            }
-            for (JsonNode base : platform.get("baseProducts")) {
-                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
-                    return base.get("id").asString();
-                }
-            }
-        }
-        throw new IllegalStateException("Base product " + platformCode + "/" + baseCode + " not found");
     }
 
     private List<String> codes(JsonNode rules) {

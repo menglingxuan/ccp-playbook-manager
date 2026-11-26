@@ -42,8 +42,16 @@
         </div>
       </div>
       <div class="panel-body">
-        <div class="import-task">
-          <div class="field">
+        <div class="import-head">
+          <div class="field import-product">
+            <label for="productSelect"><span class="req-mark" aria-hidden="true">*</span>产品</label>
+            <select id="productSelect" aria-required="true">
+              <option value=""></option>
+            </select>
+            <div class="hint hidden" id="productValidityHint"></div>
+          </div>
+          <span class="v-sep" aria-hidden="true"></span>
+          <div class="field import-task">
             <label for="importTaskName">任务名称 / 任务 ID（可选）</label>
             <input id="importTaskName" type="text" list="importTaskNames" autocomplete="off"
                    maxlength="256" placeholder="留空则新建任务；可填已有任务名或任务 ID">
@@ -52,30 +60,55 @@
           </div>
         </div>
         <div class="params wizard-params">
-          <div class="field">
-            <label for="productSelect">产品</label>
-            <select id="productSelect">
-              <option value=""></option>
-            </select>
-            <div class="hint hidden" id="productValidityHint"></div>
+          <div class="field range-field">
+            <label>读取范围</label>
+            <div class="range-grid">
+              <div class="range-item">
+                <span class="range-label">列名行号</span>
+                <input type="number" id="headerRow" min="1" step="1" aria-label="列名行号">
+              </div>
+              <div class="range-item">
+                <span class="range-label">定义起始列</span>
+                <input type="number" id="tradeStartColumn" min="1" step="1" aria-label="定义起始列">
+              </div>
+              <div class="range-item">
+                <span class="range-label">结束列</span>
+                <span class="range-control">
+                  <input type="number" id="tradeEndColumn" min="1" step="1" placeholder="末尾"
+                         aria-label="结束列">
+                  <button type="button" class="range-bound" id="boundEndColumn"
+                          title="设为最后一个有数据的列" aria-label="设为最后一个有数据的列">
+                    <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none"
+                         stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                         stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2.8 8h7.2M7.4 5.2L10.2 8l-2.8 2.8M12.8 3.2v9.6"></path>
+                    </svg>
+                  </button>
+                </span>
+              </div>
+              <div class="range-item">
+                <span class="range-label">数据起始行</span>
+                <input type="number" id="dataStartRow" min="1" step="1" aria-label="数据起始行">
+              </div>
+              <div class="range-item">
+                <span class="range-label">数据结束行</span>
+                <span class="range-control">
+                  <input type="number" id="dataEndRow" min="1" step="1" placeholder="末尾"
+                         aria-label="数据结束行">
+                  <button type="button" class="range-bound" id="boundEndRow"
+                          title="设为最后一个有数据的行" aria-label="设为最后一个有数据的行">
+                    <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none"
+                         stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                         stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2.8 8h7.2M7.4 5.2L10.2 8l-2.8 2.8M12.8 3.2v9.6"></path>
+                    </svg>
+                  </button>
+                </span>
+              </div>
+            </div>
           </div>
-          <div class="field">
-            <label for="headerRow">列名行号</label>
-            <input type="number" id="headerRow" min="1" step="1">
-          </div>
-          <div class="field">
-            <label for="tradeStartColumn">定义起始列</label>
-            <input type="number" id="tradeStartColumn" min="1" step="1">
-          </div>
-          <div class="field">
-            <label for="dataStartRow">数据起始行</label>
-            <input type="number" id="dataStartRow" min="1" step="1">
-          </div>
-          <div class="field">
-            <label for="dataEndRow">数据结束行</label>
-            <input type="number" id="dataEndRow" min="1" step="1" placeholder="末尾">
-          </div>
-          <div class="field">
+          <span class="v-sep" aria-hidden="true"></span>
+          <div class="field option-field">
             <label>导入选项</label>
             <div class="setting-list">
               <label class="setting"><input type="checkbox" id="includeManagedColumns" checked>导入管理列</label>
@@ -121,6 +154,8 @@
           <summary id="previewIssueSummary">问题</summary>
           <div class="issues" id="previewIssues"></div>
           <div class="issue-limit">
+            <label class="setting"><input type="checkbox" id="issueGroupByRow">按行聚合</label>
+            <span class="v-sep short" aria-hidden="true"></span>
             <label for="issueInlineLimit">问题清单展开上限</label>
             <input type="number" id="issueInlineLimit" min="5" max="200" step="1" value="10">
             <span class="hint">超过该条数时，点「更多…」在独立面板中分页查看</span>

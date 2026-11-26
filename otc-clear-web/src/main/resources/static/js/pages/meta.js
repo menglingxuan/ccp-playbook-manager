@@ -10,6 +10,9 @@ const state = {
   setId: null,
 };
 
+/** Built-in value type set the user extends; the id is fixed by the seed (see RequiredMeta). */
+const BUILT_IN_VALUE_TYPE_SET_ID = '10000000-0000-4000-8000-000000000004';
+
 /** Display label of a meta set kind. */
 function kindLabel(type) {
   if (type === 'SYSTEM') {
@@ -22,6 +25,16 @@ function kindLabel(type) {
     return t('meta.kind.tag');
   }
   return type === 'VALIDATION' ? t('meta.kind.validation') : t('meta.kind.value');
+}
+
+/** True when the set is the built-in value type dictionary the field editor reads. */
+function isValueTypeSet(entry) {
+  return Boolean(entry && entry.set.id === BUILT_IN_VALUE_TYPE_SET_ID);
+}
+
+/** True when the item is the value type member created by a set's value type switch. */
+function isValueTypeLink(entry, item) {
+  return isValueTypeSet(entry) && Boolean(item && item.refSetId);
 }
 
 /** True when the current set is maintained by the application and therefore read-only. */
@@ -90,23 +103,21 @@ function renderSetPanel() {
   }
   const set = entry.set;
   const setKind = kindLabel(set.kind || set.type);
-  const setAlias = set.nickName ? ` · ${set.nickName}` : '';
-  const sourceLabel = system ? t('meta.systemReadOnly')
+  const sourceLabel = system ? t('meta.source.system')
     : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
-  ui.byId('setTitle').textContent = `${set.name}${setAlias} · ${setKind}`;
+  const typeSummary = [sourceLabel, setKind, set.valueTypeLinked ? t('meta.valueType') : null,
+    system ? t('meta.readOnly') : null].filter(Boolean).join(' · ');
+  ui.byId('setTitle').textContent = set.name;
   ui.byId('setTitle').title = `ID: ${set.id}`;
+  const kvLabel = (key) => ui.escapeHtml(`${t(key)}${t('common.labelSeparator')}`);
   ui.byId('setMeta').innerHTML = `
     <div class="kv">
-      <span class="k">${ui.escapeHtml(t('products.form.nickName'))}</span>
-      <span class="v">${ui.escapeHtml(set.nickName || '—')}</span>
-      <span class="k">${ui.escapeHtml(t('common.description'))}</span>
-      <span class="v">${ui.escapeHtml(set.description || '—')}</span>
-      <span class="k">${ui.escapeHtml(t('meta.column.items'))}</span>
+      <span class="k">${kvLabel('meta.column.type')}</span>
+      <span class="v">${ui.escapeHtml(typeSummary)}</span>
+      <span class="k">${kvLabel('meta.column.items')}</span>
       <span class="v">${set.itemCount}</span>
-      <span class="k">${ui.escapeHtml(t('meta.form.kind'))}</span>
-      <span class="v">${ui.escapeHtml(setKind)}</span>
-      <span class="k">${ui.escapeHtml(t('meta.column.type'))}</span>
-      <span class="v">${ui.escapeHtml(sourceLabel)}</span>
+      <span class="k">${kvLabel('common.description')}</span>
+      <span class="v">${ui.escapeHtml(set.description || '—')}</span>
     </div>`;
 
   // only formulas and rule expressions carry a content; for the other kinds the name is the value
@@ -116,9 +127,13 @@ function renderSetPanel() {
     contentHead.hidden = !showContent;
   }
 
+  // a system set is read-only, so its order cannot change either
+  const canDrag = !system && entry.items.length > 1;
   const rows = entry.items
     .map((item) => {
       const fixed = item.readonly || system;
+      // a linked value type is maintained by the switch of its set, so it can only be removed here
+      const link = isValueTypeLink(entry, item);
       const contentCell = showContent
         ? `<td class="mono">${item.content ? ui.escapeHtml(item.content) : '<span class="muted">—</span>'}${
   set.type === 'VALIDATION' && item.content
@@ -127,9 +142,12 @@ function renderSetPanel() {
       ? t('meta.severity.errorShort') : t('meta.severity.warnShort'))}</span>`
     : ''}</td>`
         : '';
+      const grip = canDrag
+        ? `<span class="drag-grip" title="${ui.escapeHtml(t('meta.dragHint'))}">${ui.icon('grip', 12)}</span>`
+        : '';
       return `
-      <tr data-item="${ui.escapeHtml(item.id)}">
-        <td class="num">${item.sortOrder}</td>
+      <tr data-item="${ui.escapeHtml(item.id)}" draggable="${canDrag}">
+        <td class="num col-no">${grip}<span class="no-value">${item.sortOrder}</span></td>
         <td title="ID: ${ui.escapeHtml(item.id)}">${ui.escapeHtml(item.label)}</td>
         <td>${item.nickName ? ui.escapeHtml(item.nickName) : '<span class="muted">—</span>'}</td>
         ${contentCell}
@@ -143,7 +161,7 @@ function renderSetPanel() {
         <td>${ui.longTextCell(item.remark, 26)}</td>
         <td>
           <div class="row-actions">
-            ${fixed ? '' : ui.iconButton('edit', t('common.edit'), 'sm', 'data-act="edit"')}
+            ${fixed || link ? '' : ui.iconButton('edit', t('common.edit'), 'sm', 'data-act="edit"')}
             ${fixed ? '' : ui.iconButton('trash', t('common.delete'), 'sm danger', 'data-act="delete"')}
           </div>
         </td>
@@ -188,15 +206,21 @@ function setOptions(excludeSetId) {
     .join('');
 }
 
-const SET_NAME_PATTERN = /^[A-Za-z$][A-Za-z0-9_$]*$/;
+// the first character marks the owner: '$' for a system set, '_' for a built-in set, a letter otherwise
+const SET_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_$]*$/;
+const BUILT_IN_SET_NAME_PATTERN = /^_[A-Za-z0-9_$]*$/;
 
 /** Reason a set name is not acceptable, or null when it is. */
-function setNameError(value) {
+function setNameError(value, builtIn) {
   const text = (value || '').trim();
   if (!text) {
     return t('meta.toast.setNameRequired');
   }
-  return text.length > 64 || !SET_NAME_PATTERN.test(text) ? t('meta.toast.setNameInvalid') : null;
+  const pattern = builtIn ? BUILT_IN_SET_NAME_PATTERN : SET_NAME_PATTERN;
+  if (text.length <= 64 && pattern.test(text)) {
+    return null;
+  }
+  return t(builtIn ? 'meta.toast.setNameInvalidBuiltIn' : 'meta.toast.setNameInvalid');
 }
 
 /**
@@ -209,14 +233,14 @@ function setNameError(value) {
  * @param saveSelector save button
  * @returns function telling whether the current value can be saved
  */
-function bindSetNameInput(root, inputSelector, hintSelector, saveSelector) {
+function bindSetNameInput(root, inputSelector, hintSelector, saveSelector, builtIn) {
   const input = root.querySelector(inputSelector);
   const hint = root.querySelector(hintSelector);
   const save = root.querySelector(saveSelector);
   const check = () => {
-    const error = setNameError(input.value);
+    const error = setNameError(input.value, builtIn);
     hint.classList.toggle('error', Boolean(error));
-    hint.textContent = error || t('meta.form.setNameHint');
+    hint.textContent = error || t(builtIn ? 'meta.form.setNameHintBuiltIn' : 'meta.form.setNameHint');
     save.disabled = Boolean(error);
     return !error;
   };
@@ -225,14 +249,105 @@ function bindSetNameInput(root, inputSelector, hintSelector, saveSelector) {
   return check;
 }
 
+/**
+ * Help document of the create / edit set dialog; both share the field sections and differ in the
+ * dialog specific intro, the order section and the notes.
+ */
+function setHelpDoc(editing, set) {
+  const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
+  const sections = [{ title: t('meta.help.name.title'), bullets: bullets('meta.help.name', 2) }];
+  if (editing) {
+    sections.push({ title: t('meta.help.sort.title'), bullets: bullets('meta.help.sort', 1) });
+  }
+  sections.push(
+    { title: t('meta.help.kind.title'), bullets: bullets('meta.help.kind', 5) },
+    { title: t('meta.help.valueType.title'), bullets: bullets('meta.help.valueType', 3) },
+    { title: t('meta.help.desc.title'), bullets: bullets('meta.help.desc', 1) },
+  );
+  const scope = editing ? 'meta.help.editSet' : 'meta.help.newSet';
+  const notes = editing
+    ? [`${scope}.n1`, `${scope}.n2`, `${scope}.n3`, `${scope}.n4`]
+    : [`${scope}.n1`, `${scope}.n2`, `${scope}.n3`];
+  if (set && set.builtIn) {
+    notes.push(`${scope}.n5`);
+  }
+  return {
+    title: t(`${scope}.title`),
+    body: ui.helpDoc({
+      intro: t(`${scope}.intro`),
+      sections,
+      notesTitle: t('common.notes'),
+      notes: notes.map((key) => t(key)),
+    }),
+  };
+}
+
+/**
+ * Markup of the "as field value type" switch: only a value set can offer its values to the field
+ * editor, and a value type still used by fields cannot be withdrawn.
+ *
+ * @param prefix id prefix of the create (ms) or edit (es) dialog
+ * @param set    stored set when editing
+ */
+function valueTypeSwitchHtml(prefix, set) {
+  const locked = Boolean(set) && set.valueTypeUsage > 0;
+  const hint = locked
+    ? t('meta.form.valueTypeLockedHint', set.valueTypeUsage)
+    : t('meta.form.valueTypeHint');
+  return `
+      <div class="field" id="${prefix}ValueTypeField" hidden>
+        <label class="switch ${set && set.valueTypeLinked ? 'on' : ''}" id="${prefix}ValueTypeSwitch">
+          <input type="checkbox" id="${prefix}ValueType"${set && set.valueTypeLinked ? ' checked' : ''}${
+  locked ? ' disabled' : ''}>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-label">${ui.escapeHtml(t('meta.form.valueType'))}</span>
+        </label>
+        <div class="hint" id="${prefix}ValueTypeHint">${ui.escapeHtml(hint)}</div>
+      </div>`;
+}
+
+/**
+ * Shows the switch only while the value kind is selected and keeps its visual state in step.
+ *
+ * @param root   dialog root
+ * @param prefix id prefix of the dialog
+ * @param kind   select element holding the chosen content type
+ */
+function bindValueTypeSwitch(root, prefix, kind) {
+  const field = root.querySelector(`#${prefix}ValueTypeField`);
+  const box = root.querySelector(`#${prefix}ValueType`);
+  const shell = root.querySelector(`#${prefix}ValueTypeSwitch`);
+  if (!field || !box) {
+    return;
+  }
+  const sync = () => {
+    field.hidden = kind.value !== 'VALUE';
+    if (field.hidden) {
+      box.checked = false;
+    }
+    shell.classList.toggle('on', box.checked);
+  };
+  box.addEventListener('change', sync);
+  kind.addEventListener('change', sync);
+  sync();
+}
+
+/** Value of the switch, or null when the dialog does not offer it for the chosen kind. */
+function valueTypeFlag(root, prefix, kind) {
+  const field = root.querySelector(`#${prefix}ValueTypeField`);
+  const box = root.querySelector(`#${prefix}ValueType`);
+  if (!field || !box || field.hidden || kind.value !== 'VALUE') {
+    return null;
+  }
+  return box.checked;
+}
+
 function openSetEditor() {
   const modal = ui.openModal(t('meta.btn.newSet'), `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
         <input id="msName" type="text" placeholder="VALUE_TYPE" maxlength="64" autocomplete="off">
         <div class="hint" id="msNameHint">${ui.escapeHtml(t('meta.form.setNameHint'))}</div></div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
-        <input id="msNick" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
         <select id="msKind">
           <option value="VALUE">${ui.escapeHtml(t('meta.kind.value'))}</option>
@@ -240,12 +355,16 @@ function openSetEditor() {
           <option value="TAG">${ui.escapeHtml(t('meta.kind.tag'))}</option>
           <option value="VALIDATION">${ui.escapeHtml(t('meta.kind.validation'))}</option>
         </select></div>
+      ${valueTypeSwitchHtml('ms')}
     </div>
     <div class="field"><label>${ui.escapeHtml(t('common.description'))}</label>
       <input id="msDesc" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>`,
   `<button class="tool-btn" id="msCancel">${ui.escapeHtml(t('common.cancel'))}</button>
-   <button class="tool-btn primary" id="msSave">${ui.escapeHtml(t('common.add'))}</button>`);
+   <button class="tool-btn primary" id="msSave">${ui.escapeHtml(t('common.add'))}</button>`,
+  { help: () => setHelpDoc(false) });
   const checkName = bindSetNameInput(modal.root, '#msName', '#msNameHint', '#msSave');
+  const msKind = modal.root.querySelector('#msKind');
+  bindValueTypeSwitch(modal.root, 'ms', msKind);
   modal.root.querySelector('#msCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#msSave').addEventListener('click', async () => {
     if (!checkName()) {
@@ -254,9 +373,9 @@ function openSetEditor() {
     try {
       const created = await api.post('/api/meta/sets', {
         name: modal.root.querySelector('#msName').value.trim(),
-        nickName: modal.root.querySelector('#msNick').value.trim() || null,
         description: modal.root.querySelector('#msDesc').value.trim() || null,
-        type: modal.root.querySelector('#msKind').value,
+        type: msKind.value,
+        asValueType: valueTypeFlag(modal.root, 'ms', msKind) === true,
       });
       modal.close();
       ui.toast(t('meta.toast.setCreated', created.name), 'ok');
@@ -279,13 +398,10 @@ function openSetMetaEditor() {
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
         <input id="esName" type="text" value="${ui.escapeHtml(set.name)}" maxlength="64" autocomplete="off">
         <div class="hint" id="esNameHint">${ui.escapeHtml(t('meta.form.setNameHint'))}</div></div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
-        <input id="esNick" type="text" value="${ui.escapeHtml(set.nickName || '')}" placeholder="${
-  ui.escapeHtml(t('products.form.optionalHint'))}"></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="esOrder" type="number" min="0" value="${set.sortOrder}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.kind'))}</label>
-        <select id="esKind">
+        <select id="esKind"${set.builtIn ? ' disabled' : ''}>
           <option value="VALUE"${set.type === 'VALUE' ? ' selected' : ''}>${
   ui.escapeHtml(t('meta.kind.value'))}</option>
           <option value="FORMULA"${set.type === 'FORMULA' ? ' selected' : ''}>${
@@ -294,13 +410,20 @@ function openSetMetaEditor() {
   ui.escapeHtml(t('meta.kind.tag'))}</option>
           <option value="VALIDATION"${set.type === 'VALIDATION' ? ' selected' : ''}>${
   ui.escapeHtml(t('meta.kind.validation'))}</option>
-        </select></div>
+        </select>${set.builtIn ? `<div class="hint">${ui.escapeHtml(t('meta.form.builtInKindHint'))}</div>` : ''}</div>
+      ${valueTypeSwitchHtml('es', set)}
     </div>
     <div class="field"><label>${ui.escapeHtml(t('common.description'))}</label>
       <input id="esDesc" type="text" value="${ui.escapeHtml(set.description || '')}"></div>`,
   `<button class="tool-btn" id="esCancel">${ui.escapeHtml(t('common.cancel'))}</button>
-   <button class="tool-btn primary" id="esSave">${ui.escapeHtml(t('common.save'))}</button>`);
-  const checkName = bindSetNameInput(modal.root, '#esName', '#esNameHint', '#esSave');
+   <button class="tool-btn primary" id="esSave">${ui.escapeHtml(t('common.save'))}</button>`,
+  { help: () => setHelpDoc(true, set) });
+  const checkName = bindSetNameInput(modal.root, '#esName', '#esNameHint', '#esSave', set.builtIn);
+  const esKind = modal.root.querySelector('#esKind');
+  // a built-in set is composed by the application, so it never offers itself as a field value type
+  if (!set.builtIn) {
+    bindValueTypeSwitch(modal.root, 'es', esKind);
+  }
   modal.root.querySelector('.modal-head h3').title = `ID: ${set.id}`;
   modal.root.querySelector('#esCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#esSave').addEventListener('click', async () => {
@@ -310,10 +433,12 @@ function openSetMetaEditor() {
     try {
       await api.patch(`/api/meta/sets/${encodeURIComponent(set.id)}`, {
         name: modal.root.querySelector('#esName').value.trim(),
-        nickName: modal.root.querySelector('#esNick').value.trim() || null,
+        // the dialog has no alias field, keep whatever the set already stores
+        nickName: set.nickName || null,
         description: modal.root.querySelector('#esDesc').value.trim() || null,
         sortOrder: Number(modal.root.querySelector('#esOrder').value) || set.sortOrder,
-        type: modal.root.querySelector('#esKind').value,
+        type: esKind.value,
+        asValueType: set.builtIn ? null : valueTypeFlag(modal.root, 'es', esKind),
       });
       modal.close();
       ui.toast(t('meta.toast.setSaved'), 'ok');
@@ -341,6 +466,44 @@ async function deleteSet() {
   } catch (error) {
     ui.showError(error);
   }
+}
+
+/**
+ * Help document of the create / edit item dialog; the sections follow the fields of the set kind, so a
+ * formula set explains the content and a rule set the expression.
+ */
+function itemHelpDoc(entry, editing) {
+  const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
+  const sections = [
+    { title: t('meta.help.item.name.title'), bullets: bullets('meta.help.item.name', 3) },
+    { title: t('meta.help.item.alias.title'), bullets: bullets('meta.help.item.alias', 1) },
+    { title: t('meta.help.item.ref.title'), bullets: bullets('meta.help.item.ref', 1) },
+    { title: t('meta.help.item.order.title'), bullets: bullets('meta.help.item.order', 2) },
+    { title: t('meta.help.item.status.title'), bullets: bullets('meta.help.item.status', 1) },
+  ];
+  if (entry.set.type === 'VALIDATION') {
+    sections.push({ title: t('meta.help.item.rule.title'), bullets: bullets('meta.help.item.rule', 3) });
+  } else if (entry.set.type === 'FORMULA') {
+    sections.push({ title: t('meta.help.item.content.title'), bullets: bullets('meta.help.item.content', 1) });
+  }
+  sections.push({ title: t('meta.help.item.remark.title'), bullets: bullets('meta.help.item.remark', 1) });
+  const notes = ['c1', 'c2', 'c3'].map((key) => t(`meta.help.item.notes.${key}`));
+  if (entry.set.id === BUILT_IN_VALUE_TYPE_SET_ID) {
+    notes.push(t('meta.help.item.notes.c5'), t('meta.help.item.notes.c6'));
+  }
+  if (editing) {
+    notes.push(t('meta.help.item.notes.c4'));
+  }
+  const scope = editing ? 'meta.help.editItem' : 'meta.help.newItem';
+  return {
+    title: t(`${scope}.title`),
+    body: ui.helpDoc({
+      intro: t(`${scope}.intro`),
+      sections,
+      notesTitle: t('common.notes'),
+      notes,
+    }),
+  };
 }
 
 function openItemEditor(item) {
@@ -390,12 +553,14 @@ function openItemEditor(item) {
       <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
         <input id="miNick" type="text" value="${editing ? ui.escapeHtml(item.nickName || '') : ''}"
                placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
+      ${isValueTypeSet(entry) ? `<div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
+        <div class="hint">${ui.escapeHtml(t('meta.form.valueTypeRefHint'))}</div></div>` : `
       <div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
         <select id="miRef">
           <option value="">${ui.escapeHtml(t('meta.form.noRef'))}</option>
           ${setOptions(entry.set.id)}
         </select>
-      </div>
+      </div>`}
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="miOrder" type="number" min="0" value="${editing ? item.sortOrder : entry.items.length + 1}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.status'))}</label>
@@ -410,10 +575,11 @@ function openItemEditor(item) {
       <textarea id="miRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
   editing ? ui.escapeHtml(item.remark || '') : ''}</textarea></div>
     ${isRule ? '' : contentForm}
-    <div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`,
+    ${isValueTypeSet(entry) ? '' : `<div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`}`,
   `<button class="tool-btn" id="miCancel">${ui.escapeHtml(t('common.cancel'))}</button>
-   <button class="tool-btn primary" id="miSave">${ui.escapeHtml(t('common.save'))}</button>`);
-  if (editing && item.refSetId) {
+   <button class="tool-btn primary" id="miSave">${ui.escapeHtml(t('common.save'))}</button>`,
+  { help: () => itemHelpDoc(entry, editing) });
+  if (editing && item.refSetId && modal.root.querySelector('#miRef')) {
     modal.root.querySelector('#miRef').value = item.refSetId;
   }
   const saveBtn = modal.root.querySelector('#miSave');
@@ -498,7 +664,7 @@ function openItemEditor(item) {
     const payload = {
       label: modal.root.querySelector('#miLabel').value.trim(),
       nickName: modal.root.querySelector('#miNick').value.trim() || null,
-      refSetId: modal.root.querySelector('#miRef').value || null,
+      refSetId: modal.root.querySelector('#miRef') ? modal.root.querySelector('#miRef').value || null : null,
       sortOrder: order,
       enabled: modal.root.querySelector('#miEnabled').value === 'true',
       remark: modal.root.querySelector('#miRemark').value.trim() || null,
@@ -539,6 +705,97 @@ async function deleteItem(item) {
   }
 }
 
+/**
+ * Drag & drop over the item rows; the new order is written through the reorder endpoint.
+ *
+ * <p>The table body survives a re-render, so the listeners are bound once and read the current set on
+ * every drop. A system set is read-only and its rows carry {@code draggable="false"}.
+ */
+function bindItemDrag() {
+  const body = ui.byId('itemRows');
+  if (!body || body.dataset.dragBound === 'true') {
+    return;
+  }
+  body.dataset.dragBound = 'true';
+  let dragged = null;
+  const clearMarkers = () => body.querySelectorAll('.drop-before, .drop-after, .dragging')
+    .forEach((row) => row.classList.remove('drop-before', 'drop-after', 'dragging'));
+  body.addEventListener('dragstart', (event) => {
+    const row = event.target.closest('tr[data-item]');
+    if (!row || row.getAttribute('draggable') !== 'true') {
+      event.preventDefault();
+      return;
+    }
+    dragged = row.dataset.item;
+    row.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    try {
+      event.dataTransfer.setData('text/plain', dragged);
+    } catch (error) {
+      // some browsers restrict the payload; the local state already tracks the id
+    }
+  });
+  body.addEventListener('dragover', (event) => {
+    if (!dragged) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const row = event.target.closest('tr[data-item]');
+    body.querySelectorAll('.drop-before, .drop-after')
+      .forEach((node) => node.classList.remove('drop-before', 'drop-after'));
+    if (!row || row.dataset.item === dragged) {
+      return;
+    }
+    const rect = row.getBoundingClientRect();
+    row.classList.add(event.clientY - rect.top > rect.height / 2 ? 'drop-after' : 'drop-before');
+  });
+  body.addEventListener('drop', (event) => {
+    if (!dragged) {
+      return;
+    }
+    event.preventDefault();
+    const row = event.target.closest('tr[data-item]');
+    const source = dragged;
+    dragged = null;
+    const after = Boolean(row) && row.classList.contains('drop-after');
+    clearMarkers();
+    if (row && row.dataset.item !== source) {
+      commitItemOrder(source, row.dataset.item, after);
+    }
+  });
+  body.addEventListener('dragend', () => {
+    dragged = null;
+    clearMarkers();
+  });
+}
+
+/** Moves one item next to another and stores the resulting order. */
+async function commitItemOrder(draggedId, targetId, after) {
+  const entry = currentSet();
+  if (!entry) {
+    return;
+  }
+  const ids = entry.items.map((item) => item.id);
+  const from = ids.indexOf(draggedId);
+  if (from < 0) {
+    return;
+  }
+  ids.splice(from, 1);
+  let to = ids.indexOf(targetId);
+  if (to < 0) {
+    return;
+  }
+  ids.splice(after ? to + 1 : to, 0, draggedId);
+  try {
+    await api.post(`/api/meta/sets/${encodeURIComponent(entry.set.id)}/items/reorder`, { itemIds: ids });
+    ui.toast(t('meta.toast.itemsReordered'), 'ok');
+  } catch (error) {
+    ui.showError(error);
+  }
+  await load();
+}
+
 async function init() {
   const ctx = await ui.initShell();
   if (!ctx) {
@@ -548,6 +805,7 @@ async function init() {
   ui.on('btnEditSet', 'click', openSetMetaEditor);
   ui.on('btnDeleteSet', 'click', deleteSet);
   ui.on('btnNewItem', 'click', () => openItemEditor(null));
+  bindItemDrag();
   bindDefinitionBackup('META', {
     sql: 'btnExportSql',
     xlsx: 'btnExportXlsx',

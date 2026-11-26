@@ -18,9 +18,11 @@ import ac.domain.validation.ValidationSeverity;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -61,9 +63,14 @@ public class MetaService {
      * @param kind        kind shown as the set type: the stored type, or {@code VALUE} for a system set,
      *                    which holds plain values whatever the internal marker is
      * @param itemCount   number of items
+     * @param valueTypeLinked true when the set is offered as a field value type, which the built-in
+     *                    value type set holds as a member referencing this set
+     * @param valueTypeUsage  number of field definitions using that linked value type, so the switch
+     *                    can be locked while the value type is in use
      */
     public record SetView(String id, String name, String nickName, String description, boolean builtIn,
-            int sortOrder, String type, String kind, long itemCount) {
+            int sortOrder, String type, String kind, long itemCount, boolean valueTypeLinked,
+            long valueTypeUsage) {
     }
 
     /**
@@ -111,10 +118,15 @@ public class MetaService {
 
     public List<SetView> sets(String tenantId) {
         Map<String, Long> counts = meta.itemCounts(tenantId);
+        Map<String, MetaRepository.MetaItemRow> links = valueTypeLinks(tenantId);
+        // the usage is only read when a set is offered as a value type, and is read once for all sets
+        Map<String, Long> usage = links.isEmpty() ? Map.of() : fieldUsage(tenantId);
         List<SetView> views = new ArrayList<>();
         for (MetaRepository.MetaSetRow row : meta.sets(tenantId)) {
+            MetaRepository.MetaItemRow link = links.get(row.id());
             views.add(new SetView(row.id(), row.name(), row.nickName(), row.description(), row.builtIn(),
-                    row.sortOrder(), row.setType(), displayKind(row), counts.getOrDefault(row.id(), 0L)));
+                    row.sortOrder(), row.setType(), displayKind(row), counts.getOrDefault(row.id(), 0L),
+                    link != null, link == null ? 0L : usageOf(usage, link.id(), false)));
         }
         return views;
     }
@@ -134,11 +146,15 @@ public class MetaService {
             }
             bySet.computeIfAbsent(item.setId(), key -> new ArrayList<>()).add(toView(item));
         }
-        OptionSet valueTypes = sets.stream().filter(set -> RequiredMeta.VALUE_TYPE_SET_ID.equals(set.id()))
-                .findFirst()
-                .map(set -> new OptionSet(set.id(), set.name(), set.setType(),
-                        bySet.getOrDefault(set.id(), List.of())))
-                .orElse(new OptionSet(RequiredMeta.VALUE_TYPE_SET_ID, "", MetaSetType.VALUE.name(), List.of()));
+        // the value type list of the field editor is the union of the system set and the built-in set
+        // the user fills, system values first so the well known parsers stay at the top
+        String valueTypeName = sets.stream().filter(set -> RequiredMeta.VALUE_TYPE_SET_ID.equals(set.id()))
+                .map(MetaRepository.MetaSetRow::name).findFirst().orElse("");
+        List<ItemView> valueTypeItems = new ArrayList<>(
+                bySet.getOrDefault(RequiredMeta.VALUE_TYPE_SET_ID, List.of()));
+        valueTypeItems.addAll(bySet.getOrDefault(RequiredMeta.FIELD_VALUE_TYPE_SET_ID, List.of()));
+        OptionSet valueTypes = new OptionSet(RequiredMeta.VALUE_TYPE_SET_ID, valueTypeName,
+                MetaSetType.VALUE.name(), valueTypeItems);
         OptionSet roles = sets.stream().filter(set -> RequiredMeta.FIELD_ROLE_SET_ID.equals(set.id()))
                 .findFirst()
                 .map(set -> new OptionSet(set.id(), set.name(), set.setType(),
@@ -155,9 +171,15 @@ public class MetaService {
         return new FieldOptions(valueTypes, roles, tags);
     }
 
+    /**
+     * Creates a set the user maintains.
+     *
+     * @param asValueType true links the new set as a selectable field value type, which adds a member
+     *                    referencing it to the built-in value type set
+     */
     @Transactional
     public SetView createSet(String tenantId, String name, String nickName, String description,
-            Integer sortOrder, String type) {
+            Integer sortOrder, String type, Boolean asValueType) {
         String label = requireSetName(name);
         requireFreeSetName(tenantId, label, null);
         String nick = normalizeNickName(nickName);
@@ -168,19 +190,29 @@ public class MetaService {
         String id = Ids.newId();
         int order = sortOrder == null || sortOrder <= 0 ? meta.sets(tenantId).size() + 1 : sortOrder;
         String setType = requireSetType(type).name();
+        // the value type member is created first, so a rejected name leaves no half created set behind
+        MetaRepository.MetaItemRow link = Boolean.TRUE.equals(asValueType)
+                ? linkValueType(tenantId, id, label, setType) : null;
         meta.insertSet(tenantId, new MetaRepository.MetaSetRow(id, label, nick, description, false, order,
                 setType), time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, id, "CREATE",
-                Map.of("name", label, "type", setType));
-        return new SetView(id, label, nick, description, false, order, setType, setType, 0);
+                Map.of("name", label, "type", setType, "valueType", link != null));
+        return new SetView(id, label, nick, description, false, order, setType, setType, 0,
+                link != null, 0);
     }
 
+    /**
+     * Updates a set; {@code null} type keeps the stored kind and {@code null} value type flag keeps the
+     * current link state.
+     *
+     * @param asValueType true links the set as a field value type, false removes the link
+     */
     @Transactional
     public void updateSet(String tenantId, String setId, String name, String nickName, String description,
-            Integer sortOrder, String type) {
+            Integer sortOrder, String type, Boolean asValueType) {
         MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
         requireEditableSet(row);
-        String label = requireSetName(name);
+        String label = requireSetName(name, setId);
         requireFreeSetName(tenantId, label, setId);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.setNickNameTaken(tenantId, nick, setId)) {
@@ -189,9 +221,36 @@ public class MetaService {
         }
         int order = sortOrder == null || sortOrder <= 0 ? row.sortOrder() : sortOrder;
         String setType = type == null || type.isBlank() ? row.setType() : requireSetType(type).name();
+        // a built-in set keeps its kind: the application composes it into the value types or the
+        // catalogue, so only the name, description and order stay under user control
+        if (isBuiltInSet(row) && !setType.equals(row.setType())) {
+            throw ApiException.invalid("The content type of built-in meta set '" + row.name()
+                    + "' cannot be changed");
+        }
+        MetaRepository.MetaItemRow link = valueTypeLinks(tenantId).get(setId);
+        if (link != null && !setType.equals(row.setType())) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Meta set '" + row.name()
+                            + "' is offered as a field value type; turn that off before changing its content type",
+                    Map.of("setId", setId));
+        }
         meta.updateSet(tenantId, setId, label, nick, description, order, setType, time.nowUtc());
+        if (link == null) {
+            if (Boolean.TRUE.equals(asValueType)) {
+                linkValueType(tenantId, setId, label, setType);
+            }
+        } else if (Boolean.FALSE.equals(asValueType)) {
+            requireUnusedValueTypeLink(tenantId, label, link);
+            meta.deleteItem(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID, link.id());
+        } else if (!link.label().equals(label)) {
+            // the member carries the set name, so a rename keeps both in step
+            requireFreeValueTypeName(tenantId, label, link.id());
+            meta.updateItem(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID, link.id(), label, link.nickName(),
+                    setId, link.sortOrder(), link.enabled(), link.remark(), null, null,
+                    normalizedSeverity(link.severity()), time.nowUtc());
+        }
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, row.id(), "UPDATE",
-                Map.of("name", label, "type", setType));
+                Map.of("name", label, "type", setType, "valueType", link != null || Boolean.TRUE.equals(asValueType)));
     }
 
     @Transactional
@@ -200,12 +259,14 @@ public class MetaService {
         if (isSystemSet(row)) {
             throw ApiException.invalid("System meta set '" + row.name() + "' cannot be deleted");
         }
-        if (row.builtIn()) {
+        if (isBuiltInSet(row)) {
             throw ApiException.invalid("Built-in meta set '" + row.name() + "' cannot be deleted");
         }
+        // the member of the built-in value type set is the link of this set, so it is removed with it
+        MetaRepository.MetaItemRow link = valueTypeLinks(tenantId).get(setId);
         List<String> referencing = new ArrayList<>();
         for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
-            if (setId.equals(item.refSetId())) {
+            if (setId.equals(item.refSetId()) && (link == null || !link.id().equals(item.id()))) {
                 referencing.add(item.label());
             }
         }
@@ -213,6 +274,9 @@ public class MetaService {
             throw new ApiException(ErrorCode.CONFLICT,
                     "Meta set '" + row.name() + "' is referenced by " + String.join(", ", referencing),
                     Map.of("referencing", referencing));
+        }
+        if (link != null) {
+            requireUnusedValueTypeLink(tenantId, row.name(), link);
         }
         List<String> used = new ArrayList<>();
         Map<String, Long> usageMap = fieldUsage(tenantId);
@@ -229,6 +293,9 @@ public class MetaService {
                     "Meta set '" + row.name() + "' is used by field definitions: " + String.join(", ", used),
                     Map.of("usage", used));
         }
+        if (link != null) {
+            meta.deleteItem(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID, link.id());
+        }
         meta.deleteSet(tenantId, setId);
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, setId, "DELETE",
                 Map.of("name", row.name()));
@@ -241,6 +308,7 @@ public class MetaService {
         requireEditableSet(set);
         String text = requireText(label, "Item label");
         requireFreeItemLabel(tenantId, setId, text, null);
+        requireFreeValueTypeLabel(tenantId, setId, text, null);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.itemNickNameTaken(tenantId, setId, nick, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
@@ -248,6 +316,7 @@ public class MetaService {
         }
         String id = Ids.newId();
         String ref = normalizeRef(tenantId, refSetId, setId);
+        requireLinkableValueType(set, ref);
         String itemContent = requireContent(set, content);
         String type = requireRuleType(set, itemContent, ruleType);
         String level = requireSeverity(set, severity);
@@ -275,17 +344,23 @@ public class MetaService {
                 .orElseThrow(() -> ApiException.notFound(
                         "Item '" + itemId + "' does not exist in set '" + set.name() + "'"));
         requireEditable(setId, itemId);
+        requireNotValueTypeLink(row);
         String text = requireText(label, "Item label");
         requireFreeItemLabel(tenantId, setId, text, itemId);
+        requireFreeValueTypeLabel(tenantId, setId, text, itemId);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.itemNickNameTaken(tenantId, setId, nick, itemId)) {
             throw new ApiException(ErrorCode.CONFLICT,
                     "Nickname '" + nick + "' is already used by another item of this set");
         }
         String ref = normalizeRef(tenantId, refSetId, setId);
+        requireLinkableValueType(set, ref);
         int order = sortOrder == null || sortOrder <= 0 ? row.sortOrder() : sortOrder;
         requireFreeOrder(tenantId, setId, order, itemId);
         boolean on = enabled == null ? row.enabled() : enabled;
+        if (!on) {
+            requireUnusedGroup(tenantId, setId, itemId);
+        }
         String itemContent = requireContent(set, content);
         String type = requireRuleType(set, itemContent, ruleType == null ? row.ruleType() : ruleType);
         String level = severity == null || severity.isBlank()
@@ -309,6 +384,128 @@ public class MetaService {
         }
     }
 
+    /**
+     * Refuses deleting or disabling a product group that base products still belong to: the group is
+     * the only place the definition screens read the grouping from, so the base products would lose it.
+     *
+     * @throws ApiException conflict when base products of the tenant point at the value
+     */
+    private void requireUnusedGroup(String tenantId, String setId, String itemId) {
+        if (!RequiredMeta.BASE_PRODUCT_GROUP_SET_ID.equals(setId)) {
+            return;
+        }
+        long bases = baseProducts.countByGroup(tenantId, itemId);
+        if (bases > 0) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "This product group holds " + bases + " base product(s); move them first",
+                    Map.of("usage", bases));
+        }
+    }
+
+    /**
+     * Refuses a value type name another value type already uses: the two value type sets are offered as
+     * one list, so a duplicated name would make the choice ambiguous.
+     *
+     * @throws ApiException conflict when the label exists in either value type set
+     */
+    private void requireFreeValueTypeName(String tenantId, String label, String currentItemId) {
+        for (String valueTypeSet : List.of(RequiredMeta.VALUE_TYPE_SET_ID,
+                RequiredMeta.FIELD_VALUE_TYPE_SET_ID)) {
+            for (MetaRepository.MetaItemRow item : meta.items(tenantId, valueTypeSet)) {
+                if (item.label().equalsIgnoreCase(label) && !item.id().equals(currentItemId)) {
+                    throw new ApiException(ErrorCode.CONFLICT,
+                            "Value type '" + label + "' is already defined", Map.of("label", label));
+                }
+            }
+        }
+    }
+
+    /** Refuses a value type name the value type sets already use, whatever set the item belongs to. */
+    private void requireFreeValueTypeLabel(String tenantId, String setId, String label, String currentItemId) {
+        if (!RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(setId)) {
+            return;
+        }
+        requireFreeValueTypeName(tenantId, label, currentItemId);
+    }
+
+    /**
+     * Value type members of the built-in set are offered as field value types, so a member referencing a
+     * set is the link of that set's "as field value type" switch: it is created, renamed and removed
+     * through the switch, never as an ordinary member.
+     *
+     * @throws ApiException conflict when the stored member is such a link
+     */
+    private static void requireNotValueTypeLink(MetaRepository.MetaItemRow row) {
+        if (RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(row.setId()) && row.refSetId() != null
+                && !row.refSetId().isBlank()) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Value type '" + row.label()
+                            + "' is linked to a meta set; turn the switch off on that set instead",
+                    Map.of("itemId", row.id()));
+        }
+    }
+
+    /**
+     * Refuses a value type that references a set: that reference is the link of the set's own switch.
+     *
+     * @throws ApiException invalid when a member of the built-in value type set would reference a set
+     */
+    private static void requireLinkableValueType(MetaRepository.MetaSetRow set, String refSetId) {
+        if (refSetId != null && RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(set.id())) {
+            throw ApiException.invalid("Value type '" + set.name()
+                    + "' cannot reference another set; turn on the value type switch of that set instead");
+        }
+    }
+
+    /** Value types of the tenant that are links to a set, keyed by the set they reference. */
+    private Map<String, MetaRepository.MetaItemRow> valueTypeLinks(String tenantId) {
+        Map<String, MetaRepository.MetaItemRow> links = new LinkedHashMap<>();
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID)) {
+            if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                links.putIfAbsent(item.refSetId(), item);
+            }
+        }
+        return links;
+    }
+
+    /**
+     * Offers a value set as a field value type by adding a member that references it to the built-in
+     * value type set; a field definition stores that member as its value type.
+     *
+     * @return the created member
+     * @throws ApiException invalid when the set is not a value set
+     * @throws ApiException conflict when the name is already used by another value type
+     */
+    private MetaRepository.MetaItemRow linkValueType(String tenantId, String setId, String label,
+            String setType) {
+        if (!MetaSetType.VALUE.name().equals(setType)) {
+            throw ApiException.invalid("Only a set of the value kind can be offered as a field value type");
+        }
+        requireFreeValueTypeName(tenantId, label, null);
+        List<MetaRepository.MetaItemRow> members = meta.items(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID);
+        int order = members.stream().mapToInt(MetaRepository.MetaItemRow::sortOrder).max().orElse(0) + 1;
+        MetaRepository.MetaItemRow link = new MetaRepository.MetaItemRow(
+                RequiredMeta.FIELD_VALUE_TYPE_SET_ID, Ids.newId(), label, null, setId, order, true,
+                "由集合的「作为字段值类型」开关生成，成员名称随集合名称同步", null, null, null);
+        meta.insertItem(tenantId, link, time.nowUtc());
+        return link;
+    }
+
+    /**
+     * Refuses removing a value type that field definitions still use.
+     *
+     * @throws ApiException conflict when fields reference the linked value type
+     */
+    private void requireUnusedValueTypeLink(String tenantId, String setName, MetaRepository.MetaItemRow link) {
+        long usage = usageOf(fieldUsage(tenantId), link.id(), false);
+        if (usage > 0) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Meta set '" + setName + "' is the value type of " + usage
+                            + " field definition(s); remove those references first",
+                    Map.of("usage", usage));
+        }
+    }
+
     /** Rejects an order already used by another item of the same set. */
     private void requireFreeOrder(String tenantId, String setId, int sortOrder, String currentItemId) {
         for (MetaRepository.MetaItemRow item : meta.items(tenantId, setId)) {
@@ -318,6 +515,35 @@ public class MetaService {
                         Map.of("sortOrder", sortOrder));
             }
         }
+    }
+
+    /**
+     * Rewrites the order of every item of a set.
+     *
+     * @param tenantId tenant scope
+     * @param setId    set to reorder
+     * @param itemIds  every stored item id in the new order
+     * @return the items in their new order
+     */
+    @Transactional
+    public List<ItemView> reorderItems(String tenantId, String setId, List<String> itemIds) {
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditableSet(set);
+        List<MetaRepository.MetaItemRow> rows = meta.items(tenantId, setId);
+        Set<String> known = new LinkedHashSet<>();
+        rows.forEach(row -> known.add(row.id()));
+        if (itemIds == null || !new LinkedHashSet<>(itemIds).equals(known)) {
+            throw ApiException.invalid("Item list does not match the items of set '" + set.name() + "'");
+        }
+        LocalDateTime now = time.nowUtc();
+        int order = 0;
+        for (String itemId : itemIds) {
+            order++;
+            meta.updateItemOrder(tenantId, setId, itemId, order, now);
+        }
+        audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, setId, "UPDATE",
+                Map.of("name", set.name(), "reordered", itemIds.size()));
+        return items(tenantId, setId);
     }
 
     @Transactional
@@ -331,6 +557,7 @@ public class MetaService {
                     "This value is used by " + usage + " field definition(s)",
                     Map.of("usage", usage));
         }
+        requireUnusedGroup(tenantId, setId, itemId);
         meta.deleteItem(tenantId, setId, itemId);
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, itemId, "DELETE",
                 Map.of("setName", set.name()));
@@ -476,6 +703,11 @@ public class MetaService {
     /** Tells whether the set is one of the dictionaries the application maintains itself. */
     private static boolean isSystemSet(MetaRepository.MetaSetRow set) {
         return MetaSetType.SYSTEM.name().equals(set.setType());
+    }
+
+    /** True for a set that always exists and cannot be deleted, system or built-in. */
+    private static boolean isBuiltInSet(MetaRepository.MetaSetRow set) {
+        return set.builtIn() || RequiredMeta.isFixedSet(set.id());
     }
 
     /**
@@ -631,10 +863,24 @@ public class MetaService {
     }
 
     /**
-     * Validates a set name: a letter or {@code $} first, then letters, digits, {@code _} or {@code $},
-     * at most {@value MetaSetNames#MAX_LENGTH} characters. The name doubles as the identifier shown
-     * in rule expressions ({@code SET:<name>}), so it cannot hold spaces or other punctuation.
+     * Validates a set name: an ordinary set starts with a letter, a built-in set with {@code _}, then
+     * letters, digits, {@code _} or {@code $}, at most {@value MetaSetNames#MAX_LENGTH} characters. The
+     * name doubles as the identifier shown in rule expressions ({@code SET:<name>}), so it cannot hold
+     * spaces or other punctuation.
+     *
+     * @param name  candidate name
+     * @param setId id of the set being renamed, null when it is being created
      */
+    private String requireSetName(String name, String setId) {
+        String text = requireText(name, "Set name");
+        if (!MetaSetNames.isValidFor(text, setId)) {
+            throw ApiException.invalid(RequiredMeta.isOwnedSet(setId)
+                    ? MetaSetNames.builtInMessage(text) : MetaSetNames.message(text));
+        }
+        return text;
+    }
+
+    /** Validates the name of a new set, which always starts with a letter. */
     private String requireSetName(String name) {
         String text = requireText(name, "Set name");
         if (!MetaSetNames.isValid(text)) {

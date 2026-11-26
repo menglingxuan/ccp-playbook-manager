@@ -7,8 +7,8 @@ import { bindDefinitionBackup } from '../definition-backup.js';
 const t = ui.t;
 
 const state = {
-  platforms: [],
-  platformCode: null,
+  groups: [],
+  groupId: null,
   baseId: null,
   base: null,
   options: {},
@@ -69,59 +69,72 @@ const metaSetName = (setId) => {
 
 // ------------------------------------------------------------------ rendering
 
-function renderPlatformTabs() {
-  const host = ui.byId('platformTabs');
+function renderGroupTabs() {
+  const host = ui.byId('groupTabs');
   if (!host) {
     return;
   }
-  host.innerHTML = state.platforms
-    .map((platform) => {
-      const active = platform.code === state.platformCode ? 'active' : '';
-      const baseCount = platform.baseProducts.length;
-      const productCount = platform.baseProducts.reduce((sum, base) => sum + base.productCount, 0);
-      return `<button class="step ${active}" data-platform="${ui.escapeHtml(platform.code)}">
-        ${ui.escapeHtml(platform.name || platform.code)}
+  host.innerHTML = state.groups
+    .map((group) => {
+      const key = group.id || '';
+      const active = key === (state.groupId || '') ? 'active' : '';
+      const baseCount = group.baseProducts.length;
+      const productCount = group.baseProducts.reduce((sum, base) => sum + base.productCount, 0);
+      return `<button class="step ${active}" data-group="${ui.escapeHtml(key)}">
+        ${ui.escapeHtml(groupLabel(group))}
         <span class="pg-info">${ui.escapeHtml(t('products.tab.summary', baseCount, productCount))}</span>
       </button>`;
     })
     .join('');
-  host.querySelectorAll('button[data-platform]').forEach((button) => {
+  host.querySelectorAll('button[data-group]').forEach((button) => {
     button.addEventListener('click', () => {
-      if (button.dataset.platform === state.platformCode) {
+      if (button.dataset.group === (state.groupId || '')) {
         return;
       }
-      state.platformCode = button.dataset.platform;
+      state.groupId = button.dataset.group || null;
       state.baseId = null;
       state.base = null;
-      renderPlatformTabs();
+      renderGroupTabs();
       renderBaseList();
       renderBasePanel();
     });
   });
 }
 
-function currentPlatform() {
-  return state.platforms.find((platform) => platform.code === state.platformCode) || null;
+/** True when the base product only gathers products that define their own fields. */
+function isStandalone(base) {
+  return Boolean(base) && base.baseProduct.fieldMode === 'STANDALONE';
+}
+
+/** A group without an id collects the base products whose group value was removed from the dictionary. */
+function groupLabel(group) {
+  return group.id ? group.name : t('products.group.ungrouped');
+}
+
+function currentGroup() {
+  return state.groups.find((group) => (group.id || '') === (state.groupId || '')) || null;
 }
 
 function renderBaseList() {
   const host = ui.byId('baseList');
-  const platform = currentPlatform();
+  const group = currentGroup();
   if (!host) {
     return;
   }
-  if (!platform || !platform.baseProducts.length) {
+  if (!group || !group.baseProducts.length) {
     host.innerHTML = `<div class="item muted">${ui.escapeHtml(t('products.sidebar.empty'))}</div>`;
     return;
   }
-  host.innerHTML = platform.baseProducts
+  host.innerHTML = group.baseProducts
     .map((base) => {
       const active = base.id === state.baseId ? 'active' : '';
       const alias = base.nickName ? ` · ${base.nickName}` : '';
+      const mode = base.fieldMode === 'STANDALONE'
+        ? ` · ${ui.escapeHtml(t('products.fieldMode.standalone'))}` : '';
       return `<div class="item ${active}" data-base="${base.id}">
         <div class="item-id">${ui.escapeHtml(base.name)}</div>
-        <div class="item-sub">${ui.escapeHtml(alias)}${
-  ui.escapeHtml(t('common.fields'))} ${base.fieldCount}
+        <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(t('common.fields'))} ${
+  base.fieldCount}${mode}
           · ${ui.escapeHtml(t('common.product'))} ${base.productCount}</div>
       </div>`;
     })
@@ -139,10 +152,18 @@ function applyLockUi() {
     lockButton.title = state.baseLocked ? t('products.lock.unlock') : t('products.lock.lock');
   }
   const editable = Boolean(state.base) && !state.baseLocked;
+  const inheriting = Boolean(state.base) && !isStandalone(state.base);
   ui.byId('btnEditBase').disabled = !editable;
   ui.byId('btnDeleteBase').disabled = !editable;
-  ui.byId('btnAddField').disabled = !editable;
-  ui.byId('btnQuickFields').disabled = !editable;
+  // the fields of a standalone base product are defined inside its products
+  // comparing is read-only, so it only needs a selected base product, not an unlocked list
+  ui.byId('btnCompareBase').disabled = !state.base;
+  ui.byId('btnAddField').classList.toggle('hidden', !inheriting);
+  ui.byId('btnQuickFields').classList.toggle('hidden', !inheriting);
+  ui.byId('btnAddField').disabled = !editable || !inheriting;
+  ui.byId('btnQuickFields').disabled = !editable || !inheriting;
+  // a group without an id only collects base products whose group value is gone
+  ui.byId('btnNewBase').disabled = !currentGroup()?.id;
 }
 
 function renderBasePanel() {
@@ -150,10 +171,13 @@ function renderBasePanel() {
   const placeholder = ui.byId('basePlaceholder');
   const table = ui.byId('baseFieldTable');
   const description = ui.byId('baseDescription');
+  const standalone = isStandalone(base);
 
   ui.byId('productPanel').classList.toggle('hidden', !base);
   ui.byId('basePlaceholder').classList.toggle('hidden', Boolean(base));
-  table.classList.toggle('hidden', !base);
+  // a standalone base product defines no field, so the table gives way to its explanation
+  table.classList.toggle('hidden', !base || standalone);
+  ui.byId('baseStandaloneNote').classList.toggle('hidden', !standalone);
   applyLockUi();
 
   if (!base) {
@@ -166,8 +190,8 @@ function renderBasePanel() {
 
   const summary = base.baseProduct;
   const alias = summary.nickName ? ` · ${summary.nickName}` : '';
-  ui.byId('baseTitle').textContent =
-    `${summary.platformCode} · ${summary.name}${alias}`;
+  const groupName = summary.groupName || t('products.group.ungrouped');
+  ui.byId('baseTitle').textContent = `${groupName} · ${summary.name}${alias}`;
   const text = (summary.description || '').trim();
   description.textContent = text;
   description.title = text;
@@ -263,12 +287,13 @@ async function toggleStrictMode(product, input) {
 
 // ------------------------------------------------------------------- loading
 
-async function loadPlatforms() {
-  state.platforms = await api.get('/api/catalog');
-  if (!state.platforms.some((platform) => platform.code === state.platformCode)) {
-    state.platformCode = state.platforms.length ? state.platforms[0].code : null;
+async function loadGroups() {
+  state.groups = await api.get('/api/catalog');
+  if (!state.groups.some((group) => (group.id || '') === (state.groupId || ''))) {
+    const first = state.groups.find((group) => group.id);
+    state.groupId = first ? first.id : null;
   }
-  renderPlatformTabs();
+  renderGroupTabs();
   renderBaseList();
 }
 
@@ -289,7 +314,7 @@ async function selectBase(baseId) {
 }
 
 async function refreshBase(baseId) {
-  await loadPlatforms();
+  await loadGroups();
   await loadBase(baseId);
 }
 
@@ -304,8 +329,8 @@ async function refreshBaseKeepingLock(baseId) {
 
 async function refreshAll() {
   try {
-    await loadPlatforms();
-    const exists = (currentPlatform()?.baseProducts || []).some((base) => base.id === state.baseId);
+    await loadGroups();
+    const exists = (currentGroup()?.baseProducts || []).some((base) => base.id === state.baseId);
     await loadBase(exists ? state.baseId : null);
   } catch (error) {
     ui.showError(error);
@@ -314,53 +339,9 @@ async function refreshAll() {
 
 // -------------------------------------------------------------- base editing
 
-/** Reads the first CSV line and splits it into header names (quotes and BOM aware). */
-function parseCsvHeaders(text) {
-  const clean = String(text || '').replace(/^\uFEFF/, '');
-  const firstLine = clean.split(/\r?\n/).find((line) => line.trim().length > 0) || '';
-  const headers = [];
-  let current = '';
-  let quoted = false;
-  for (let index = 0; index < firstLine.length; index++) {
-    const char = firstLine[index];
-    if (quoted) {
-      if (char === '"') {
-        if (firstLine[index + 1] === '"') {
-          current += '"';
-          index++;
-        } else {
-          quoted = false;
-        }
-      } else {
-        current += char;
-      }
-    } else if (char === '"') {
-      quoted = true;
-    } else if (char === ',') {
-      headers.push(current.trim());
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  headers.push(current.trim());
-  return headers.filter((header) => header.length > 0);
-}
-
-function csvHeaderDropZone() {
-  return `
-    <div class="csv-zone" id="baseCsvZone" tabindex="0" role="button">
-      ${ui.icon('upload', 18)}
-      <div class="csv-zone-title">${ui.escapeHtml(t('products.form.csvTitle'))}</div>
-      <div class="csv-zone-sub">${ui.escapeHtml(t('products.form.csvSub'))}</div>
-      <input type="file" id="baseCsvInput" accept=".csv,text/csv" hidden>
-      <div class="csv-zone-picked hidden" id="baseCsvPicked"></div>
-    </div>`;
-}
-
 function openBaseEditor() {
-  const platform = currentPlatform();
-  if (!platform) {
+  if (!currentGroup()?.id) {
+    ui.toast(t('products.toast.groupRequired'), 'error');
     return;
   }
   openBaseEditorModal();
@@ -379,68 +360,23 @@ function openBaseEditorModal() {
         <input id="baseNick" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}">
         <div class="hint">${ui.escapeHtml(t('products.form.nickNameHint'))}</div>
       </div>
+      <div class="field">
+        <label>${ui.escapeHtml(t('products.form.fieldMode'))}</label>
+        <select id="baseMode">
+          <option value="INHERIT">${ui.escapeHtml(t('products.fieldMode.inherit'))}</option>
+          <option value="STANDALONE">${ui.escapeHtml(t('products.fieldMode.standalone'))}</option>
+        </select>
+        <div class="hint">${ui.escapeHtml(t('products.form.fieldModeHint'))}</div>
+      </div>
     </div>
     <div class="field" style="margin-bottom:12px">
       <label>${ui.escapeHtml(t('products.form.description'))}</label>
       <input id="baseDesc" type="text" placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}">
-    </div>
-    <div class="field">
-      <label>${ui.escapeHtml(t('products.form.csvSection'))}</label>
-      ${csvHeaderDropZone()}
-      <div class="hint">${ui.escapeHtml(t('products.form.csvHint'))}</div>
     </div>`,
   `<button class="tool-btn" id="baseCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="baseSave">${ui.escapeHtml(t('common.add'))}</button>`);
 
-  let headers = [];
-  const zone = modal.root.querySelector('#baseCsvZone');
-  const input = modal.root.querySelector('#baseCsvInput');
-  const picked = modal.root.querySelector('#baseCsvPicked');
-
-  const showPicked = () => {
-    picked.classList.toggle('hidden', !headers.length);
-    picked.innerHTML = headers.length
-      ? `${ui.escapeHtml(t('products.form.csvPicked', headers.length))}
-         <span class="csv-preview">${ui.escapeHtml(headers.slice(0, 4).join(' · '))}${
-  headers.length > 4 ? ' …' : ''}</span>`
-      : '';
-    zone.classList.toggle('has-file', headers.length > 0);
-  };
-
-  const readFile = async (file) => {
-    if (!file) {
-      return;
-    }
-    try {
-      headers = parseCsvHeaders(await file.text());
-      showPicked();
-      if (!headers.length) {
-        ui.toast(t('products.toast.csvEmpty'), 'error');
-      }
-    } catch (error) {
-      ui.showError(error);
-    }
-  };
-
-  zone.addEventListener('click', () => input.click());
-  zone.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      input.click();
-    }
-  });
-  input.addEventListener('change', () => readFile(input.files && input.files[0]));
-  zone.addEventListener('dragover', (event) => {
-    event.preventDefault();
-    zone.classList.add('dragging');
-  });
-  zone.addEventListener('dragleave', () => zone.classList.remove('dragging'));
-  zone.addEventListener('drop', (event) => {
-    event.preventDefault();
-    zone.classList.remove('dragging');
-    readFile(event.dataTransfer?.files?.[0]);
-  });
-
+  const modeSelect = modal.root.querySelector('#baseMode');
   modal.root.querySelector('#baseCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#baseSave').addEventListener('click', async () => {
     const name = modal.root.querySelector('#baseName').value.trim();
@@ -450,21 +386,17 @@ function openBaseEditorModal() {
     }
     try {
       const created = await api.post(
-        `/api/catalog/platforms/${encodeURIComponent(state.platformCode)}/base-products`,
+        `/api/catalog/groups/${encodeURIComponent(state.groupId)}/base-products`,
         {
           name,
           nickName: modal.root.querySelector('#baseNick').value.trim() || null,
           description: modal.root.querySelector('#baseDesc').value.trim() || null,
+          fieldMode: modeSelect.value,
         },
       );
-      if (headers.length) {
-        const result = await api.post(`/api/catalog/base-products/${created.id}/fields/from-headers`,
-          { headers });
-        ui.toast(t('products.toast.baseFieldsImported', (result.created || []).length), 'ok');
-      }
       modal.close();
       ui.toast(t('products.toast.baseCreated', created.name), 'ok');
-      await loadPlatforms();
+      await loadGroups();
       await loadBase(created.id);
     } catch (error) {
       ui.showError(error);
@@ -493,6 +425,10 @@ function openBaseMetaEditor() {
         <div class="hint">${ui.escapeHtml(t('products.form.nickNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="ebOrder" type="number" min="1" value="${summary.sortOrder}"></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.fieldMode'))}</label>
+        <input type="text" value="${ui.escapeHtml(summary.fieldMode === 'STANDALONE'
+    ? t('products.fieldMode.standalone') : t('products.fieldMode.inherit'))}" disabled>
+        <div class="hint">${ui.escapeHtml(t('products.form.fieldModeLockedHint'))}</div></div>
     </div>
     <div class="field"><label>${ui.escapeHtml(t('products.form.description'))}</label>
       <input id="ebDesc" type="text" value="${ui.escapeHtml(summary.description || '')}"></div>`,
@@ -877,6 +813,8 @@ function renderDrawer(detail) {
   state.productFields = detail.fields || [];
   state.drawerLocked = true;
   const product = detail.product;
+  // a standalone base product leaves the complete definition to each of its products
+  const standalone = isStandalone(state.base);
   const overlay = document.createElement('div');
   overlay.className = 'drawer-backdrop';
   overlay.id = 'productDrawer';
@@ -895,15 +833,36 @@ function renderDrawer(detail) {
       </div>
       <div class="drawer-body">
         <div class="drawer-hint">
-          <div class="hint">${ui.escapeHtml(t('products.drawer.inheritHint'))}</div>
+          <div class="hint">${ui.escapeHtml(standalone
+    ? t('products.drawer.ownedHint') : t('products.drawer.inheritHint'))}</div>
           <div class="row-actions">
+            <button class="icon-btn" id="pdCompare" title="${ui.escapeHtml(t('products.btn.compare'))}">
+              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.6 4.4h5.2v5.2H2.6zM8.2 6.4h5.2v5.2H8.2z"></path>
+              </svg>
+            </button>
             ${lockButtonHtml()}
-            <button class="icon-btn" id="pdSync" title="${ui.escapeHtml(t('products.drawer.syncHint'))}">
+            ${standalone ? `<button class="icon-btn primary" id="pdAddField"
+                title="${ui.escapeHtml(t('products.btn.productAddField'))}">
+              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10"></path>
+              </svg>
+            </button>
+            <button class="icon-btn" id="pdQuickFields"
+                title="${ui.escapeHtml(t('products.btn.productQuickFields'))}">
+              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3h10v10H3zM3 6.4h10M6.6 6.4V13"></path>
+              </svg>
+            </button>` : `<button class="icon-btn" id="pdSync"
+                title="${ui.escapeHtml(t('products.drawer.syncHint'))}">
               <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7M13.2 2.4V5.2h-2.8"></path>
               </svg>
-            </button>
+            </button>`}
           </div>
         </div>
         <div id="productFieldTable">
@@ -920,7 +879,7 @@ function renderDrawer(detail) {
             <select data-ft="type" aria-label="value type"></select>
             <select data-ft="role" aria-label="role"></select>
             <select data-ft="tag" aria-label="tag"></select>
-            <button class="toggle-btn" data-ft="required">${ui.escapeHtml(t('products.field.requiredOnly'))}</button>
+            ${ui.iconButton('help', t('products.field.syntax.title'), 'sm', 'data-ft="help"')}
             <button class="icon-btn sm" data-ft="reset" title="${ui.escapeHtml(t('common.reset'))}">
               <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -956,27 +915,43 @@ function renderDrawer(detail) {
     lockButton.title = state.drawerLocked ? t('products.lock.unlock') : t('products.lock.lock');
     drawerTable.setLocked(state.drawerLocked);
   });
-  overlay.querySelector('#pdSync').addEventListener('click', async () => {
-    if (state.drawerLocked) {
-      ui.toast(t('products.lock.actionHint'), 'error');
-      return;
-    }
-    try {
-      await api.post(`/api/catalog/products/${product.id}/sync`, { addMissing: true });
-      ui.toast(t('products.toast.synced'), 'ok');
-      await refreshDrawerKeepingLock(product.id);
-      await refreshBaseKeepingLock(state.baseId);
-    } catch (error) {
-      ui.showError(error);
-    }
+  const syncButton = overlay.querySelector('#pdSync');
+  if (syncButton) {
+    syncButton.addEventListener('click', async () => {
+      if (state.drawerLocked) {
+        ui.toast(t('products.lock.actionHint'), 'error');
+        return;
+      }
+      try {
+        await api.post(`/api/catalog/products/${product.id}/sync`, { addMissing: true });
+        ui.toast(t('products.toast.synced'), 'ok');
+        await refreshDrawerKeepingLock(product.id);
+        await refreshBaseKeepingLock(state.baseId);
+      } catch (error) {
+        ui.showError(error);
+      }
+    });
+  }
+  overlay.querySelector('#pdCompare').addEventListener('click', () => {
+    openFieldCompare({ type: 'PRODUCT', id: product.id });
   });
+  const addFieldButton = overlay.querySelector('#pdAddField');
+  if (addFieldButton) {
+    addFieldButton.addEventListener('click', () => openOwnedFieldEditor(product, null));
+  }
+  const quickFieldsButton = overlay.querySelector('#pdQuickFields');
+  if (quickFieldsButton) {
+    quickFieldsButton.addEventListener('click', () => openQuickFields({ kind: 'PRODUCT', id: product.id }));
+  }
 
   drawerTable = createFieldTable({
     root: overlay.querySelector('#productFieldTable'),
-    showBaseOrder: true,
+    // an owned field has no position in a base product, so the parent number is meaningless
+    showBaseOrder: !standalone,
     locked: state.drawerLocked,
     duplicateSeverity: product.strictMatch ? 'warn' : 'error',
-    onEdit: (field) => openProductFieldEditor(product, field),
+    onEdit: (field) => (field.baseFieldId
+      ? openProductFieldEditor(product, field) : openOwnedFieldEditor(product, field)),
     onDelete: (field) => removeProductField(product, field),
     onReorder: (fieldIds) => reorderProductFields(product.id, fieldIds),
     onLockedAction: () => ui.toast(t('products.lock.actionHint'), 'error'),
@@ -1011,6 +986,662 @@ async function refreshDrawerKeepingLock(productId) {
   } else {
     unlockDrawer();
   }
+}
+
+/**
+ * Editor of a field the product defines itself: unlike an inherited copy, the complete definition
+ * (header, aliases, value type and role) belongs to the product.
+ *
+ * @param product owning product
+ * @param field   stored field, {@code null} when a new one is defined
+ */
+function openOwnedFieldEditor(product, field) {
+  if (state.drawerLocked) {
+    ui.toast(t('products.lock.actionHint'), 'error');
+    return;
+  }
+  const editing = Boolean(field);
+  const tags = field ? field.tags : [];
+  const modal = ui.openModal(editing ? `${t('common.edit')} · ${field.header}`
+    : t('products.btn.productAddField'), `
+    <div class="params">
+      <div class="field"><label>${ui.escapeHtml(t('products.form.header'))}</label>
+        <input id="ofHeader" type="text" value="${editing ? ui.escapeHtml(field.header) : ''}"></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.valueType'))}</label>
+        <select id="ofType">
+          ${(state.options.valueTypes.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
+            ${editing && field.valueTypeId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.role'))}</label>
+        <select id="ofRole">
+          ${(state.options.roles.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
+            ${editing && field.roleId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.required'))}</label>
+        <select id="ofRequired">
+          <option value="false" ${editing && field.required ? '' : 'selected'}>${ui.escapeHtml(t('common.optional'))}</option>
+          <option value="true" ${editing && field.required ? 'selected' : ''}>${ui.escapeHtml(t('common.required'))}</option>
+        </select>
+      </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
+        <input id="ofOrder" type="number" min="1" value="${editing ? field.sortOrder : nextOrder(state.productFields)}"></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.aliases'))}</label>
+        <input id="ofAliases" type="text" value="${editing ? ui.escapeHtml(field.aliases.join(', ')) : ''}"></div>
+    </div>
+    <div class="field" style="margin-bottom:10px"><label>${ui.escapeHtml(t('products.form.tags'))}</label>${tagSelector(tags)}</div>
+    <div class="field"><label>${ui.escapeHtml(t('products.form.remark'))}</label>
+      <textarea id="ofRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
+  editing ? ui.escapeHtml(field.remark || '') : ''}</textarea></div>
+    ${validationEditorHtml('of', { value: editing ? field.validationExpr : '', rules: state.rules })}
+    <div class="hint" id="ofHint"></div>`,
+  `<button class="tool-btn" id="ofCancel">${ui.escapeHtml(t('common.cancel'))}</button>
+   <button class="tool-btn primary" id="ofSave">${ui.escapeHtml(t('common.save'))}</button>`);
+  const validation = bindValidationEditor(modal.root, 'of');
+  bindTagPills(modal.root);
+
+  const typeSelect = modal.root.querySelector('#ofType');
+  const hint = modal.root.querySelector('#ofHint');
+  const syncHint = async () => {
+    const item = metaItem((state.options.valueTypes || {}).id, typeSelect.value);
+    if (!item || !item.refSetId) {
+      hint.textContent = t('products.form.headerHint');
+      return;
+    }
+    const values = await refSetValues(item.refSetId);
+    hint.textContent = t('products.form.refHint', metaSetName(item.refSetId), values || '—');
+  };
+  typeSelect.addEventListener('change', syncHint);
+  syncHint();
+
+  modal.root.querySelector('#ofCancel').addEventListener('click', modal.close);
+  modal.root.querySelector('#ofSave').addEventListener('click', async () => {
+    const header = modal.root.querySelector('#ofHeader').value.trim();
+    if (!header) {
+      ui.toast(t('products.toast.headerRequired'), 'error');
+      return;
+    }
+    const order = Number(modal.root.querySelector('#ofOrder').value) || null;
+    if (order !== null && orderTaken(state.productFields, order, editing ? field.id : null)) {
+      ui.toast(t('products.toast.orderTaken', order), 'error');
+      return;
+    }
+    const payload = {
+      fieldKey: editing ? field.fieldKey : null,
+      header,
+      aliases: modal.root.querySelector('#ofAliases').value.split(',')
+        .map((alias) => alias.trim()).filter(Boolean),
+      valueTypeId: typeSelect.value,
+      roleId: modal.root.querySelector('#ofRole').value,
+      tags: readSelectedTags(modal.root),
+      required: modal.root.querySelector('#ofRequired').value === 'true',
+      remark: modal.root.querySelector('#ofRemark').value.trim() || null,
+      sortOrder: order,
+      validationExpr: validation.expression(),
+    };
+    if (!(await validation.validate())) {
+      ui.toast(t('validation.toast.invalidExpr'), 'error');
+      return;
+    }
+    try {
+      if (editing) {
+        await api.patch(`/api/catalog/products/${product.id}/fields/${field.id}`, payload);
+      } else {
+        const created = await api.post(`/api/catalog/products/${product.id}/fields`, payload);
+        if (!editing) {
+          state.productFields = [...state.productFields, created];
+        }
+      }
+      modal.close();
+      ui.toast(t('products.toast.productFieldSaved'), 'ok');
+      await refreshDrawerKeepingLock(product.id);
+      await refreshBaseKeepingLock(state.baseId);
+    } catch (error) {
+      ui.showError(error);
+    }
+  });
+}
+
+/** Reads one number input of the quick field dialog, `null` when the field is empty. */
+function quickFieldNumber(root, selector) {
+  const value = root.querySelector(selector).value.trim();
+  return value ? Number(value) : null;
+}
+
+/** One selectable value type of the type column, system values first. */
+function quickFieldTypeOptions(valueTypes, selectedId) {
+  return (valueTypes || []).map((type) => `<option value="${ui.escapeHtml(type.id)}"${
+    type.id === selectedId ? ' selected' : ''}>${ui.escapeHtml(type.label)}</option>`).join('');
+}
+
+/** Required flag of a column, following the creation mode chosen for the whole list. */
+function quickFieldRequired(column, mode) {
+  if (mode === 'REQUIRED_ALL') {
+    return true;
+  }
+  if (mode === 'OPTIONAL_ALL') {
+    return false;
+  }
+  return (column.emptyCount || 0) === 0;
+}
+
+/**
+ * Quick field dialog: creates one field per column of a CSV or Excel file.
+ *
+ * <p>The file is read through a window (sheet, header row, column range, data rows) so a title above the
+ * header or notes below the data do not leak into the definition. The data preview pages lazily through
+ * the window, and the field preview lists the columns that would be created, each with the value type the
+ * field should get. The creation mode decides the required flag: everything required, everything
+ * optional, or automatic, which keeps a column with an empty cell optional.
+ *
+ * @param target {@code { kind: 'BASE' }} for the selected base product, or
+ *               {@code { kind: 'PRODUCT', id }} for a product of a standalone base product
+ */
+function openQuickFields(target) {
+  if (target.kind === 'PRODUCT' && state.drawerLocked) {
+    ui.toast(t('products.lock.actionHint'), 'error');
+    return;
+  }
+  const baseId = state.baseId;
+  if (!baseId) {
+    return;
+  }
+  const modal = ui.openModal(t('products.quick.title'), `
+    <div class="qf-hero-row">
+      <section class="qf-hero" id="qfZone" tabindex="0" role="button">
+        <span class="qf-hero-badge" id="qfHeroBadge">${ui.icon('upload', 22)}</span>
+        <div class="qf-hero-main">
+          <div class="qf-hero-title">${ui.escapeHtml(t('products.quick.fileTitle'))}</div>
+          <div class="qf-hero-hint">${ui.escapeHtml(t('products.quick.hint'))}</div>
+        </div>
+        <div class="qf-hero-side">
+          <span class="qf-cta">${ui.icon('folder', 14)}<span>${
+  ui.escapeHtml(t('products.quick.choose'))}</span></span>
+          <span class="qf-file-chip hidden" id="qfPicked"></span>
+        </div>
+        <input type="file" id="qfInput" accept=".csv,.xlsx,.xls" hidden>
+      </section>
+      <div class="qf-sheet hidden" id="qfSheetField">
+        <label>${ui.escapeHtml(t('products.quick.sheet'))}</label>
+        <select id="qfSheet"></select>
+      </div>
+    </div>
+    <section class="qf-sec">
+      <header class="qf-sec-head">
+        <span class="qf-sec-badge">1</span>
+        <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.window'))}</h4>
+          <p>${ui.escapeHtml(t('products.quick.sub.window'))}</p></div>
+        <div class="qf-toggles">
+          <label class="qf-toggle"><input type="checkbox" id="qfTrim" checked>
+            <span>${ui.escapeHtml(t('products.quick.trim'))}</span></label>
+          <label class="qf-toggle"><input type="checkbox" id="qfSkipEmpty" checked>
+            <span>${ui.escapeHtml(t('products.quick.skipEmptyRows'))}</span></label>
+        </div>
+      </header>
+      <div class="qf-fields">
+        <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.headerRow'))}</span>
+          <input type="number" id="qfHeaderRow" min="1" step="1" value="1"></label>
+        <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.startColumn'))}</span>
+          <input type="number" id="qfStartColumn" min="1" step="1" value="1"></label>
+        <div class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.endColumn'))}</span>
+          <div class="qf-control">
+            <input type="number" id="qfEndColumn" min="1" step="1"
+                   placeholder="${ui.escapeHtml(t('products.quick.toEnd'))}">
+            <button type="button" class="qf-bound" id="qfBoundColumn"
+                    title="${ui.escapeHtml(t('products.quick.bounds.column'))}"
+                    aria-label="${ui.escapeHtml(t('products.quick.bounds.column'))}">${
+  ui.icon('to-end', 13)}</button>
+          </div></div>
+        <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.dataStartRow'))}</span>
+          <input type="number" id="qfDataStartRow" min="1" step="1"
+                 placeholder="${ui.escapeHtml(t('products.quick.auto'))}"></label>
+        <div class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.dataEndRow'))}</span>
+          <div class="qf-control">
+            <input type="number" id="qfDataEndRow" min="1" step="1"
+                   placeholder="${ui.escapeHtml(t('products.quick.toEnd'))}">
+            <button type="button" class="qf-bound" id="qfBoundRow"
+                    title="${ui.escapeHtml(t('products.quick.bounds.row'))}"
+                    aria-label="${ui.escapeHtml(t('products.quick.bounds.row'))}">${
+  ui.icon('to-end', 13)}</button>
+          </div></div>
+        <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.headerCase'))}</span>
+          <select id="qfHeaderCase">
+            <option value="NONE">${ui.escapeHtml(t('products.quick.headerCase.none'))}</option>
+            <option value="UPPER">${ui.escapeHtml(t('products.quick.headerCase.upper'))}</option>
+            <option value="LOWER">${ui.escapeHtml(t('products.quick.headerCase.lower'))}</option>
+          </select></label>
+      </div>
+    </section>
+    <section class="qf-sec qf-grow">
+      <header class="qf-sec-head">
+        <span class="qf-sec-badge">2</span>
+        <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.rows'))}</h4>
+          <p id="qfRowsSub"></p></div>
+        <div class="qf-pager">
+          <select id="qfPageSize" class="qf-page-size" title="${ui.escapeHtml(t('products.quick.pageSize'))}">
+            <option value="20">20</option><option value="50">50</option><option value="100">100</option>
+          </select>
+          <button type="button" class="qf-nav" id="qfPrev"
+                  title="${ui.escapeHtml(t('products.quick.rows.prev'))}"
+                  aria-label="${ui.escapeHtml(t('products.quick.rows.prev'))}">&#8249;</button>
+          <span class="qf-page-label" id="qfPageLabel">1 / 1</span>
+          <button type="button" class="qf-nav" id="qfNext"
+                  title="${ui.escapeHtml(t('products.quick.rows.next'))}"
+                  aria-label="${ui.escapeHtml(t('products.quick.rows.next'))}">&#8250;</button>
+        </div>
+      </header>
+      <div class="qf-panel">
+        <div class="qf-empty" id="qfRowsEmpty">
+          <span class="qf-empty-art">${ui.icon('table', 30)}${ui.icon('search', 14)}</span>
+          <span>${ui.escapeHtml(t('products.quick.rows.empty'))}</span>
+        </div>
+        <div class="qf-table-wrap hidden" id="qfRowsWrap">
+          <table class="qf-table" id="qfRows"></table>
+        </div>
+      </div>
+    </section>
+    <section class="qf-sec qf-grow">
+      <header class="qf-sec-head">
+        <span class="qf-sec-badge">3</span>
+        <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.fields'))}</h4>
+          <div class="qf-stats" id="qfSummary">${ui.escapeHtml(t('products.quick.fields.pending'))}</div></div>
+        <div class="qf-modes" role="radiogroup" title="${ui.escapeHtml(t('products.quick.mode.caption'))}">
+          <label class="qf-mode"><input type="radio" name="qfMode" value="REQUIRED_ALL">
+            <span>${ui.escapeHtml(t('products.quick.mode.requiredAll'))}</span></label>
+          <label class="qf-mode"><input type="radio" name="qfMode" value="OPTIONAL_ALL">
+            <span>${ui.escapeHtml(t('products.quick.mode.optionalAll'))}</span></label>
+          <label class="qf-mode"><input type="radio" name="qfMode" value="AUTO" checked>
+            <span>${ui.escapeHtml(t('products.quick.mode.auto'))}</span></label>
+        </div>
+      </header>
+      <div class="qf-panel">
+        <div class="qf-empty" id="qfFieldsEmpty">
+          <span class="qf-empty-art">${ui.icon('layers', 30)}</span>
+          <span>${ui.escapeHtml(t('products.quick.fields.empty'))}</span>
+        </div>
+        <div class="qf-table-wrap hidden" id="qfFieldsWrap">
+          <table class="qf-table" id="qfFields"></table>
+        </div>
+      </div>
+    </section>`,
+  `<button class="tool-btn" id="qfCancel">${ui.escapeHtml(t('common.cancel'))}</button>
+   <button class="tool-btn primary qf-create" id="qfCreate" disabled>${
+  ui.icon('plus', 14)}<span>${ui.escapeHtml(t('products.quick.create'))}</span></button>`, { wide: true });
+
+  const root = modal.root;
+  const modalBox = root.querySelector('.modal');
+  if (modalBox) {
+    modalBox.classList.add('qf-modal');
+    const heading = modalBox.querySelector('.modal-head h3');
+    if (heading) {
+      heading.insertAdjacentHTML('afterbegin',
+        `<span class="qf-title-icon">${ui.icon('bolt', 16)}</span>`);
+    }
+  }
+  const summary = root.querySelector('#qfSummary');
+  const rowsEmpty = root.querySelector('#qfRowsEmpty');
+  const fieldsEmpty = root.querySelector('#qfFieldsEmpty');
+  const rowsWrap = root.querySelector('#qfRowsWrap');
+  const fieldsWrap = root.querySelector('#qfFieldsWrap');
+  const heroBadge = root.querySelector('#qfHeroBadge');
+  const rowsSub = root.querySelector('#qfRowsSub');
+  const rowsTable = root.querySelector('#qfRows');
+  const fieldsTable = root.querySelector('#qfFields');
+  const sheetField = root.querySelector('#qfSheetField');
+  const sheetSelect = root.querySelector('#qfSheet');
+  const pageLabel = root.querySelector('#qfPageLabel');
+  const prevButton = root.querySelector('#qfPrev');
+  const nextButton = root.querySelector('#qfNext');
+  const pageSizeSelect = root.querySelector('#qfPageSize');
+  const createButton = root.querySelector('#qfCreate');
+  const picked = root.querySelector('#qfPicked');
+  const zone = root.querySelector('#qfZone');
+  const input = root.querySelector('#qfInput');
+
+  const inspectPath = target.kind === 'BASE'
+    ? `/api/catalog/base-products/${encodeURIComponent(baseId)}/fields/inspect`
+    : `/api/catalog/products/${encodeURIComponent(target.id)}/fields/inspect`;
+  const rowsPath = target.kind === 'BASE'
+    ? `/api/catalog/base-products/${encodeURIComponent(baseId)}/fields/rows`
+    : `/api/catalog/products/${encodeURIComponent(target.id)}/fields/rows`;
+  const createPath = target.kind === 'BASE'
+    ? `/api/catalog/base-products/${encodeURIComponent(baseId)}/fields/from-columns`
+    : `/api/catalog/products/${encodeURIComponent(target.id)}/fields/from-columns`;
+  const boundsPath = target.kind === 'BASE'
+    ? `/api/catalog/base-products/${encodeURIComponent(baseId)}/fields/bounds`
+    : `/api/catalog/products/${encodeURIComponent(target.id)}/fields/bounds`;
+
+  // chosen value types survive a re-read, they are keyed by the column name
+  const chosenTypes = new Map();
+  const pages = new Map();
+  // the last row and column of the sheet, resolved on demand and kept per sheet
+  const bounds = new Map();
+  const order = ui.sequence();
+  const rowsOrder = ui.sequence();
+  let file = null;
+  let analysis = null;
+  let sheetCount = 0;
+  let page = 0;
+  let limit = Number(pageSizeSelect.value) || 20;
+
+  const mode = () => root.querySelector('input[name="qfMode"]:checked').value;
+
+  /** The primary button carries an icon, so its label is replaced rather than its text. */
+  const setCreateLabel = (label) => {
+    createButton.innerHTML = `${ui.icon('plus', 14)}<span>${ui.escapeHtml(label)}</span>`;
+  };
+
+  /** Shows the placeholder of a preview panel until the analysis produced something to list. */
+  const showPanel = (empty, wrap, hasContent) => {
+    empty.classList.toggle('hidden', hasContent);
+    wrap.classList.toggle('hidden', !hasContent);
+  };
+
+  /** Form fields of the window options, shared by the analysis and the paging request. */
+  const windowOptions = () => ({
+    sheetIndex: Number(sheetSelect.value || 0),
+    headerRow: quickFieldNumber(root, '#qfHeaderRow'),
+    startColumn: quickFieldNumber(root, '#qfStartColumn'),
+    endColumn: quickFieldNumber(root, '#qfEndColumn'),
+    dataStartRow: quickFieldNumber(root, '#qfDataStartRow'),
+    dataEndRow: quickFieldNumber(root, '#qfDataEndRow'),
+    headerCase: root.querySelector('#qfHeaderCase').value,
+    skipEmptyRows: root.querySelector('#qfSkipEmpty').checked,
+    trim: root.querySelector('#qfTrim').checked,
+  });
+  const pageOptions = (index) => ({ ...windowOptions(), offset: index * limit, limit });
+
+  const pageCount = () => Math.max(1, Math.ceil(((analysis && analysis.totalRows) || 0) / limit));
+
+  const rowSkeleton = () => {
+    const spans = Math.max((analysis && analysis.columns.length) || 1, 1);
+    return `<tr><td colspan="${spans + 1}" class="qf-loading">${
+      ui.escapeHtml(t('products.quick.rows.loading'))}</td></tr>`;
+  };
+
+  const renderRows = () => {
+    const columns = (analysis && analysis.columns) || [];
+    if (!file || !columns.length) {
+      showPanel(rowsEmpty, rowsWrap, false);
+      rowsTable.innerHTML = '';
+      pageLabel.textContent = t('products.quick.rows.page', 1, 1);
+      prevButton.disabled = true;
+      nextButton.disabled = true;
+      rowsSub.textContent = '';
+      return;
+    }
+    showPanel(rowsEmpty, rowsWrap, true);
+    const head = `<thead><tr><th class="qf-col-index">#</th>${
+      columns.map((column) => `<th>${ui.escapeHtml(column.header)}</th>`).join('')}</tr></thead>`;
+    let body;
+    if (!pages.has(page)) {
+      body = rowSkeleton();
+    } else {
+      const rows = pages.get(page) || [];
+      body = rows.length
+        ? rows.map((values, index) => `<tr><td class="qf-col-index">${
+          page * limit + index + 1}</td>${
+          values.map((value) => `<td>${ui.escapeHtml(value) || '<span class="qf-empty-cell">—</span>'}</td>`)
+            .join('')}</tr>`).join('')
+        : `<tr><td colspan="${columns.length + 1}" class="empty">${
+          ui.escapeHtml(t('products.quick.rows.empty'))}</td></tr>`;
+    }
+    rowsTable.innerHTML = head + `<tbody>${body}</tbody>`;
+    pageLabel.textContent = t('products.quick.rows.page', page + 1, pageCount());
+    prevButton.disabled = page <= 0;
+    nextButton.disabled = page + 1 >= pageCount();
+    rowsSub.textContent = analysis
+      ? t('products.quick.rows.total', analysis.totalRows) + (analysis.truncated
+        ? ' ' + t('products.quick.preview.truncated') : '')
+      : t('products.quick.rows.empty');
+  };
+
+  const renderFields = () => {
+    const columns = (analysis && analysis.columns) || [];
+    if (!columns.length) {
+      fieldsTable.innerHTML = '';
+      showPanel(fieldsEmpty, fieldsWrap, false);
+      summary.textContent = t('products.quick.fields.pending');
+      setCreateLabel(t('products.quick.create'));
+      createButton.disabled = true;
+      return;
+    }
+    showPanel(fieldsEmpty, fieldsWrap, true);
+    const valueTypes = analysis.valueTypes || [];
+    const head = `<tr><th class="qf-col-index">#</th><th>${ui.escapeHtml(t('products.quick.col.header'))}</th>
+      <th>${ui.escapeHtml(t('products.quick.col.type'))}</th>
+      <th>${ui.escapeHtml(t('products.quick.col.required'))}</th>
+      <th class="qf-col-index">${ui.escapeHtml(t('products.quick.col.empty'))}</th>
+      <th>${ui.escapeHtml(t('products.quick.col.status'))}</th>
+      <th>${ui.escapeHtml(t('products.quick.col.sample'))}</th></tr>`;
+    const body = columns.map((column) => {
+      const key = column.header.toLowerCase();
+      const selectedId = chosenTypes.get(key) || analysis.defaultValueTypeId;
+      const required = quickFieldRequired(column, mode());
+      return `<tr${column.exists ? ' class="qf-existing"' : ''}>
+        <td class="qf-col-index">${column.number}</td>
+        <td class="qf-name">${ui.escapeHtml(column.header)}</td>
+        <td><select class="qf-type" data-key="${ui.escapeHtml(key)}"${
+  column.exists ? ' disabled' : ''}>${quickFieldTypeOptions(valueTypes, selectedId)}</select></td>
+        <td><span class="qf-pill ${required ? 'is-on' : 'is-off'}">${ui.escapeHtml(required
+    ? t('products.quick.required') : t('products.quick.optional'))}</span></td>
+        <td class="qf-col-index${column.emptyCount ? ' qf-col-warn' : ''}">${column.emptyCount || '—'}</td>
+        <td><span class="qf-badge ${column.exists ? 'is-muted' : 'is-new'}">${ui.escapeHtml(
+    column.exists ? t('products.quick.status.exists') : t('products.quick.status.new'))}</span></td>
+        <td class="qf-sample">${ui.escapeHtml(column.sample || '—')}</td>
+      </tr>`;
+    }).join('');
+    fieldsTable.innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+    fieldsTable.querySelectorAll('.qf-type').forEach((select) => {
+      select.addEventListener('change', () => chosenTypes.set(select.dataset.key, select.value));
+    });
+    const fresh = columns.filter((column) => !column.exists).length;
+    const empties = columns.filter((column) => column.emptyCount > 0).length;
+    summary.innerHTML = [
+      `<span class="qf-stat">${ui.escapeHtml(t('products.quick.stat.columns', columns.length))}</span>`,
+      `<span class="qf-stat is-accent">${ui.escapeHtml(t('products.quick.stat.create', fresh))}</span>`,
+      `<span class="qf-stat">${ui.escapeHtml(t('products.quick.stat.exists', columns.length - fresh))}</span>`,
+      empties ? `<span class="qf-stat is-warn">${
+        ui.escapeHtml(t('products.quick.stat.empty', empties))}</span>` : '',
+    ].join('');
+    setCreateLabel(t('products.quick.createCount', fresh));
+    createButton.disabled = fresh === 0;
+  };
+
+  /** Loads one page of the data preview; cached pages are painted without another request. */
+  const showPage = async (index) => {
+    page = Math.min(Math.max(index, 0), pageCount() - 1);
+    renderRows();
+    if (!file || pages.has(page)) {
+      return;
+    }
+    const isCurrent = rowsOrder.next();
+    const wanted = page;
+    try {
+      const data = await api.upload(rowsPath, file, pageOptions(wanted));
+      pages.set(wanted, data.rows || []);
+      if (isCurrent() && page === wanted) {
+        renderRows();
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        ui.showError(error);
+      }
+    }
+  };
+
+  /** Seeds the end of the window with the last used row or column, then leaves the value editable. */
+  const fillBound = async (kind) => {
+    if (!file) {
+      ui.toast(t('products.quick.needFile'), 'error');
+      return;
+    }
+    const key = String(sheetSelect.value || 0);
+    try {
+      let data = bounds.get(key);
+      if (!data) {
+        data = await api.upload(boundsPath, file, windowOptions());
+        bounds.set(key, data);
+      }
+      const input = root.querySelector(kind === 'column' ? '#qfEndColumn' : '#qfDataEndRow');
+      input.value = (kind === 'column' ? data.lastColumn : data.lastRow) || '';
+      // focus so the seeded number can be stepped up and down right away
+      input.focus();
+      input.select();
+      reInspect();
+    } catch (error) {
+      ui.showError(error);
+    }
+  };
+
+  const runInspect = async () => {
+    if (!file) {
+      return;
+    }
+    const isCurrent = order.next();
+    createButton.disabled = true;
+    try {
+      const read = await api.upload(inspectPath, file, { ...windowOptions(), limit });
+      if (!isCurrent()) {
+        return;
+      }
+      analysis = read;
+      pages.clear();
+      pages.set(0, read.rows || []);
+      page = 0;
+      const names = read.sheetNames || [];
+      if (names.length !== sheetCount) {
+        sheetCount = names.length;
+        sheetSelect.innerHTML = names
+          .map((name, index) => `<option value="${index}">${ui.escapeHtml(name)}</option>`).join('');
+        sheetField.classList.toggle('hidden', names.length < 2);
+      }
+      sheetSelect.value = String(read.sheetIndex || 0);
+      if (read.issue) {
+        rowsSub.textContent = read.issue;
+        summary.innerHTML = `<span class="qf-stat is-warn">${ui.escapeHtml(read.issue)}</span>`;
+        rowsTable.innerHTML = '';
+        fieldsTable.innerHTML = '';
+        showPanel(rowsEmpty, rowsWrap, false);
+        showPanel(fieldsEmpty, fieldsWrap, false);
+        setCreateLabel(t('products.quick.create'));
+        createButton.disabled = true;
+        pageLabel.textContent = t('products.quick.rows.page', 1, 1);
+        prevButton.disabled = true;
+        nextButton.disabled = true;
+        return;
+      }
+      renderRows();
+      renderFields();
+    } catch (error) {
+      if (isCurrent()) {
+        analysis = null;
+        pages.clear();
+        ui.showError(error);
+      }
+    }
+  };
+  const reInspect = ui.debounce(runInspect, 260);
+
+  const readFile = (selected) => {
+    if (!selected) {
+      return;
+    }
+    file = selected;
+    picked.classList.remove('hidden');
+    picked.innerHTML = `<span class="qf-file-name">${ui.escapeHtml(selected.name)}</span>`;
+    zone.classList.add('is-filled');
+    bounds.clear();
+    if (heroBadge) {
+      const spreadsheet = /\.(xlsx|xls)$/i.test(selected.name);
+      heroBadge.innerHTML = ui.icon(spreadsheet ? 'table' : 'file', 22);
+    }
+    runInspect();
+  };
+  zone.addEventListener('click', (event) => {
+    // the hidden input sits inside the zone, so its own click must not reopen the picker
+    if (event.target !== input) {
+      input.click();
+    }
+  });
+  zone.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      input.click();
+    }
+  });
+  input.addEventListener('change', () => readFile(input.files && input.files[0]));
+  zone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    zone.classList.add('is-drag');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-drag'));
+  zone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    zone.classList.remove('is-drag');
+    readFile(event.dataTransfer?.files?.[0]);
+  });
+
+  root.querySelector('#qfBoundColumn').addEventListener('click', () => fillBound('column'));
+  root.querySelector('#qfBoundRow').addEventListener('click', () => fillBound('row'));
+  ['#qfSheet', '#qfHeaderRow', '#qfStartColumn', '#qfEndColumn', '#qfDataStartRow', '#qfDataEndRow',
+    '#qfHeaderCase', '#qfSkipEmpty', '#qfTrim'].forEach((selector) => {
+    root.querySelector(selector).addEventListener('input', reInspect);
+    root.querySelector(selector).addEventListener('change', reInspect);
+  });
+  root.querySelectorAll('input[name="qfMode"]').forEach((radio) => {
+    // the mode only re-labels the existing list, no request is needed
+    radio.addEventListener('change', renderFields);
+  });
+  pageSizeSelect.addEventListener('change', () => {
+    limit = Number(pageSizeSelect.value) || 20;
+    runInspect();
+  });
+  prevButton.addEventListener('click', () => showPage(page - 1));
+  nextButton.addEventListener('click', () => showPage(page + 1));
+
+  root.querySelector('#qfCancel').addEventListener('click', modal.close);
+  createButton.addEventListener('click', async () => {
+    if (!file || !analysis) {
+      ui.toast(t('products.quick.needFile'), 'error');
+      return;
+    }
+    const fields = analysis.columns
+      .filter((column) => !column.exists)
+      .map((column) => ({
+        header: column.header,
+        required: quickFieldRequired(column, mode()),
+        valueTypeId: chosenTypes.get(column.header.toLowerCase()) || analysis.defaultValueTypeId,
+      }));
+    if (!fields.length) {
+      ui.toast(t('products.toast.quickFieldsNothing', analysis.columns.length), 'warn');
+      return;
+    }
+    createButton.disabled = true;
+    try {
+      const result = await api.post(createPath, { fields });
+      const created = (result.created || []).length;
+      if (created) {
+        ui.toast(t('products.toast.quickFieldsCreated', created, fields.length), 'ok');
+      } else {
+        ui.toast(t('products.toast.quickFieldsNothing', fields.length), 'warn');
+      }
+      modal.close();
+      if (target.kind === 'BASE') {
+        await loadBase(baseId);
+      } else {
+        await refreshDrawerKeepingLock(target.id);
+        await refreshBaseKeepingLock(baseId);
+      }
+    } catch (error) {
+      createButton.disabled = false;
+      ui.showError(error);
+    }
+  });
+
+  renderRows();
+  renderFields();
 }
 
 function openProductFieldEditor(product, field) {
@@ -1115,7 +1746,7 @@ async function reorderProductFields(productId, fieldIds) {
 const SEARCH_GROUPS = ['BASE_PRODUCT', 'PRODUCT', 'BASE_FIELD', 'PRODUCT_FIELD'];
 
 function searchRow(hit, query) {
-  const platform = `<span class="chip muted">${ui.escapeHtml(hit.platformCode)}</span>`;
+  const group = `<span class="chip muted">${ui.escapeHtml(hit.groupName || '')}</span>`;
   const base = `<span class="mono">${ui.escapeHtml(hit.baseProductName || '')}</span>`;
   const isField = hit.kind === 'BASE_FIELD' || hit.kind === 'PRODUCT_FIELD';
   const productPart = hit.kind === 'PRODUCT' || hit.kind === 'PRODUCT_FIELD'
@@ -1134,10 +1765,10 @@ function searchRow(hit, query) {
   const showSnippet = !(isField && hit.matchedIn === 'HEADER');
   const snippetHtml = showSnippet ? ui.highlight(ui.escapeHtml(hit.snippet || ''), query) : '';
   return `<div class="gs-row" role="button" tabindex="0"
-      data-kind="${hit.kind}" data-platform="${ui.escapeHtml(hit.platformCode)}"
+      data-kind="${hit.kind}" data-group="${ui.escapeHtml(hit.groupId || '')}"
       data-base="${ui.escapeHtml(hit.baseProductId)}" data-product="${ui.escapeHtml(hit.productId || '')}"
       data-field="${ui.escapeHtml(hit.fieldId || '')}">
-    <span class="gs-path">${platform}${base}${productPart}</span>
+    <span class="gs-path">${group}${base}${productPart}</span>
     <span class="gs-title">${title}${isField ? tagBadges : ''}</span>
     <span class="gs-snippet">${matchBadge}${snippetHtml ? ` ${snippetHtml}` : ''}</span>
     <span class="gs-goto">${ui.escapeHtml(t('search.goto'))} ›</span>
@@ -1147,12 +1778,12 @@ function searchRow(hit, query) {
 let searchTimer = null;
 let searchSequence = 0;
 
-function platformLabel() {
-  const platform = currentPlatform();
-  return platform ? platform.name || platform.code : (state.platformCode || '—');
+function groupLabelOfCurrent() {
+  const group = currentGroup();
+  return group ? groupLabel(group) : '—';
 }
 
-/** Opens the global catalogue search dialog for the current platform. */
+/** Opens the global catalogue search dialog for the current product group. */
 function openGlobalSearch() {
   const modal = ui.openModal(t('search.title'), `
     <input class="gs-input" id="gsInput" type="search" autocomplete="off"
@@ -1162,7 +1793,7 @@ function openGlobalSearch() {
 
   const input = modal.root.querySelector('#gsInput');
   const results = modal.root.querySelector('#gsResults');
-  const scopeText = t('search.scopePlatform', platformLabel());
+  const scopeText = t('search.scopeGroup', groupLabelOfCurrent());
 
   let timer = null;
   let sequence = 0;
@@ -1211,9 +1842,9 @@ function openGlobalSearch() {
       results.innerHTML = '';
       return;
     }
-    const platform = encodeURIComponent(state.platformCode || '');
+    const group = encodeURIComponent(state.groupId || '');
     try {
-      const data = await api.get(`/api/catalog/search?platform=${platform}&q=${encodeURIComponent(query)}`);
+      const data = await api.get(`/api/catalog/search?group=${group}&q=${encodeURIComponent(query)}`);
       if (current === sequence) {
         render(data, query);
       }
@@ -1240,8 +1871,8 @@ function openGlobalSearch() {
 
 async function locate(dataset) {
   try {
-    state.platformCode = dataset.platform;
-    await loadPlatforms();
+    state.groupId = dataset.group || null;
+    await loadGroups();
     await loadBase(dataset.base);
     if (dataset.kind === 'BASE_PRODUCT') {
       ui.flashElement(document.querySelector(`#baseList .item[data-base="${dataset.base}"]`));
@@ -1260,6 +1891,358 @@ async function locate(dataset) {
   } catch (error) {
     ui.showError(error);
   }
+}
+
+// ------------------------------------------------------------- field compare
+
+/** Options of one `<option>` of the compare dialog, keyed by `TYPE:id`. */
+function compareOption(source) {
+  const detail = source.type === 'BASE'
+    ? `${source.groupName || t('products.group.ungrouped')}`
+    : `${source.baseName || '—'}`;
+  return `<option value="${ui.escapeHtml(`${source.type}:${source.id}`)}">${
+    ui.escapeHtml(`${detail} · ${source.name}`)} (${source.fieldCount})</option>`;
+}
+
+/** One `<optgroup>` list of the compare dialog. */
+function compareGroup(label, sources) {
+  if (!sources.length) {
+    return '';
+  }
+  return `<optgroup label="${ui.escapeHtml(label)}">${sources.map(compareOption).join('')}</optgroup>`;
+}
+
+/** Reads a `TYPE:id` selection back into the two fields the API expects. */
+function readCompareSide(root, selector) {
+  const value = root.querySelector(selector).value || '';
+  const split = value.indexOf(':');
+  return split < 0
+    ? { type: '', id: '' }
+    : { type: value.slice(0, split), id: value.slice(split + 1) };
+}
+
+/**
+ * Opens the comparison setup dialog.
+ *
+ * @param leftSide side the caller already knows, so the field list it was opened from becomes the left
+ *                 input; omitted, the currently selected base product is used when there is one
+ */
+async function openFieldCompare(leftSide) {
+  let sources = state.compareSources;
+  if (!sources) {
+    try {
+      sources = await api.get('/api/catalog/compare/sources');
+      state.compareSources = sources;
+    } catch (error) {
+      ui.showError(error);
+      return;
+    }
+  }
+  const bases = sources.filter((source) => source.type === 'BASE');
+  const products = sources.filter((source) => source.type === 'PRODUCT');
+  const options = compareGroup(t('products.compare.baseGroup'), bases)
+    + compareGroup(t('products.compare.productGroup'), products);
+  const selected = leftSide ? `${leftSide.type}:${leftSide.id}`
+    : (state.baseId ? `BASE:${state.baseId}` : '');
+  const modal = ui.openModal(t('products.compare.title'), `
+    <div class="hint" style="margin-bottom:10px">${ui.escapeHtml(t('products.compare.hint'))}</div>
+    <div class="params cmp-params">
+      <div class="field"><label>${ui.escapeHtml(t('products.compare.left'))}</label>
+        <select id="fcLeft">${options}</select></div>
+      <div class="cmp-swap">
+        <button type="button" class="icon-btn" id="fcSwap"
+                title="${ui.escapeHtml(t('products.compare.swap'))}"
+                aria-label="${ui.escapeHtml(t('products.compare.swap'))}">
+          <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+               stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5.5H4M6.2 3.3L4 5.5l2.2 2.2M4 10.5h8M9.8 8.3L12 10.5l-2.2 2.2"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.compare.right'))}</label>
+        <select id="fcRight">${options}</select></div>
+    </div>
+    <div class="params">
+      <div class="field"><label>${ui.escapeHtml(t('products.compare.option.matchBy'))}</label>
+        <select id="fcMatch">
+          <option value="HEADER">${ui.escapeHtml(t('products.compare.matchBy.header'))}</option>
+          <option value="KEY">${ui.escapeHtml(t('products.compare.matchBy.key'))}</option>
+        </select></div>
+    </div>
+    <div class="field">
+      <label class="setting"><input type="checkbox" id="fcOrder">
+        ${ui.escapeHtml(t('products.compare.option.order'))}</label>
+      <label class="setting"><input type="checkbox" id="fcExcludeManaged">
+        ${ui.escapeHtml(t('products.compare.option.excludeManaged'))}</label>
+      <label class="setting"><input type="checkbox" id="fcIgnoreCase" checked>
+        ${ui.escapeHtml(t('products.compare.option.ignoreCase'))}</label>
+    </div>`,
+  `<button class="tool-btn" id="fcCancel">${ui.escapeHtml(t('common.cancel'))}</button>
+   <button class="tool-btn primary" id="fcStart">${ui.escapeHtml(t('products.compare.start'))}</button>`);
+  const left = modal.root.querySelector('#fcLeft');
+  const right = modal.root.querySelector('#fcRight');
+  if (selected && [...left.options].some((option) => option.value === selected)) {
+    left.value = selected;
+  }
+  // the same definition on both sides compares nothing, so the other side moves to a neighbour
+  const avoidSame = () => {
+    if (right.value === left.value && right.options.length > 1) {
+      const next = [...right.options].find((option) => option.value !== left.value);
+      if (next) {
+        right.value = next.value;
+      }
+    }
+  };
+  left.addEventListener('change', avoidSame);
+  avoidSame();
+  modal.root.querySelector('#fcSwap').addEventListener('click', () => {
+    const swap = left.value;
+    left.value = right.value;
+    right.value = swap;
+  });
+
+  modal.root.querySelector('#fcCancel').addEventListener('click', modal.close);
+  modal.root.querySelector('#fcStart').addEventListener('click', async () => {
+    const leftSide = readCompareSide(modal.root, '#fcLeft');
+    const rightSide = readCompareSide(modal.root, '#fcRight');
+    if (!leftSide.id || !rightSide.id) {
+      ui.toast(t('products.compare.needBoth'), 'error');
+      return;
+    }
+    if (leftSide.type === rightSide.type && leftSide.id === rightSide.id) {
+      ui.toast(t('products.compare.sameSide'), 'error');
+      return;
+    }
+    try {
+      const result = await api.post('/api/catalog/compare', {
+        leftType: leftSide.type,
+        leftId: leftSide.id,
+        rightType: rightSide.type,
+        rightId: rightSide.id,
+        compareOrder: modal.root.querySelector('#fcOrder').checked,
+        excludeManaged: modal.root.querySelector('#fcExcludeManaged').checked,
+        ignoreCase: modal.root.querySelector('#fcIgnoreCase').checked,
+        matchBy: modal.root.querySelector('#fcMatch').value,
+      });
+      modal.close();
+      renderFieldCompare(result);
+    } catch (error) {
+      ui.showError(error);
+    }
+  });
+}
+
+/**
+ * One clickable summary chip of the comparison panel.
+ *
+ * <p>The chips stay `aria-pressed` buttons so the filter state is visible and reachable with the
+ * keyboard; several of them combine into a union of the statuses they cover.
+ */
+function compareFilterChip(filter, cls, text) {
+  return `<button type="button" class="chip cmp-filter ${cls}" data-filter="${filter}"
+    aria-pressed="false" title="${ui.escapeHtml(t('products.compare.filterHint'))}">${
+    ui.escapeHtml(text)}</button>`;
+}
+
+/** Human readable side label of the comparison result. */
+function compareSideLabel(side) {
+  return side.type === 'BASE'
+    ? `${t('products.compare.baseGroup')} · ${side.name}`
+    : `${side.baseName || '—'} › ${side.name}`;
+}
+
+/** Markup of one attribute difference row. */
+function compareAttributeRow(diff) {
+  const value = (text) => (text === null || text === undefined || text === ''
+    ? '<span class="muted">—</span>' : ui.escapeHtml(text));
+  return `<tr class="cmp-value">
+    <td>${ui.escapeHtml(t(`products.compare.attr.${diff.attribute}`))}</td>
+    <td class="mono">${value(diff.leftValue)}</td>
+    <td class="mono">${value(diff.rightValue)}</td>
+  </tr>`;
+}
+
+/** Independent panel with the field by field difference of two definitions. */
+function renderFieldCompare(result) {
+  const host = ui.byId('drawerHost') || document.body;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'drawer-backdrop';
+  const header = (text, missing) => (missing
+    ? '<span class="muted">—</span>'
+    : ui.escapeHtml(text));
+  const rows = result.fields.map((field, index) => {
+    const attributes = field.attributes.map((diff) => `<span class="chip muted">${
+      ui.escapeHtml(t(`products.compare.attr.${diff.attribute}`))}</span>`).join(' ');
+    const expandable = field.attributes.length > 0;
+    const chips = field.managed && !result.options.excludeManaged
+      ? ` <span class="chip muted">${ui.escapeHtml(t('products.compare.managed'))}</span>` : '';
+    return `
+      <tr class="cmp-field cmp-${field.status.toLowerCase()}" data-cmp-row="${index}"
+          data-status="${field.status}" data-detail="${expandable ? 1 : 0}"
+          data-search="${ui.escapeHtml(`${field.leftHeader || ''} ${field.rightHeader || ''} ${
+            field.leftFieldKey || ''} ${field.rightFieldKey || ''}`.toLowerCase())}">
+        <td>${ui.escapeHtml(t(`products.compare.status.${field.status}`))}</td>
+        <td title="${ui.escapeHtml(field.leftFieldKey || '')}">${header(field.leftHeader,
+          !field.leftHeader)}${chips}</td>
+        <td title="${ui.escapeHtml(field.rightFieldKey || '')}">${header(field.rightHeader,
+          !field.rightHeader)}</td>
+        <td class="num">${field.leftIndex || '—'} → ${field.rightIndex || '—'}</td>
+        <td class="attr-chips">${attributes || '<span class="muted">—</span>'}</td>
+        <td class="num">${expandable ? ui.icon('expand', 12) : ''}</td>
+      </tr>
+      ${expandable ? `<tr class="cmp-detail" data-cmp-detail="${index}" hidden><td colspan="6">
+        <table class="cmp-table"><thead><tr>
+          <th>${ui.escapeHtml(t('products.compare.col.attribute'))}</th>
+          <th>${ui.escapeHtml(t('products.compare.col.leftValue'))}</th>
+          <th>${ui.escapeHtml(t('products.compare.col.rightValue'))}</th>
+        </tr></thead><tbody>${field.attributes.map(compareAttributeRow).join('')}</tbody></table>
+      </td></tr>` : ''}`;
+  }).join('');
+  const summary = result.summary;
+  const optionsOn = t('products.compare.optionsOn',
+    result.options.compareOrder ? t('products.compare.option.order') : '—',
+    result.options.excludeManaged ? t('products.compare.option.excludeManaged') : '—',
+    result.options.ignoreCase ? t('products.compare.caseIgnore')
+      : t('products.compare.caseSensitive'),
+    result.options.matchBy === 'KEY' ? t('products.compare.matchBy.key')
+      : t('products.compare.matchBy.header'));
+  backdrop.innerHTML = `
+    <div class="drawer wide cmp" role="dialog" aria-modal="true">
+      <div class="drawer-head">
+        <div>
+          <h3>${ui.escapeHtml(t('products.compare.summary'))}</h3>
+          <div class="mono-sm">${ui.escapeHtml(compareSideLabel(result.left))} ↔ ${
+            ui.escapeHtml(compareSideLabel(result.right))} · ${ui.escapeHtml(optionsOn)}</div>
+        </div>
+        <div class="row-actions">
+          <button class="modal-close" id="fcClose" aria-label="${ui.escapeHtml(t('common.close'))}">×</button>
+        </div>
+      </div>
+      <div class="drawer-body">
+        <div class="cmp-summary">
+          ${compareFilterChip('DIFFERENT', summary.fieldsDifferent ? 'fail' : 'muted',
+            t('products.compare.chip.different', summary.fieldsDifferent))}
+          ${compareFilterChip('SAME', 'muted',
+            t('products.compare.chip.same', summary.fieldsSame))}
+          ${result.options.compareOrder ? compareFilterChip('MOVED',
+            summary.fieldsMoved ? 'warn' : 'muted',
+            t('products.compare.chip.moved', summary.fieldsMoved)) : ''}
+          ${compareFilterChip('LEFT_ONLY', 'muted',
+            t('products.compare.chip.leftOnly', summary.fieldsLeftOnly))}
+          ${compareFilterChip('RIGHT_ONLY', 'muted',
+            t('products.compare.chip.rightOnly', summary.fieldsRightOnly))}
+          ${compareFilterChip('MATCHED', 'muted',
+            t('products.compare.chip.compared', summary.fieldsCompared))}
+          ${summary.managedExcluded ? `<span class="chip muted">${ui.escapeHtml(
+            t('products.compare.chip.excluded', summary.managedExcluded))}</span>` : ''}
+        </div>
+        <div class="filters-bar">
+          <div class="filter-input">
+            ${ui.icon('search', 14)}
+            <input type="search" id="fcFilter" autocomplete="off"
+                   placeholder="${ui.escapeHtml(t('products.compare.search'))}">
+          </div>
+          <label class="setting"><input type="checkbox" id="fcOnlyDiff">
+            ${ui.escapeHtml(t('products.compare.onlyDiff'))}</label>
+          <span class="filters-count" id="fcCount"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="cmp-table" id="fcTable">
+            <thead><tr>
+              <th>${ui.escapeHtml(t('products.compare.col.status'))}</th>
+              <th>${ui.escapeHtml(t('products.compare.col.left'))}</th>
+              <th>${ui.escapeHtml(t('products.compare.col.right'))}</th>
+              <th class="num">${ui.escapeHtml(t('products.compare.col.order'))}</th>
+              <th>${ui.escapeHtml(t('products.compare.col.attributes'))}</th>
+              <th></th>
+            </tr></thead>
+            <tbody>${rows || `<tr><td colspan="6" class="empty">${
+              ui.escapeHtml(t('products.compare.empty'))}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  host.appendChild(backdrop);
+
+  const filter = backdrop.querySelector('#fcFilter');
+  const onlyDiff = backdrop.querySelector('#fcOnlyDiff');
+  const count = backdrop.querySelector('#fcCount');
+  const fields = [...backdrop.querySelectorAll('#fcTable tbody tr.cmp-field')];
+  // a chip covers one status, the matched chip the three states of a paired field
+  const filters = new Set();
+  const matchesFilter = (status) => {
+    if (!filters.size) {
+      return true;
+    }
+    for (const name of filters) {
+      if (name === status) {
+        return true;
+      }
+      if (name === 'MATCHED' && status !== 'LEFT_ONLY' && status !== 'RIGHT_ONLY') {
+        return true;
+      }
+    }
+    return false;
+  };
+  const apply = () => {
+    const needle = filter.value.trim().toLowerCase();
+    let shown = 0;
+    fields.forEach((row) => {
+      const status = row.dataset.status || '';
+      const matches = (!needle || (row.dataset.search || '').includes(needle))
+        && matchesFilter(status);
+      row.hidden = !matches || (onlyDiff.checked && status === 'SAME');
+      if (row.hidden) {
+        const detail = backdrop.querySelector(`[data-cmp-detail="${row.dataset.cmpRow}"]`);
+        if (detail) {
+          detail.hidden = true;
+        }
+      } else {
+        shown++;
+      }
+    });
+    count.textContent = t('products.compare.count', shown, fields.length);
+  };
+  filter.addEventListener('input', apply);
+  onlyDiff.addEventListener('change', apply);
+  backdrop.querySelectorAll('.cmp-filter').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const name = chip.dataset.filter;
+      if (filters.has(name)) {
+        filters.delete(name);
+      } else {
+        filters.add(name);
+      }
+      chip.setAttribute('aria-pressed', String(filters.has(name)));
+      apply();
+    });
+  });
+  apply();
+
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (event) => {
+    if (event.key === 'Escape') {
+      close();
+    }
+  };
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) {
+      close();
+      return;
+    }
+    const row = event.target.closest('[data-cmp-row]');
+    if (row && row.dataset.detail === '1') {
+      const detail = backdrop.querySelector(`[data-cmp-detail="${row.dataset.cmpRow}"]`);
+      if (detail) {
+        detail.hidden = !detail.hidden;
+      }
+    }
+  });
+  backdrop.querySelector('#fcClose').addEventListener('click', close);
+  document.addEventListener('keydown', onKey);
 }
 
 // ---------------------------------------------------------------------- init
@@ -1293,39 +2276,13 @@ async function init() {
   });
   baseTable.setOptions(state.options);
 
-  ui.on('btnNewBase', 'click', openBaseEditor);  ui.on('btnEditBase', 'click', openBaseMetaEditor);
+  ui.on('btnNewBase', 'click', openBaseEditor);
+  ui.on('btnCompareBase', 'click', () => openFieldCompare(
+    state.baseId ? { type: 'BASE', id: state.baseId } : null));
+  ui.on('btnEditBase', 'click', openBaseMetaEditor);
   ui.on('btnDeleteBase', 'click', deleteBase);
   ui.on('btnAddField', 'click', () => openFieldEditor(null));
-  ui.on('btnQuickFields', 'click', () => {
-    if (!state.base) {
-      return;
-    }
-    ui.byId('quickFieldsFile').click();
-  });
-  ui.on('quickFieldsFile', 'change', async (event) => {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = '';
-    if (!file || !state.base) {
-      return;
-    }
-    const button = ui.byId('btnQuickFields');
-    button.disabled = true;
-    try {
-      const result = await api.upload(
-        `/api/catalog/base-products/${encodeURIComponent(state.baseId)}/fields/from-csv`, file);
-      const created = (result.created || []).length;
-      if (created) {
-        ui.toast(t('products.toast.quickFieldsCreated', created, result.headers || 0), 'ok');
-      } else {
-        ui.toast(t('products.toast.quickFieldsNothing', result.headers || 0), 'warn');
-      }
-      await loadBase(state.baseId);
-    } catch (error) {
-      ui.showError(error);
-    } finally {
-      button.disabled = !(state.base && !state.baseLocked);
-    }
-  });
+  ui.on('btnQuickFields', 'click', () => openQuickFields({ kind: 'BASE' }));
   ui.on('btnNewProduct', 'click', openProductCreator);
   ui.on('btnGlobalSearch', 'click', openGlobalSearch);
   ui.on('btnLockBase', 'click', () => {

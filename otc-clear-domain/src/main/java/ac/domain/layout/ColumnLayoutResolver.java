@@ -36,6 +36,22 @@ public final class ColumnLayoutResolver {
 
     public static SheetLayout resolve(ProductSchema schema, RawTable table, int headerRow,
             int tradeStartColumn) {
+        return resolve(schema, table, headerRow, tradeStartColumn, 0);
+    }
+
+    /**
+     * Classifies the columns of a sheet inside an optional window.
+     *
+     * @param schema           product definition
+     * @param table            sheet holding the header row
+     * @param headerRow        1-based header row
+     * @param tradeStartColumn 1-based first column of the trade block
+     * @param tradeEndColumn   1-based last column the wizard reads, {@code 0} or less means "until the
+     *                         last column that carries a header"
+     * @return layout of the window
+     */
+    public static SheetLayout resolve(ProductSchema schema, RawTable table, int headerRow,
+            int tradeStartColumn, int tradeEndColumn) {
         if (table.rowCount() == 0) {
             throw new LayoutException("NO_DATA_ROWS", "Sheet '" + table.sheetName() + "' is empty");
         }
@@ -54,6 +70,13 @@ public final class ColumnLayoutResolver {
             throw new LayoutException("TRADE_START_OUT_OF_RANGE",
                     "Trade start column " + tradeStartColumn + " is outside the header range");
         }
+        // the wizard may narrow the window; the end can never reach past the last header
+        int endIndex = tradeEndColumn > 0 ? Math.min(tradeEndColumn - 1, lastColumnIndex) : lastColumnIndex;
+        if (endIndex < startIndex) {
+            throw new LayoutException("TRADE_END_OUT_OF_RANGE",
+                    "Trade end column " + (endIndex + 1) + " is left of the trade start column "
+                            + tradeStartColumn);
+        }
         List<FieldDef> fields = schema.fields();
         if (fields.isEmpty()) {
             throw new LayoutException("TRADE_BLOCK_NOT_FOUND",
@@ -61,14 +84,13 @@ public final class ColumnLayoutResolver {
         }
 
         return schema.strictMatch()
-                ? resolveStrict(schema, headers, fields, headerRow, startIndex, lastColumnIndex)
-                : resolveByName(schema, headers, fields, headerRow, startIndex, lastColumnIndex);
+                ? resolveStrict(schema, headers, fields, headerRow, startIndex, endIndex)
+                : resolveByName(schema, headers, fields, headerRow, startIndex, endIndex);
     }
 
     private static SheetLayout resolveStrict(ProductSchema schema, List<String> headers,
             List<FieldDef> fields, int headerRow, int startIndex, int lastColumnIndex) {
-        int endIndex = Math.min(lastColumnIndex, startIndex + fields.size() - 1);
-        Map<Integer, FieldDef> matched = new LinkedHashMap<>();
+        int endIndex = Math.min(lastColumnIndex, startIndex + fields.size() - 1);        Map<Integer, FieldDef> matched = new LinkedHashMap<>();
         int width = endIndex - startIndex + 1;
         for (int offset = 0; offset < width; offset++) {
             FieldDef field = fields.get(offset);

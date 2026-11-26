@@ -59,6 +59,8 @@ public class ExportService {
     public static final String KNOWN_TESTCASE_KEY = "_TestCaseId";
     /** Upper bound of the rows returned by the preview endpoint. */
     private static final int PREVIEW_MAX_ROWS = 500;
+    /** Failed formula cells stored per export record; the count keeps the full total. */
+    private static final int FORMULA_ERROR_LIMIT = 200;
 
     private final CaseService caseService;
     private final TestCaseRepository caseRepository;
@@ -184,8 +186,9 @@ public class ExportService {
 
         List<ValidationIssue> issues = new ArrayList<>();
         ResolvedCase resolved = resolve(tenantId, request, selection, issues);
-        // a formula that cannot be recomputed blocks the run; the precheck above only sees the
-        // stored values, so the recalculation errors are checked here, before anything is written
+        // a formula that cannot be recomputed blocks the run unless the caller asked to accept the
+        // error text in the CSV; the precheck above only sees the stored values, so the
+        // recalculation errors are checked here, before anything is written
         List<ValidationIssue> recalculationErrors = issues.stream()
                 .filter(issue -> issue.level() == ac.domain.casefile.IssueLevel.ERROR)
                 .toList();
@@ -193,7 +196,8 @@ public class ExportService {
             throw new ApiException(ac.core.common.ErrorCode.INVALID_REQUEST,
                     "Formulas could not be recalculated",
                     Map.of("issues", recalculationErrors,
-                            "hint", "Turn formula recalculation off to export the stored values"));
+                            "hint", "Turn formula recalculation off to export the stored values, or"
+                                    + " enable the formula error override to write the error text"));
         }
         CsvContent content = content(selection, resolved);
         List<String> headers = content.headers();
@@ -243,6 +247,12 @@ public class ExportService {
         if (!overrides.isEmpty()) {
             storedOptions.put("overrides", overrides);
         }
+        List<WorkbookRecalculator.FailedCell> formulaErrors = resolved.recalculated().failures();
+        if (!formulaErrors.isEmpty()) {
+            storedOptions.put("forceFormulaErrors", true);
+            storedOptions.put("formulaErrorCount", formulaErrors.size());
+            storedOptions.put("formulaErrors", formulaErrorViews(formulaErrors));
+        }
         ExportJobRow job = new ExportJobRow(exportId, tenantId, selection.schema().id(),
                 selection.schema().name(),
                 request.batchId() != null ? "BATCH" : "SELECTION", scopeBatchId, rows.size(), fileName,
@@ -251,7 +261,26 @@ public class ExportService {
         exportRepository.insert(job);
 
         return new ExportResult(exportId, fileName, rows.size(), size, TimeProvider.display(job.createdAt()),
-                issues.stream().map(ValidationIssue::message).toList(), overrides);
+                issues.stream().map(ValidationIssue::message).toList(), overrides, formulaErrors.size());
+    }
+
+    /**
+     * Stored view of the failed formula cells, capped so one record cannot grow without bound.
+     *
+     * @param failures failed cells of this export
+     * @return list of maps ready for the options JSON
+     */
+    private List<Map<String, Object>> formulaErrorViews(List<WorkbookRecalculator.FailedCell> failures) {
+        return failures.stream().limit(FORMULA_ERROR_LIMIT).map(failure -> {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("caseId", failure.caseId());
+            view.put("fieldKey", failure.key());
+            view.put("header", failure.header());
+            view.put("column", failure.column());
+            view.put("row", failure.row());
+            view.put("error", failure.error());
+            return view;
+        }).toList();
     }
 
     public PageResult<ExportJobRow> history(String tenantId, PageQuery page) {
@@ -660,17 +689,32 @@ public class ExportService {
         WorkbookRecalculator.Result result = WorkbookRecalculator.recalculate(baseline,
                 batch.sheetName(), targets);
         // a formula that cannot be recomputed must not silently fall back to the value cached by the
-        // source file: the export is refused instead, and the caller can switch recalculation off to
-        // export the stored values on purpose
-        result.warnings().stream().limit(20).forEach(message -> issues.add(
-                ValidationIssue.error("FORMULA_RECALC_FAILED", message)));
+        // source file: the export is refused instead, unless the caller accepted the error text, in
+        // which case the cell carries that text and the messages only warn
+        boolean force = request.forceFormulaErrorsEnabled();
+        result.warnings().stream().limit(20).forEach(message -> issues.add(force
+                ? ValidationIssue.warn("FORMULA_RECALC_FAILED", message)
+                : ValidationIssue.error("FORMULA_RECALC_FAILED", message)));
+        if (force) {
+            writeErrorTexts(result);
+        }
         if (result.failed() > 0) {
             log.info("{} formula cell(s) of batch {} could not be recalculated", result.failed(), batchId);
         }
         if (result.evaluated() > 0) {
             log.info("Recalculated {} formula cell(s) for batch {}", result.evaluated(), batchId);
         }
-        return new Recalculated(result.values());
+        return new Recalculated(result.values(), result.failures());
+    }
+
+    /** Puts the error text of every failed formula cell into the value map that feeds the CSV. */
+    private void writeErrorTexts(WorkbookRecalculator.Result result) {
+        for (WorkbookRecalculator.FailedCell failed : result.failures()) {
+            Map<String, String> caseValues = result.values().get(failed.caseId());
+            if (caseValues != null && failed.key() != null) {
+                caseValues.put(failed.key(), failed.error());
+            }
+        }
     }
 
     /** Builds the write-back plan from the batch column mapping and the current case values. */
@@ -731,10 +775,11 @@ public class ExportService {
         return entries;
     }
 
-    /** Recalculated values keyed by case id, then by field key. */
-    private record Recalculated(Map<String, Map<String, String>> values) {
+    /** Recalculated values keyed by case id, then by field key, plus the cells that failed. */
+    private record Recalculated(Map<String, Map<String, String>> values,
+            List<WorkbookRecalculator.FailedCell> failures) {
 
-        static final Recalculated NONE = new Recalculated(Map.of());
+        static final Recalculated NONE = new Recalculated(Map.of(), List.of());
     }
 
     /** Product name reduced to characters that are safe in a file name. */

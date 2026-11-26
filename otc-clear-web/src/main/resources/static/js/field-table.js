@@ -5,6 +5,7 @@
  * highlighting, a read-only lock and drag & drop row reordering.
  */
 import * as ui from './ui.js';
+import { parseScopedQuery, textCondition } from './query.js';
 
 const t = ui.t;
 
@@ -38,7 +39,7 @@ export function createFieldTable(config) {
     // warn: duplicated column names are legal (strict matching disambiguates them),
     // error: name matching cannot map them, so the definition is invalid
     duplicateSeverity: initialDuplicateSeverity,
-    filters: { query: '', valueType: '', role: '', tag: '', requiredOnly: false },
+    filters: { query: '', valueType: '', role: '', tag: '' },
     sort: { key: null, dir: 0 },
     selectedId: null,
     dragId: null,
@@ -74,15 +75,42 @@ export function createFieldTable(config) {
 
   function activeFilterCount() {
     const f = state.filters;
-    return [f.query, f.valueType, f.role, f.tag].filter(Boolean).length + (f.requiredOnly ? 1 : 0);
+    return [f.query, f.valueType, f.role, f.tag].filter(Boolean).length;
   }
 
   function isViewModified() {
     return activeFilterCount() > 0 || Boolean(state.sort.key);
   }
 
+  /** Text a scope-limited token is matched against; the first level of the search syntax. */
+  const searchScopes = {
+    field: (field) => [field.header, ...(field.aliases || [])],
+    tag: (field) => [
+      ...(field.tags || []),
+      ...(field.tags || []).map((id) => (metaItem('FIELD_TAG', id) || {}).label || id),
+    ],
+    remark: (field) => [field.remark || ''],
+  };
+
+  /** Everything a token without a scope is matched against. */
+  const searchAll = (field) => [
+    ...searchScopes.field(field),
+    label('VALUE_TYPE', field.valueTypeId),
+    label('FIELD_ROLE', field.roleId),
+    ...searchScopes.tag(field),
+    ...searchScopes.remark(field),
+  ];
+
+  /**
+   * Parses the search box: bare text matches everything, "field:abc" limits the match to one scope
+   * and "field:startswith:abc" adds an operator, which is the deepest form (three levels). A leading
+   * "!" or "not:" negates the token. Names and remarks carry no numbers, so the numeric operators
+   * fall back to a plain substring ({@link textCondition}).
+   */
+  const matchesQuery = (text) => parseScopedQuery(text, searchScopes, searchAll, textCondition);
+
   function matches(field) {
-    const { query, valueType, role, tag, requiredOnly } = state.filters;
+    const { query, valueType, role, tag } = state.filters;
     if (valueType && field.valueTypeId !== valueType) {
       return false;
     }
@@ -92,25 +120,10 @@ export function createFieldTable(config) {
     if (tag && !(field.tags || []).includes(tag)) {
       return false;
     }
-    if (requiredOnly && !field.required) {
-      return false;
-    }
-    const q = normalize(query);
-    if (!q) {
+    if (!normalize(query)) {
       return true;
     }
-    return [
-      field.header,
-      ...(field.aliases || []),
-      label('VALUE_TYPE', field.valueTypeId),
-      label('FIELD_ROLE', field.roleId),
-      ...(field.tags || []),
-      ...(field.tags || []).map((id) => (metaItem('FIELD_TAG', id) || {}).label || id),
-      field.remark || '',
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(q);
+    return matchesQuery(query)(field);
   }
 
   function compare(left, right) {
@@ -233,9 +246,6 @@ export function createFieldTable(config) {
     }
     if (f.tag) {
       push(`${t('products.column.tags')}: ${(metaItem('FIELD_TAG', f.tag) || {}).label || f.tag}`, 'tag');
-    }
-    if (f.requiredOnly) {
-      push(t('products.field.requiredOnly'), 'requiredOnly');
     }
     if (chips.length > 1) {
       chips.push(`<button type="button" class="filter-clear-all" data-clear="all">${
@@ -452,6 +462,26 @@ export function createFieldTable(config) {
 
   const debouncedFilter = ui.debounce(() => renderRows(), 150);
 
+  /** Shows the three levels of the search syntax: scope, operator, value. */
+  function showSyntaxHelp() {
+    const groupRow = (text) => `<tr><td colspan="2" class="help-group">${ui.escapeHtml(text)}</td></tr>`;
+    const specRows = (spec) => String(spec || '').split(';;').filter(Boolean).map((entry) => {
+      const [syntax, description] = entry.split('|');
+      return `<tr><td><code>${ui.escapeHtml(syntax || '')}</code></td><td>${
+        ui.escapeHtml(description || '')}</td></tr>`;
+    }).join('');
+    ui.openModal(t('products.field.syntax.title'), `
+      <p class="muted">${ui.escapeHtml(t('products.field.syntax.intro'))}</p>
+      <table class="help-table"><tbody>
+        ${groupRow(t('products.field.syntax.scopeTitle'))}
+        ${specRows(t('products.field.syntax.scopeRows'))}
+        ${groupRow(t('products.field.syntax.opTitle'))}
+        ${specRows(t('products.field.syntax.opRows'))}
+        ${groupRow(t('products.field.syntax.exampleTitle'))}
+        ${specRows(t('products.field.syntax.exampleRows'))}
+      </tbody></table>`);
+  }
+
   function bindFilters() {
     const search = node('search');
     search?.addEventListener('input', () => {
@@ -470,11 +500,7 @@ export function createFieldTable(config) {
       state.filters.tag = event.target.value;
       renderRows();
     });
-    node('required')?.addEventListener('click', (event) => {
-      state.filters.requiredOnly = !state.filters.requiredOnly;
-      event.currentTarget.classList.toggle('on', state.filters.requiredOnly);
-      renderRows();
-    });
+    node('help')?.addEventListener('click', showSyntaxHelp);
     node('reset')?.addEventListener('click', resetView);
     node('chips')?.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-clear]');
@@ -556,9 +582,6 @@ export function createFieldTable(config) {
     }
     if (target === 'sort') {
       state.sort = { key: null, dir: 0 };
-    } else if (target === 'requiredOnly') {
-      state.filters.requiredOnly = false;
-      node('required')?.classList.remove('on');
     } else {
       state.filters[target] = '';
       const roles = { query: 'search', valueType: 'type', role: 'role', tag: 'tag' };
@@ -574,7 +597,7 @@ export function createFieldTable(config) {
   }
 
   function resetView() {
-    state.filters = { query: '', valueType: '', role: '', tag: '', requiredOnly: false };
+    state.filters = { query: '', valueType: '', role: '', tag: '' };
     state.sort = { key: null, dir: 0 };
     state.selectedId = null;
     const search = node('search');
@@ -587,7 +610,6 @@ export function createFieldTable(config) {
         select.value = '';
       }
     });
-    node('required')?.classList.remove('on');
     render();
   }
 

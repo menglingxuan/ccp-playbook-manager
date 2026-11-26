@@ -2,18 +2,24 @@ package ac.web.api;
 
 import ac.core.service.product.FieldRequest;
 import ac.core.service.product.ProductDefinitionService;
+import ac.core.service.product.ProductFieldCompareService;
 import ac.core.service.product.ProductFieldUpdate;
 import ac.core.service.product.ProductSearchService;
+import ac.core.service.product.QuickFieldImportService;
 import ac.core.service.product.ProductViews.BaseFieldView;
 import ac.core.service.product.ProductViews.BaseProductDetail;
 import ac.core.service.product.ProductViews.BaseProductSummary;
-import ac.core.service.product.ProductViews.PlatformView;
+import ac.core.service.product.ProductViews.ProductGroupView;
 import ac.core.service.product.ProductViews.ProductDetail;
 import ac.core.service.product.ProductViews.ProductFieldView;
 import ac.core.service.product.ProductViews.ProductSummary;
 import ac.core.common.ApiException;
 import ac.web.config.TenantProvider;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -28,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * Product definition endpoints: platform to base product to concrete product.
+ * Product definition endpoints: product group to base product to concrete product.
  *
  * <p>These endpoints edit the definition tables; {@code /api/products} exposes the resolved schemas.
  */
@@ -38,34 +44,62 @@ public class ProductDefinitionController {
 
     private final ProductDefinitionService definitions;
     private final ProductSearchService search;
+    private final ProductFieldCompareService fieldCompare;
+    private final QuickFieldImportService quickFields;
     private final TenantProvider tenantProvider;
 
     public ProductDefinitionController(ProductDefinitionService definitions, ProductSearchService search,
+            ProductFieldCompareService fieldCompare, QuickFieldImportService quickFields,
             TenantProvider tenantProvider) {
         this.definitions = definitions;
         this.search = search;
+        this.fieldCompare = fieldCompare;
+        this.quickFields = quickFields;
         this.tenantProvider = tenantProvider;
     }
 
     // ---------------------------------------------------------------- catalogue
 
     @GetMapping
-    public List<PlatformView> platforms() {
-        return definitions.platforms(tenantId());
+    public List<ProductGroupView> groups() {
+        return definitions.groups(tenantId());
     }
 
-    /** Global search, optionally limited to one platform, across base products, products and fields. */
+    /** Global search, optionally limited to one product group, across base products, products and fields. */
     @GetMapping("/search")
     public ProductSearchService.Result searchCatalog(@RequestParam("q") String query,
-            @RequestParam(value = "platform", required = false) String platform) {
-        return search.search(tenantId(), platform, query);
+            @RequestParam(value = "group", required = false) String group) {
+        return search.search(tenantId(), group, query);
     }
 
-    @PostMapping("/platforms/{platform}/base-products")
-    public BaseProductSummary createBaseProduct(@PathVariable String platform,
+    /** Every base product and product, the options of the field comparison picker. */
+    @GetMapping("/compare/sources")
+    public List<ProductFieldCompareService.Source> compareSources() {
+        return fieldCompare.sources(tenantId());
+    }
+
+    /**
+     * Compares the field definitions of two catalogue entries.
+     *
+     * <p>Either side may be a base product or a product, in any combination. The comparison is
+     * read-only and answers the resolved rows with their differences.
+     */
+    @PostMapping("/compare")
+    public ProductFieldCompareService.Result compareFields(
+            @RequestBody ProductFieldCompareService.Request request) {
+        return fieldCompare.compare(tenantId(), request);
+    }
+
+    /**
+     * Creates a base product in a product group.
+     *
+     * @param groupId value of the built-in product group dictionary the base product belongs to
+     */
+    @PostMapping("/groups/{groupId}/base-products")
+    public BaseProductSummary createBaseProduct(@PathVariable String groupId,
             @RequestBody BaseProductRequest request) {
-        return definitions.createBaseProduct(tenantId(), platform, request.name(), request.nickName(),
-                request.description());
+        return definitions.createBaseProduct(tenantId(), groupId, request.name(), request.nickName(),
+                request.description(), request.fieldMode());
     }
 
     // ------------------------------------------------------------- base products
@@ -128,6 +162,53 @@ public class ProductDefinitionController {
         }
     }
 
+    /**
+     * Analyses a file for the quick field dialog of a base product without creating anything.
+     *
+     * @param id      base product identifier
+     * @param file    delimited or Excel file
+     * @param options header row, column range, data row window, required mode and scan options
+     */
+    @PostMapping(value = "/base-products/{id}/fields/inspect",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Analysis inspectBaseFields(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        return quickFields.inspectBase(tenantId(), id, contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /** Returns one page of the quick field data preview of a base product. */
+    @PostMapping(value = "/base-products/{id}/fields/rows",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Page quickFieldRows(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        return quickFields.rowsBase(tenantId(), id, contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /** Returns the last row and last column with content for the read window of a base product. */
+    @PostMapping(value = "/base-products/{id}/fields/bounds",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Bounds quickFieldBounds(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        definitions.baseFieldHeaders(tenantId(), id);
+        return quickFields.bounds(tenantId(), contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /**
+     * Creates the reviewed columns on the base product, skipping headers it already defines.
+     *
+     * @param id      base product identifier
+     * @param request column list with the required flag and value type chosen in the dialog
+     */
+    @PostMapping("/base-products/{id}/fields/from-columns")
+    public Map<String, Object> importBaseFieldsFromColumns(@PathVariable String id,
+            @RequestBody QuickFieldRequest request) {
+        List<String> created = quickFields.createBase(tenantId(), id, request.fieldsOrEmpty());
+        return Map.of("created", created);
+    }
+
     @PatchMapping("/base-products/{id}/fields/{fieldId}")
     public BaseFieldView updateField(@PathVariable String id, @PathVariable String fieldId,
             @RequestBody FieldRequest request) {
@@ -173,10 +254,89 @@ public class ProductDefinitionController {
         return Map.of("deleted", true);
     }
 
+    /**
+     * Defines one field inside a product of a standalone base product.
+     *
+     * @param id      product identifier
+     * @param request complete field definition, as for a base product field
+     */
+    @PostMapping("/products/{id}/fields")
+    public ProductFieldView addProductField(@PathVariable String id, @RequestBody FieldRequest request) {
+        return definitions.addProductField(tenantId(), id, request);
+    }
+
+    /** Creates one field per CSV column inside a product of a standalone base product. */
+    @PostMapping("/products/{id}/fields/from-headers")
+    public Map<String, Object> importProductFieldsFromHeaders(@PathVariable String id,
+            @RequestBody HeaderImportRequest request) {
+        List<String> created = definitions.importProductFieldsFromHeaders(tenantId(), id, request.headers());
+        return Map.of("created", created);
+    }
+
+    /**
+     * Creates one field per CSV column inside a product of a standalone base product, using the first
+     * row of the file as headers.
+     *
+     * @param id   product identifier
+     * @param file delimited file whose first row holds the column names
+     */
+    @PostMapping(value = "/products/{id}/fields/from-csv",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> importProductFieldsFromCsv(@PathVariable String id,
+            @RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.invalid("Choose a CSV file to read the column names from");
+        }
+        try {
+            List<String> headers = definitions.readCsvHeaders(file.getInputStream(),
+                    file.getOriginalFilename());
+            List<String> created = definitions.importProductFieldsFromHeaders(tenantId(), id, headers);
+            return Map.of("created", created, "headers", headers.size());
+        } catch (java.io.IOException e) {
+            throw ApiException.invalid("The uploaded file could not be read");
+        }
+    }
+
+    /** Analyses a file for the quick field dialog of a product, without creating anything. */
+    @PostMapping(value = "/products/{id}/fields/inspect",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Analysis inspectProductFields(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        return quickFields.inspectProduct(tenantId(), id, contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /** Returns one page of the quick field data preview of a product. */
+    @PostMapping(value = "/products/{id}/fields/rows",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Page quickFieldRowsOfProduct(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        return quickFields.rowsProduct(tenantId(), id, contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /** Returns the last row and last column with content for the read window of a product. */
+    @PostMapping(value = "/products/{id}/fields/bounds",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public QuickFieldImportService.Bounds quickFieldBoundsOfProduct(@PathVariable String id,
+            @RequestParam("file") MultipartFile file, @RequestParam Map<String, String> options) {
+        definitions.productFieldHeaders(tenantId(), id);
+        return quickFields.bounds(tenantId(), contentOf(file), file.getOriginalFilename(),
+                quickFieldOptions(options));
+    }
+
+    /** Creates the reviewed columns inside a product of a standalone base product. */
+    @PostMapping("/products/{id}/fields/from-columns")
+    public Map<String, Object> importProductFieldsFromColumns(@PathVariable String id,
+            @RequestBody QuickFieldRequest request) {
+        List<String> created = quickFields.createProduct(tenantId(), id, request.fieldsOrEmpty());
+        return Map.of("created", created);
+    }
+
     @PatchMapping("/products/{id}/fields/{fieldId}")
     public ProductFieldView updateProductField(@PathVariable String id, @PathVariable String fieldId,
-            @RequestBody ProductFieldUpdate request) {
-        return definitions.updateProductField(tenantId(), id, fieldId, request);
+            @RequestBody ProductFieldUpdateRequest request) {
+        return definitions.updateProductField(tenantId(), id, fieldId, request.toUpdate());
     }
 
     @DeleteMapping("/products/{id}/fields/{fieldId}")
@@ -206,6 +366,95 @@ public class ProductDefinitionController {
      *
      * @param headers column headers read from the first row of a CSV file
      */
+    /** Reads the uploaded file, rejecting the request when the browser sent an empty part. */
+    private static InputStream contentOf(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.invalid("Choose a file to read the column names from");
+        }
+        try {
+            return file.getInputStream();
+        } catch (IOException e) {
+            throw ApiException.invalid("The uploaded file could not be read");
+        }
+    }
+
+    /** Maps the multipart form fields of the quick field dialog onto the service options. */
+    private static QuickFieldImportService.Options quickFieldOptions(Map<String, String> params) {
+        Map<String, String> values = params == null ? Map.of() : params;
+        return new QuickFieldImportService.Options(
+                integer(values.get("sheetIndex")), integer(values.get("headerRow")),
+                integer(values.get("dataStartRow")), integer(values.get("dataEndRow")),
+                integer(values.get("startColumn")), integer(values.get("endColumn")),
+                bool(values.get("skipEmptyRows")), bool(values.get("trim")),
+                headerCase(values.get("headerCase")),
+                integer(values.get("offset")), integer(values.get("limit")));
+    }
+
+    private static Integer integer(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.trim());
+        } catch (NumberFormatException e) {
+            throw ApiException.invalid("'" + value + "' is not a whole number");
+        }
+    }
+
+    private static Boolean bool(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String text = value.trim();
+        return "true".equalsIgnoreCase(text) || "on".equalsIgnoreCase(text) || "1".equals(text) ? Boolean.TRUE
+                : "false".equalsIgnoreCase(text) || "off".equalsIgnoreCase(text) || "0".equals(text)
+                        ? Boolean.FALSE : null;
+    }
+
+    private static QuickFieldImportService.HeaderCase headerCase(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return QuickFieldImportService.HeaderCase.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw ApiException.invalid("Unknown header case '" + value + "'");
+        }
+    }
+
+    /**
+     * Reviewed column list of the quick field dialog.
+     *
+     * @param fields column name, required flag and value type per field, in file order
+     */
+    public record QuickFieldRequest(List<QuickFieldItem> fields) {
+
+        List<ProductDefinitionService.QuickField> fieldsOrEmpty() {
+            if (fields == null || fields.isEmpty()) {
+                throw ApiException.invalid("At least one column is required");
+            }
+            List<ProductDefinitionService.QuickField> mapped = new ArrayList<>(fields.size());
+            for (QuickFieldItem item : fields) {
+                if (item == null) {
+                    continue;
+                }
+                mapped.add(new ProductDefinitionService.QuickField(item.header(), item.required(),
+                        item.valueTypeId()));
+            }
+            return mapped;
+        }
+    }
+
+    /**
+     * One reviewed column.
+     *
+     * @param header      column name
+     * @param required    required flag chosen in the dialog
+     * @param valueTypeId value type chosen in the dialog, {@code null} keeps text
+     */
+    public record QuickFieldItem(String header, boolean required, String valueTypeId) {
+    }
+
     public record HeaderImportRequest(List<String> headers) {
 
         public HeaderImportRequest {
@@ -216,11 +465,13 @@ public class ProductDefinitionController {
     /**
      * New base product payload.
      *
-     * @param name        display name, unique per platform
-     * @param nickName    optional alias, unique per platform
+     * @param name        display name, unique per product group
+     * @param nickName    optional alias, unique per product group
      * @param description free form note
+     * @param fieldMode   {@code INHERIT} (default) when the base product defines the fields its products
+     *                    inherit, {@code STANDALONE} when every product defines its own fields
      */
-    public record BaseProductRequest(String name, String nickName, String description) {
+    public record BaseProductRequest(String name, String nickName, String description, String fieldMode) {
     }
 
     /**
@@ -229,7 +480,7 @@ public class ProductDefinitionController {
      * @param name        display name
      * @param nickName    optional alias
      * @param description free form note
-     * @param sortOrder   display order within the platform
+     * @param sortOrder   display order within the product group
      */
     public record BaseProductUpdate(String name, String nickName, String description, Integer sortOrder) {
     }
@@ -247,6 +498,30 @@ public class ProductDefinitionController {
 
         public ProductCreateRequest {
             excludedFieldKeys = excludedFieldKeys == null ? List.of() : List.copyOf(excludedFieldKeys);
+        }
+    }
+
+    /**
+     * Product field update payload.
+     *
+     * @param required    required flag
+     * @param sortOrder   display order inside the product
+     * @param tags        tag ids
+     * @param remark      product specific note
+     * @param validationExpr validation expression, {@code null} keeps the stored one
+     * @param fieldKey    internal key, only for a field the product defines itself
+     * @param header      column header, only for a field the product defines itself
+     * @param aliases     alternative headers, only for a field the product defines itself
+     * @param valueTypeId value type id, only for a field the product defines itself
+     * @param roleId      role type id, only for a field the product defines itself
+     */
+    public record ProductFieldUpdateRequest(boolean required, int sortOrder, List<String> tags,
+            String remark, String validationExpr, String fieldKey, String header, List<String> aliases,
+            String valueTypeId, String roleId) {
+
+        ProductFieldUpdate toUpdate() {
+            return new ProductFieldUpdate(required, sortOrder, tags, remark, validationExpr, fieldKey,
+                    header, aliases, valueTypeId, roleId);
         }
     }
 

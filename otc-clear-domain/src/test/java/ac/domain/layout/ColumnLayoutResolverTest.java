@@ -30,6 +30,34 @@ class ColumnLayoutResolverTest {
     }
 
     @Test
+    void anExplicitEndColumnNarrowsTheWindow() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"_TestCaseId", "_Remarks", "A", "B", "C", "Extra Ref"},
+                new String[] {"TC-1", "note", "a1", "b1", "c1", "ref"});
+
+        SheetLayout layout = ColumnLayoutResolver.resolve(TestSchemas.smallWithManaged(), table, 1, 3, 4);
+
+        assertThat(layout.tradeEndColumn()).isEqualTo(4);
+        assertThat(layout.lastColumn()).isEqualTo(4);
+        // the columns past the window are ignored entirely
+        assertThat(layout.assignmentsOf(ColumnKind.UNMAPPED)).isEmpty();
+        assertThat(layout.assignmentsOf(ColumnKind.MANAGED)).extracting(ColumnAssignment::managedKey)
+                .containsExactly("_TestCaseId", "_Remarks");
+        assertThat(layout.missingFields()).containsExactly("c");
+    }
+
+    @Test
+    void anEndColumnLeftOfTheStartColumnIsRejected() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"A", "B", "C"},
+                new String[] {"a1", "b1", "c1"});
+
+        assertThatThrownBy(() -> ColumnLayoutResolver.resolve(TestSchemas.small(), table, 1, 3, 2))
+                .isInstanceOf(LayoutException.class)
+                .hasMessageContaining("left of the trade start column");
+    }
+
+    @Test
     void undeclaredSystemColumnsStayUnmapped() {
         RawTable table = TestTables.table("Sheet1",
                 new String[] {"_TestCaseId", "_Remarks", "A", "B", "C"},

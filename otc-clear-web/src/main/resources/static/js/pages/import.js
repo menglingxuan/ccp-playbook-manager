@@ -24,17 +24,25 @@ const state = {
   /** Header cells of the raw preview, kept while paging moves past the header row. */
   rawHeader: [],
   rawHeaderKey: null,
-  /** Sheet level issues of the head preview; the pager merges the issues of the visible page. */
-  headIssues: [],
   /** Sheets ticked for the "import selected sheets" action. */
   selectedSheets: new Set(),
   timer: null,
+  /** Last row / column that carry data, cached per sheet and header row. */
+  bounds: new Map(),
+  /** Issues of the finished import, kept so the row aggregation toggle can repaint them. */
+  resultIssues: [],
 };
+
+/** Whether the issue lists aggregate their entries per sheet row. */
+function groupIssuesByRow() {
+  return Boolean(ui.byId('issueGroupByRow')?.checked);
+}
 
 function currentInputs() {
   return {
     headerRow: Number(ui.byId('headerRow').value || 0),
     tradeStartColumn: Number(ui.byId('tradeStartColumn').value || 0),
+    tradeEndColumn: Number(ui.byId('tradeEndColumn').value || 0),
     dataStartRow: Number(ui.byId('dataStartRow').value || 0),
     dataEndRow: Number(ui.byId('dataEndRow').value || 0),
   };
@@ -146,7 +154,8 @@ async function refreshPreview(useDetectedValues = false) {
 /** Raw preview: headers and cell values only, no field mapping. */
 async function loadRawPreview() {
   const token = previewOrder.next();
-  const headerRow = Math.max(1, currentInputs().headerRow || 1);
+  const inputs = currentInputs();
+  const headerRow = Math.max(1, inputs.headerRow || 1);
   const base = `/api/uploads/${encodeURIComponent(state.upload.uploadId)}/sheets/${state.sheetIndex}`;
   state.loadingRows = true;
   renderPager();
@@ -156,17 +165,28 @@ async function loadRawPreview() {
       return false;
     }
     state.raw = raw;
-    state.rows = raw.rows || [];
+    // the window the wizard shows: columns from the start column to the end column, rows up to the
+    // end row, so the raw preview follows the same range as the definition backed one
+    const from = Math.max(0, (inputs.tradeStartColumn || 1) - 1);
+    const to = inputs.tradeEndColumn > 0 ? inputs.tradeEndColumn : Number.MAX_SAFE_INTEGER;
+    const clip = (values) => (values || []).slice(from, Math.min(to, (values || []).length));
+    state.rows = (raw.rows || [])
+      .filter((row) => !inputs.dataEndRow || row.row <= inputs.dataEndRow)
+      .map((row) => ({ ...row, values: clip(row.values) }));
     // the pager counts data rows, so the header row is not part of the total
-    state.totalRows = Math.max(0, Number(raw.totalRows || 0) - headerRow);
-    const headerKey = `${state.sheetIndex}:${headerRow}`;
+    let total = Math.max(0, Number(raw.totalRows || 0) - headerRow);
+    if (inputs.dataEndRow > 0) {
+      total = Math.max(0, Math.min(total, inputs.dataEndRow - headerRow));
+    }
+    state.totalRows = total;
+    const headerKey = `${state.sheetIndex}:${headerRow}:${from}:${to}`;
     if (state.rawHeaderKey !== headerKey) {
       // the header sits above the first page, so it is fetched once per sheet and layout
       const head = await get(`${base}/raw?rows=1&offset=${headerRow - 1}`);
       if (!token()) {
         return false;
       }
-      state.rawHeader = (head.rows && head.rows[0] ? head.rows[0].values : []) || [];
+      state.rawHeader = clip((head.rows && head.rows[0] ? head.rows[0].values : []) || []);
       state.rawHeaderKey = headerKey;
     }
     state.preview = null;
@@ -194,6 +214,7 @@ async function loadProductPreview(useDetectedValues = false) {
     productId: state.productId || null,
     headerRow: inputs.headerRow || null,
     tradeStartColumn: inputs.tradeStartColumn || null,
+    tradeEndColumn: inputs.tradeEndColumn || null,
     dataStartRow: inputs.dataStartRow || null,
     dataEndRow: inputs.dataEndRow || null,
     sampleLimit: state.pageSize,
@@ -206,11 +227,21 @@ async function loadProductPreview(useDetectedValues = false) {
       return false;
     }
     state.preview = response.preview;
-    state.headIssues = response.preview.issues || [];
     state.raw = null;
     state.productId = response.productId;
     ui.byId('productSelect').value = response.productId;
     const layout = response.preview.layout;
+    if (!layout) {
+      // the window does not resolve (e.g. the end row sits above the start row): keep the reason on
+      // screen instead of leaving the previous table in place
+      state.rows = [];
+      state.totalRows = 0;
+      const issues = response.preview.issues || [];
+      const first = issues.find((issue) => issue.level === 'ERROR') || issues[0];
+      renderBlockedPreview(first ? first.message : '无法解析该表的结构', issues);
+      updateProductHint();
+      return false;
+    }
     if (layout) {
       if (useDetectedValues || !inputs.headerRow) {
         ui.byId('headerRow').value = layout.headerRow;
@@ -243,7 +274,7 @@ async function loadProductPreview(useDetectedValues = false) {
   }
 }
 
-function renderBlockedPreview(message) {
+function renderBlockedPreview(message, issues = []) {
   ui.byId('validityLamp').className = 'status-lamp bad';
   ui.byId('validityLamp').textContent = '无法校验';
   ui.byId('previewLegend').classList.add('hidden');
@@ -253,7 +284,7 @@ function renderBlockedPreview(message) {
   state.rows = [];
   state.totalRows = 0;
   renderPager();
-  renderIssues([]);
+  renderIssues(issues);
 }
 
 /**
@@ -278,6 +309,7 @@ async function loadPageRows() {
         productId: state.productId || null,
         headerRow: inputs.headerRow || null,
         tradeStartColumn: inputs.tradeStartColumn || null,
+        tradeEndColumn: inputs.tradeEndColumn || null,
         dataStartRow: inputs.dataStartRow || null,
         dataEndRow: inputs.dataEndRow || null,
         sampleLimit: state.pageSize,
@@ -288,8 +320,9 @@ async function loadPageRows() {
     }
     state.rows = page.rows || [];
     state.totalRows = Number(page.totalRows || 0);
-    // the paper trail of the visible page: sheet level issues stay, row issues follow the pager
-    state.preview = { ...state.preview, issues: [...(state.headIssues || []), ...(page.issues || [])] };
+    // the page carries the sheet level issues and the ones of its own rows, so it replaces the list
+    // instead of extending it (the head preview would duplicate the sheet level ones)
+    state.preview = { ...state.preview, issues: page.issues || [] };
     if (state.offset > 0 && state.rows.length === 0 && state.totalRows > 0) {
       // the last page moved (rows were deleted or the end row changed): show the valid last page
       state.offset = Math.max(0, (Math.ceil(state.totalRows / state.pageSize) - 1) * state.pageSize);
@@ -316,6 +349,47 @@ function goToPage(offset) {
     return;
   }
   loadRawPreview();
+}
+
+// ------------------------------------------------------------------ bounds
+
+/** Last row and column that carry data of the current sheet, cached per sheet and header row. */
+async function sheetBounds() {
+  const headerRow = Math.max(1, currentInputs().headerRow || 1);
+  const key = `${state.sheetIndex}:${headerRow}`;
+  if (state.bounds.has(key)) {
+    return state.bounds.get(key);
+  }
+  const url = `/api/uploads/${encodeURIComponent(state.upload.uploadId)}/sheets/${state.sheetIndex}`
+    + `/bounds?headerRow=${headerRow}`;
+  const bounds = await get(url);
+  state.bounds.set(key, bounds);
+  return bounds;
+}
+
+/**
+ * Seeds the end column or the end row with the last cell that holds data, like the quick field
+ * dialog does; the value stays editable and is scanned again right away.
+ *
+ * @param {'column'|'row'} kind which end of the window to fill
+ */
+async function fillBound(kind) {
+  if (!state.upload) {
+    ui.toast('请先上传文件', 'error');
+    return;
+  }
+  try {
+    const bounds = await sheetBounds();
+    const input = ui.byId(kind === 'column' ? 'tradeEndColumn' : 'dataEndRow');
+    const value = kind === 'column' ? bounds.lastColumn : bounds.lastRow;
+    input.value = value ? String(value) : '';
+    input.focus();
+    input.select();
+    rememberParams();
+    await refreshPreview(false);
+  } catch (error) {
+    ui.showError(error);
+  }
 }
 
 /** Pager state: range text and button availability. */
@@ -372,13 +446,12 @@ function formulaOf(row, assignment) {
 }
 
 function renderRawPreview() {
-  const raw = state.raw;
-  if (!raw) {
+  if (!state.raw) {
     return;
   }
   const inputs = currentInputs();
   const headerRow = Math.max(1, inputs.headerRow || 1);
-  const rows = raw.rows || [];
+  const rows = state.rows || [];
   const header = state.rawHeader || [];
   const columnCount = Math.max(header.length, ...rows.map((row) => row.values.length), 1);
   const dataRows = rows.filter((row) => row.row > headerRow);
@@ -440,11 +513,10 @@ function renderPreview() {
   const columnClass = (assignment) => (assignment.kind === 'TRADE' ? 'col-trade'
     : assignment.kind === 'MANAGED' ? 'col-managed' : 'col-unmapped');
   const headCells = ['<th class="num">行</th>'].concat(assignments.map((assignment) => {
-    const header = assignment.header || assignment.fieldKey;
-    const label = assignment.kind === 'TRADE'
-      ? `${ui.escapeHtml(header)}<div class="mono-sm">${ui.escapeHtml(assignment.fieldKey)}</div>`
-      : `${ui.escapeHtml(assignment.header || '—')}`;
-    return `<th class="${columnClass(assignment)}">${label}</th>`;
+    // the preview mirrors the file, so a header only carries the column name it was read from
+    const header = assignment.header || '—';
+    const title = assignment.fieldKey ? ` title="${ui.escapeHtml(assignment.fieldKey)}"` : '';
+    return `<th class="${columnClass(assignment)}"${title}>${ui.escapeHtml(header)}</th>`;
   }));
   ui.setHtml('previewHead', headCells.join(''));
 
@@ -506,10 +578,7 @@ function valueOf(row, assignment) {
 function renderIssues(issues) {
   const errors = issues.filter((issue) => issue.level === 'ERROR').length;
   const warns = issues.filter((issue) => issue.level === 'WARN').length;
-  issueList.mount(ui.byId('previewIssues'), issues, {
-    emptyHtml: `<div class="muted">${hasProduct()
-      ? '没有发现问题。' : '选择产品后才会做字段映射校验。'}</div>`,
-  });
+  mountPreviewIssues(issues);
   const summary = ui.byId('previewIssueSummary');
   if (summary) {
     summary.textContent = issues.length
@@ -518,6 +587,15 @@ function renderIssues(issues) {
   }
   ui.byId('previewIssuePanel').open = false;
   syncIssueToggle(issues.length > 0);
+}
+
+/** Paints the preview issue list with the current row grouping, keeping the fold state. */
+function mountPreviewIssues(issues) {
+  issueList.mount(ui.byId('previewIssues'), issues, {
+    groupByRow: groupIssuesByRow(),
+    emptyHtml: `<div class="muted">${hasProduct()
+      ? '没有发现问题。' : '选择产品后才会做字段映射校验。'}</div>`,
+  });
 }
 
 /** Makes the status lamp a toggle for the issue panel once there is something to show. */
@@ -578,7 +656,7 @@ function selectSheet(index) {
   state.sheetIndex = index;
   renderSheets();
   const remembered = state.params[index];
-  const ids = ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'];
+  const ids = ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'];
   ids.forEach((id) => {
     ui.byId(id).value = (remembered && remembered[id]) || '';
   });
@@ -603,14 +681,15 @@ async function handleFile(file) {
     state.selectedSheets = new Set();
     state.rawHeader = [];
     state.rawHeaderKey = null;
-    state.headIssues = [];
+    state.bounds = new Map();
+    state.resultIssues = [];
     ui.byId('wizardArea').classList.remove('hidden');
     ui.byId('resultPanel').classList.add('hidden');
     ui.byId('uploadInfo').innerHTML =
       `已上传 <strong>${ui.escapeHtml(view.fileName)}</strong> · ${ui.bytes(view.sizeBytes)} · ${view.sheets.length} 个 sheet`;
     setStep(2);
     renderSheets();
-    ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
+    ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
       ui.byId(id).value = '';
     });
     await refreshPreview(false);
@@ -635,10 +714,16 @@ async function saveIssueInlineLimit(value) {
   }
   // repaint with the stored limit: an expanded list may have to fold back into the pager
   const issues = (state.preview && state.preview.issues) || [];
-  issueList.mount(ui.byId('previewIssues'), issues, {
-    emptyHtml: `<div class="muted">${hasProduct()
-      ? '没有发现问题。' : '选择产品后才会做字段映射校验。'}</div>`,
-  });
+  mountPreviewIssues(issues);
+}
+
+/** Repaints the issue lists when the row aggregation toggle flips. */
+function toggleIssueGrouping() {
+  mountPreviewIssues((state.preview && state.preview.issues) || []);
+  const resultIssues = state.resultIssues || [];
+  if (resultIssues.length && ui.byId('resultIssues')) {
+    issueList.mount(ui.byId('resultIssues'), resultIssues, { groupByRow: groupIssuesByRow() });
+  }
 }
 
 // ------------------------------------------------------------------- submit
@@ -672,6 +757,7 @@ function sheetSelection(sheetIndex, params) {
     productId: state.productId,
     headerRow: params.headerRow || 0,
     tradeStartColumn: params.tradeStartColumn || 0,
+    tradeEndColumn: params.tradeEndColumn || 0,
     dataStartRow: params.dataStartRow || 0,
     dataEndRow: params.dataEndRow || 0,
   };
@@ -775,7 +861,12 @@ async function importSelected() {
         continue;
       }
       (preview.issues || []).forEach((issue) => {
-        const entry = { sheet: name, code: issue.code || '', message: issue.message || '' };
+        const entry = {
+          sheet: name,
+          row: issue.row,
+          code: issue.code || '',
+          message: issue.message || '',
+        };
         if (issue.level === 'ERROR' && issue.code !== 'VALIDATION_FAILED') {
           blocking.push(entry);
         } else if (issue.level === 'WARN') {
@@ -819,14 +910,15 @@ function askModal(title, intro, issues, buttons) {
     const host = modal.root.querySelector('#askIssueHost');
     // the pre-check list is a table, so "more" expands inside the table or opens the drawer with columns
     host.innerHTML = `<div class="table-wrap"><table class="issue-table">
-        <thead><tr><th>Sheet</th><th>代码</th><th>说明</th></tr></thead>
+        <thead><tr><th>Sheet</th><th class="num">行</th><th>代码</th><th>说明</th></tr></thead>
         <tbody id="askIssueRows"></tbody></table></div>`;
     const rowsHost = host.querySelector('#askIssueRows');
     issueList.mount(rowsHost, issues, {
       rowHtml: issueList.tableRowHtml,
       table: true,
+      columns: 4,
       drawerTitle: '预检问题清单',
-      emptyHtml: '<tr><td colspan="3" class="muted">没有需要确认的问题。</td></tr>',
+      emptyHtml: '<tr><td colspan="4" class="muted">没有需要确认的问题。</td></tr>',
     });
     let settled = false;
     const settle = (value) => {
@@ -888,7 +980,8 @@ function renderResult(result, failed) {
         <tbody>${batchRows}</tbody></table></div>`
     : `<div class="issue ERROR"><span>没有批次被写入，请根据下方问题修正后重试。</span><code>IMPORT_FAILED</code></div>`;
   ui.setHtml('resultBody', summary + batchTable + issuePanel(issues));
-  issueList.mount(ui.byId('resultIssues'), issues);
+  state.resultIssues = issues;
+  issueList.mount(ui.byId('resultIssues'), issues, { groupByRow: groupIssuesByRow() });
 }
 
 // --------------------------------------------------------------------- init
@@ -930,11 +1023,11 @@ async function init() {
       refreshPreview(false);
     }, 400);
   };
-  ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => ui.on(id, 'input', schedule));
+  ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => ui.on(id, 'input', schedule));
   ui.on('productSelect', 'change', (event) => {
     state.productId = event.target.value;
     // Another definition means the previous layout values are meaningless: let the server re-detect.
-    ['headerRow', 'tradeStartColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
+    ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
       ui.byId(id).value = '';
     });
     updateProductHint();
@@ -951,11 +1044,14 @@ async function init() {
   ui.on('previewPrev', 'click', () => goToPage(state.offset - state.pageSize));
   ui.on('previewNext', 'click', () => goToPage(state.offset + state.pageSize));
   ui.on('previewLast', 'click', () => goToPage(lastPageOffset()));
+  ui.on('boundEndColumn', 'click', () => fillBound('column'));
+  ui.on('boundEndRow', 'click', () => fillBound('row'));
   ui.on('previewPageSize', 'change', (event) => {
     state.pageSize = Math.max(1, Number(event.target.value) || DEFAULT_PAGE_SIZE);
     goToPage(0);
   });
   ui.on('issueInlineLimit', 'change', (event) => saveIssueInlineLimit(event.target.value));
+  ui.on('issueGroupByRow', 'change', () => toggleIssueGrouping());
   ui.on('validityLamp', 'click', () => {
     const lamp = ui.byId('validityLamp');
     if (!lamp.classList.contains('clickable')) {

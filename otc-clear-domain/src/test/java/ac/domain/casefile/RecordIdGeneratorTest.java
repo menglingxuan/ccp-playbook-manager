@@ -106,7 +106,7 @@ class RecordIdGeneratorTest {
     }
 
     /**
-     * Products seeded by the platform flag their managed columns as business keys, so the business
+     * Products seeded by the starter catalogue flag their managed columns as business keys, so the business
      * record id follows remarks edits while the core id does not.
      */
     @Test

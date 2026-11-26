@@ -91,7 +91,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         var remove = api.delete("/api/meta/sets/" + seedSetId("VALUE_TYPE") + "/items/" + valueType("TEXT"));
         assertThat(remove.status()).as(remove.body()).isEqualTo(409);
         var disableRole = api.patch("/api/meta/sets/" + seedSetId("FIELD_ROLE") + "/items/" + role("BUSINESS"), api.toJson(Map.of(
-                "label", "业务字段", "sortOrder", 1, "enabled", false)));
+                "label", "BUSINESS", "sortOrder", 1, "enabled", false)));
         assertThat(disableRole.status()).as(disableRole.body()).isEqualTo(409);
 
         // values that are not required stay editable
@@ -153,7 +153,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
 
     @Test
     void timeAndDateTimeTypesAreNormalizedForSortingOnly() {
-        String baseId = baseProductIdOf("MW", "IRS");
+        String baseId = baseProductId("MW", "IRS");
         String suffix = UUID.randomUUID().toString().substring(0, 6);
         String timeKey = addBaseField(baseId, "Booking Time", "TIME");
         String stampKey = addBaseField(baseId, "Booking Stamp", "DATETIME");
@@ -303,20 +303,6 @@ class RawCellTextTest extends AbstractIntegrationTest {
             }
         }
         throw new IllegalStateException("Base field " + fieldKey + " not found");
-    }
-
-    private String baseProductIdOf(String platformCode, String baseCode) {
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
-                continue;
-            }
-            for (JsonNode base : platform.get("baseProducts")) {
-                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
-                    return base.get("id").asString();
-                }
-            }
-        }
-        throw new IllegalStateException("Base product " + platformCode + "/" + baseCode + " not found");
     }
 
     private String firstCaseId(String batchId) {

@@ -54,9 +54,15 @@ export const post = (path, body) => request(path, { method: 'POST', body: JSON.s
 export const patch = (path, body) => request(path, { method: 'PATCH', body: JSON.stringify(body ?? {}) });
 export const del = (path) => request(path, { method: 'DELETE' });
 export const put = (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body ?? {}) });
-export const upload = (path, file) => {
+export const upload = (path, file, fields = {}) => {
   const form = new FormData();
   form.append('file', file);
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value === null || value === undefined || value === '') {
+      return;
+    }
+    form.append(key, String(value));
+  });
   return request(path, { method: 'POST', body: form });
 };
 

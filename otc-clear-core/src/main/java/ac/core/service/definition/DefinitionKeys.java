@@ -17,9 +17,9 @@ public final class DefinitionKeys {
     /** Columns that identify one row of the table. */
     public static List<String> keyColumns(DefinitionTable table) {
         return switch (table) {
-            case PLATFORM -> List.of("code");
-            case BASE_PRODUCT -> List.of("platform_code", "id");
-            case BASE_FIELD -> List.of("platform_code", "base_id", "field_key");
+            case PRODUCT_GROUP -> List.of("id");
+            case BASE_PRODUCT -> List.of("id");
+            case BASE_FIELD -> List.of("base_id", "field_key");
             case PRODUCT -> List.of("id");
             case PRODUCT_FIELD -> List.of("product_id", "field_key");
             case META_SET -> List.of("id");
@@ -27,7 +27,7 @@ public final class DefinitionKeys {
         };
     }
 
-    /** Human readable key of one row, e.g. {@code MW/IRS} or {@code VALUE_TYPE/TEXT}. */
+    /** Human readable key of one row, e.g. {@code MW/IRS} or {@code $FIELD_VALUE_TYPE/TEXT}. */
     public static String describe(DefinitionTable table, DefinitionBundle.Row row) {
         List<String> parts = new ArrayList<>();
         for (String column : keyColumns(table)) {

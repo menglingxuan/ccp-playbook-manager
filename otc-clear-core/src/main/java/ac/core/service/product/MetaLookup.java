@@ -78,16 +78,20 @@ public class MetaLookup {
                         .map(MetaRepository.MetaItemRow::label).toList()));
 
         Map<String, ValueTypeSpec> valueTypes = new LinkedHashMap<>();
-        for (MetaRepository.MetaItemRow item : bySet.getOrDefault(RequiredMeta.VALUE_TYPE_SET_ID, List.of())) {
-            if (!item.enabled()) {
-                continue;
-            }
-            if (item.refSetId() != null && !item.refSetId().isBlank()) {
-                valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(), FieldType.ENUM,
-                        enumValues.getOrDefault(item.refSetId(), List.of())));
-            } else {
-                valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(),
-                        RequiredMeta.valueTypeKind(item.id()).orElse(FieldType.TEXT), List.of()));
+        // the system values keep their parser kind, the values of the built-in set are plain text
+        for (String valueTypeSet : List.of(RequiredMeta.VALUE_TYPE_SET_ID,
+                RequiredMeta.FIELD_VALUE_TYPE_SET_ID)) {
+            for (MetaRepository.MetaItemRow item : bySet.getOrDefault(valueTypeSet, List.of())) {
+                if (!item.enabled()) {
+                    continue;
+                }
+                if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                    valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(), FieldType.ENUM,
+                            enumValues.getOrDefault(item.refSetId(), List.of())));
+                } else {
+                    valueTypes.put(item.id(), new ValueTypeSpec(item.id(), item.label(),
+                            RequiredMeta.valueTypeKind(item.id()).orElse(FieldType.TEXT), List.of()));
+                }
             }
         }
 

@@ -8,7 +8,7 @@
   <div class="page-head">
     <div>
       <h2 class="page-title" th:text="#{products.title}">产品字段定义</h2>
-      <div class="page-sub" th:text="#{products.subtitle}">平台 → 基产品 → 产品</div>
+      <div class="page-sub" th:text="#{products.subtitle}">产品组 → 基产品 → 产品</div>
     </div>
     <div class="page-head-actions">
       <button class="tool-btn" id="btnExportSql" th:text="#{definitions.btn.exportSql}">导出 SQL</button>
@@ -17,7 +17,7 @@
     </div>
   </div>
 
-  <div class="steps plat-tabs" id="platformTabs"></div>
+  <div class="steps group-tabs" id="groupTabs"></div>
 
   <div class="layout">
     <aside class="sidebar">
@@ -46,6 +46,12 @@
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="7" cy="7" r="4.5"></circle>
                 <path d="M10.4 10.4L13.6 13.6"></path>
+              </svg>
+            </button>
+            <button class="icon-btn" id="btnCompareBase" disabled th:title="#{products.btn.compare}">
+              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.6 4.4h5.2v5.2H2.6zM8.2 6.4h5.2v5.2H8.2z"></path>
               </svg>
             </button>
             <button class="icon-btn" id="btnLockBase" disabled th:title="#{products.lock.unlock}"
@@ -85,8 +91,11 @@
                 <path d="M12.4 9.4v4M10.4 11.4h4"></path>
               </svg>
             </button>
-            <input type="file" id="quickFieldsFile" accept=".csv" class="hidden">
           </div>
+        </div>
+
+        <div class="panel-note hidden" id="baseStandaloneNote" th:text="#{products.base.standaloneNote}">
+          非继承型基产品不定义字段：请在产品中维护各自字段。
         </div>
 
         <div class="hidden" id="baseFieldTable">
@@ -102,7 +111,13 @@
             <select data-ft="type" aria-label="value type"></select>
             <select data-ft="role" aria-label="role"></select>
             <select data-ft="tag" aria-label="tag"></select>
-            <button class="toggle-btn" data-ft="required" th:text="#{products.field.requiredOnly}">仅必填</button>
+            <button class="icon-btn sm" data-ft="help" th:title="#{products.field.syntax.title}"
+                    th:aria-label="#{products.field.syntax.title}">
+              <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.1 6.4a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.7.5-.7 1v.3M8 11.5h.01"></path>
+              </svg>
+            </button>
             <button class="icon-btn sm" data-ft="reset" th:title="#{common.reset}">
               <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

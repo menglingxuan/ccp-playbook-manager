@@ -288,6 +288,13 @@ function openExportPanel() {
         <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="expBom"> UTF-8 BOM</label>
         <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px" title="用导入时保存的工作簿基线重算公式，导出重算后的值"><input type="checkbox" id="expRecalc" checked> 导出前重算公式</label>
       </div>
+      <div class="field" style="grid-column:1/-1;padding-top:0">
+        <label class="muted" id="expForceFormulaLabel" style="display:flex;gap:6px;align-items:center;font-size:12px"
+               title="需先启用「导出前重算公式」：启用后即使公式重算失败也照常导出，失败单元格写入错误文本（如 #DIV/0!，取不到错误码时写 !ERR）">
+          <input type="checkbox" id="expForceFormula" disabled> 强制忽略公式重算错误
+        </label>
+        <div class="hint" style="margin-top:2px">默认关闭：公式重算失败会阻止导出。启用后失败的单元格以错误文本导出，并在导出记录中标记。</div>
+      </div>
     </div>
     <div class="muted" style="font-size:12px">范围：${ids.length ? `选中 ${ids.length} 条用例` : '整个批次'} ·
       导出会保存为记录（可在「导出记录」随时下载或删除），不会自动下载文件</div>
@@ -309,8 +316,28 @@ function openExportPanel() {
     ...scope,
     options: readOptions(root),
     recalculateFormulas: root.querySelector('#expRecalc').checked,
+    forceFormulaErrors: root.querySelector('#expRecalc').checked
+      && root.querySelector('#expForceFormula').checked,
     overrides: overrides.map(({ header, display, ...rest }) => rest),
   });
+
+  // the override only has an effect on a recalculation, so the checkbox follows that switch
+  const recalcBox = root.querySelector('#expRecalc');
+  const forceBox = root.querySelector('#expForceFormula');
+  const forceLabel = root.querySelector('#expForceFormulaLabel');
+  const syncFormulaOverride = () => {
+    forceBox.disabled = !recalcBox.checked;
+    if (forceBox.disabled) {
+      forceBox.checked = false;
+    }
+    forceLabel.style.opacity = recalcBox.checked ? '' : '.5';
+    forceLabel.style.cursor = recalcBox.checked ? '' : 'not-allowed';
+    // the precheck below belongs to the previous options
+    root.querySelector('#expRunBtn').disabled = true;
+  };
+  recalcBox.addEventListener('change', syncFormulaOverride);
+  forceBox.addEventListener('change', syncFormulaOverride);
+  syncFormulaOverride();
 
   const renderOverrides = () => {
     const count = root.querySelector('#expOverrideCount');
@@ -376,9 +403,12 @@ function openExportPanel() {
       const result = await post('/api/exports', request());
       const warnings = result.warnings || [];
       const applied = (result.overrides || []).length;
+      const failedCells = Number(result.formulaErrorCount || 0);
       const summary = `已保存导出记录：${result.rowCount} 行`
         + `${applied ? `（含 ${applied} 项临时更新）` : ''} · ${result.fileName}`;
-      if (warnings.length) {
+      if (failedCells) {
+        ui.toast(`${summary}，${failedCells} 个公式错误单元格写入错误文本`, 'warn');
+      } else if (warnings.length) {
         ui.toast(`${summary}，${warnings.length} 条重算提示`, 'warn');
       } else {
         ui.toast(summary, 'ok');
@@ -400,6 +430,7 @@ function showExportSaved(modal, result) {
     return;
   }
   const overrides = result.overrides || [];
+  const failedCells = Number(result.formulaErrorCount || 0);
   const overrideBlock = overrides.length ? `
       <div class="export-saved-overrides">
         <div class="export-saved-override-title">本次导出包含 ${overrides.length} 项临时更新（未写入用例）</div>
@@ -408,11 +439,16 @@ function showExportSaved(modal, result) {
           <strong>${ui.escapeHtml(override.header)}</strong>
           <span class="mono">${ui.escapeHtml(override.display || '—')}</span></div>`).join('')}
       </div>` : '';
+  const formulaBlock = failedCells ? `
+      <div class="export-saved-overrides">
+        <div class="export-saved-override-title">${failedCells} 个公式错误单元格已按错误文本导出，导出记录中可见标记</div>
+      </div>` : '';
   box.innerHTML = `
     <div class="export-saved">
       <div class="export-saved-title">已保存到导出记录</div>
       <div class="export-saved-meta mono">${ui.escapeHtml(result.fileName)} · ${result.rowCount} 行</div>
       ${overrideBlock}
+      ${formulaBlock}
       <div class="row-actions" style="margin-top:8px">
         <a class="tool-btn small" href="/exports?focus=${encodeURIComponent(result.exportId)}">查看导出记录</a>
         <a class="tool-btn small primary" href="/api/exports/${encodeURIComponent(result.exportId)}/download">立即下载</a>

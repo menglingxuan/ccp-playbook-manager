@@ -23,7 +23,7 @@ class CatalogSearchTest extends AbstractIntegrationTest {
         JsonNode firstField = firstOfKind(fieldHits, "BASE_FIELD");
         assertThat(firstField.get("header").asString()).isEqualTo("Notional");
         assertThat(firstField.get("fieldId").asString()).isNotBlank();
-        assertThat(firstField.get("platformCode").asString()).isEqualTo("MW");
+        assertThat(firstField.get("groupName").asString()).isEqualTo("MW");
         assertThat(firstField.get("matchedIn").asString()).isEqualTo("HEADER");
 
         var byProductName = api.get("/api/catalog/search?q=IRS%20Simple");
@@ -46,17 +46,17 @@ class CatalogSearchTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void searchCanBeLimitedToOnePlatform() {
-        var mw = api.get("/api/catalog/search?platform=MW&q=notional");
+    void searchCanBeLimitedToOneGroup() {
+        var mw = api.get("/api/catalog/search?group=" + groupId("MW") + "&q=notional");
         assertThat(mw.ok()).as(mw.body()).isTrue();
         JsonNode mwHits = mw.json().get("hits");
         assertThat(mwHits).isNotEmpty();
         for (JsonNode hit : mwHits) {
-            assertThat(hit.get("platformCode").asString()).isEqualTo("MW");
+            assertThat(hit.get("groupName").asString()).isEqualTo("MW");
         }
-        assertThat(mw.json().get("platform").asString()).isEqualTo("MW");
+        assertThat(mw.json().get("group").asString()).isEqualTo(groupId("MW"));
 
-        var cfets = api.get("/api/catalog/search?platform=CFETS&q=notional");
+        var cfets = api.get("/api/catalog/search?group=" + groupId("CFETS") + "&q=notional");
         assertThat(cfets.ok()).as(cfets.body()).isTrue();
         assertThat(cfets.json().get("total").asInt()).isZero();
     }
@@ -80,7 +80,7 @@ class CatalogSearchTest extends AbstractIntegrationTest {
         assertThat(simplified.ok()).as(simplified.body()).isTrue();
         JsonNode zh = simplified.json();
         assertThat(zh.get("locale").asString()).startsWith("zh");
-        assertThat(zh.get("messages").get("app.title").asString()).contains("Tabular");
+        assertThat(zh.get("messages").get("app.title").asString()).isEqualTo("表格化文本数据管理工具");
         assertThat(zh.get("messages").get("products.column.header").asString()).isEqualTo("列名");
 
         var hongKong = api.get("/api/i18n?lang=zh-HK");

@@ -13,21 +13,24 @@ import java.util.Optional;
  */
 public enum DefinitionTable {
 
-    /** Global platform list; platforms are shared by every tenant. */
-    PLATFORM(DefinitionScope.PRODUCT, "PLATFORM",
-            List.of("code", "name", "description", "sort_order", "enabled")),
+    /**
+     * Product groups: the values of the built-in dictionary {@code _BASE_PRODUCT_GROUP}. They travel
+     * with the definitions because a base product points at one of them.
+     */
+    PRODUCT_GROUP(DefinitionScope.PRODUCT, "PRODUCT_GROUP",
+            List.of("id", "name", "sort_order", "enabled")),
 
     BASE_PRODUCT(DefinitionScope.PRODUCT, "BASE_PRODUCT",
-            List.of("platform_code", "id", "name", "nick_name", "description", "status", "sort_order",
-                    "schema_hash")),
+            List.of("group_id", "group_name", "id", "field_mode", "name", "nick_name", "description",
+                    "status", "sort_order", "schema_hash")),
 
     BASE_FIELD(DefinitionScope.PRODUCT, "BASE_FIELD",
-            List.of("platform_code", "base_id", "field_key", "header", "display_name", "aliases",
+            List.of("base_id", "field_key", "header", "display_name", "aliases",
                     "value_type_id", "role_id", "tags", "required", "business_key", "key_flag",
                     "sort_order", "remark", "format_hint", "clone_pattern", "validation_expr")),
 
     PRODUCT(DefinitionScope.PRODUCT, "PRODUCT",
-            List.of("platform_code", "base_id", "id", "name", "nick_name", "description", "status",
+            List.of("base_id", "id", "name", "nick_name", "description", "status",
                     "strict_match", "schema_hash")),
 
     PRODUCT_FIELD(DefinitionScope.PRODUCT, "PRODUCT_FIELD",

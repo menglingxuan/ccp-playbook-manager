@@ -75,6 +75,7 @@ public class PreviewService {
         PreviewOptions options = new PreviewOptions(
                 value(request.headerRow()),
                 value(request.tradeStartColumn()),
+                value(request.tradeEndColumn()),
                 value(request.dataStartRow()),
                 value(request.dataEndRow()));
         SheetPreview preview;
@@ -191,7 +192,8 @@ public class PreviewService {
         RawTable head = loadPreviewSheet(upload, sheetIndex);
         ProductSchema schema = resolveSchema(tenantId, request.productId(), head);
         PreviewOptions options = new PreviewOptions(value(request.headerRow()),
-                value(request.tradeStartColumn()), value(request.dataStartRow()), value(request.dataEndRow()));
+                value(request.tradeStartColumn()), value(request.tradeEndColumn()),
+                value(request.dataStartRow()), value(request.dataEndRow()));
         SheetAnalyzer.LayoutResolution resolution = SheetAnalyzer.resolveLayout(schema, head, options);
         if (resolution.layout().isEmpty()) {
             return new PreviewPage(sheetIndex, schema.id(), 0, 0, 0, List.of(), resolution.issues());
@@ -209,7 +211,9 @@ public class PreviewService {
         if (offset >= totalRows) {
             return new PreviewPage(sheetIndex, schema.id(), offset, limit, totalRows, List.of(), issues);
         }
-        RawTable page = readPage(upload, sheetIndex, dataStart - 1 + offset, limit);
+        // never read past the end row: the last page is clipped to the window the wizard asked for
+        int windowLimit = Math.max(1, Math.min(limit, totalRows - offset));
+        RawTable page = readPage(upload, sheetIndex, dataStart - 1 + offset, windowLimit);
         ConversionContext context = new ConversionContext(schema, layout, upload.fileName(),
                 page.sheetName(), properties.getIds().getHashLength(),
                 properties.getIds().isNormalizeFormulaRefs());
@@ -258,6 +262,42 @@ public class PreviewService {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
         int limit = Math.max(1, Math.min(rows, PreviewRequest.MAX_SAMPLE_ROWS));
         return readPage(upload, sheetIndex, Math.max(offset, 0), limit);
+    }
+
+    /**
+     * Last row and column that carry data, so the wizard can pin its window to the used range.
+     *
+     * @param tenantId   tenant of the upload
+     * @param uploadId   upload identifier
+     * @param sheetIndex resolved sheet index
+     * @param headerRow  1-based header row, 0 or less means "count every row"
+     * @return bounds of the sheet
+     */
+    public SheetBounds bounds(String tenantId, String uploadId, int sheetIndex, int headerRow) {
+        StoredUpload upload = uploadStore.require(tenantId, uploadId);
+        int resolved = Math.max(sheetIndex, 0);
+        if (resolved >= listSheets(upload).size()) {
+            throw ApiException.invalid("Sheet index " + resolved + " does not exist");
+        }
+        try {
+            int[] size = "CSV".equals(upload.sourceType())
+                    ? CsvTableReader.bounds(upload.path(), tableLimits())
+                    : ExcelTableReader.bounds(upload.path(), resolved);
+            return new SheetBounds(resolved, size[0], size[1], Math.max(headerRow, 0));
+        } catch (TableReadException e) {
+            throw ApiException.invalid(e.getMessage());
+        }
+    }
+
+    /**
+     * Bounds of one sheet.
+     *
+     * @param sheetIndex zero based sheet index
+     * @param lastRow    1-based last row that holds a value
+     * @param lastColumn 1-based last column that holds a value
+     * @param headerRow  1-based header row the caller used, echoed for the wizard
+     */
+    public record SheetBounds(int sheetIndex, int lastRow, int lastColumn, int headerRow) {
     }
 
     /** Applies the field rules to an already converted page and marks the invalid rows. */

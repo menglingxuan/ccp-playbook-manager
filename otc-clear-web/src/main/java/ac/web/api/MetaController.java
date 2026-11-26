@@ -66,13 +66,13 @@ public class MetaController {
     @PostMapping("/sets")
     public MetaService.SetView createSet(@RequestBody SetRequest request) {
         return meta.createSet(tenantProvider.tenantId(), request.name(), request.nickName(),
-                request.description(), request.sortOrder(), request.type());
+                request.description(), request.sortOrder(), request.type(), request.asValueType());
     }
 
     @PatchMapping("/sets/{setId}")
     public List<MetaService.SetView> updateSet(@PathVariable String setId, @RequestBody SetRequest request) {
         meta.updateSet(tenantProvider.tenantId(), setId, request.name(), request.nickName(),
-                request.description(), request.sortOrder(), request.type());
+                request.description(), request.sortOrder(), request.type(), request.asValueType());
         return meta.sets(tenantProvider.tenantId());
     }
 
@@ -99,6 +99,19 @@ public class MetaController {
                 .filter(item -> item.id().equals(itemId))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    /**
+     * Rewrites the order of the items of a set, used by the drag &amp; drop list.
+     *
+     * @param setId  set to reorder
+     * @param request every stored item id in the new order
+     * @return the items in their new order
+     */
+    @PostMapping("/sets/{setId}/items/reorder")
+    public List<MetaService.ItemView> reorderItems(@PathVariable String setId,
+            @RequestBody ItemOrderRequest request) {
+        return meta.reorderItems(tenantProvider.tenantId(), setId, request.itemIds());
     }
 
     /**
@@ -159,8 +172,12 @@ public class MetaController {
      * @param sortOrder   display order; {@code null} appends the set at the end
      * @param type        {@code VALUE}, {@code FORMULA} or {@code TAG}; {@code null} keeps the stored
      *                    type and new sets default to {@code VALUE}
+     * @param asValueType true offers the set as a selectable field value type, which adds a member
+     *                    referencing it to the built-in value type set; {@code null} keeps the stored
+     *                    link state
      */
-    public record SetRequest(String name, String nickName, String description, Integer sortOrder, String type) {
+    public record SetRequest(String name, String nickName, String description, Integer sortOrder,
+            String type, Boolean asValueType) {
     }
 
     /**
@@ -180,6 +197,17 @@ public class MetaController {
      */
     public record ItemRequest(String label, String nickName, String refSetId, Integer sortOrder,
             Boolean enabled, String remark, String content, String ruleType, String severity) {
+    }
+
+    /**
+     * Item reorder payload.
+     *
+     * @param itemIds every stored item id of the set, in the new order
+     */
+    public record ItemOrderRequest(List<String> itemIds) {
+        public ItemOrderRequest {
+            itemIds = itemIds == null ? List.of() : List.copyOf(itemIds);
+        }
     }
 
     /**

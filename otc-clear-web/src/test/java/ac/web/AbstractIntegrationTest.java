@@ -157,8 +157,8 @@ public abstract class AbstractIntegrationTest {
      *
      * @return id of the new product
      */
-    protected String productWithFields(String platformCode, String baseCode, List<String> keepFieldKeys) {
-        return productWithFields(platformCode, baseCode, keepFieldKeys, "P_" + UUID.randomUUID()
+    protected String productWithFields(String groupName, String baseCode, List<String> keepFieldKeys) {
+        return productWithFields(groupName, baseCode, keepFieldKeys, "P_" + UUID.randomUUID()
                 .toString().substring(0, 8));
     }
 
@@ -167,23 +167,9 @@ public abstract class AbstractIntegrationTest {
      *
      * @return id of the new product
      */
-    protected String productWithFields(String platformCode, String baseCode, List<String> keepFieldKeys,
+    protected String productWithFields(String groupName, String baseCode, List<String> keepFieldKeys,
             String name) {
-        String baseName = SEED_BASE_NAMES.getOrDefault(baseCode, baseCode);
-        String baseId = null;
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
-                continue;
-            }
-            for (JsonNode base : platform.get("baseProducts")) {
-                if (baseName.equals(base.get("name").asString())) {
-                    baseId = base.get("id").asString();
-                }
-            }
-        }
-        if (baseId == null) {
-            throw new IllegalStateException("Base product " + platformCode + "/" + baseName + " not found");
-        }
+        String baseId = baseProductId(groupName, baseCode);
         List<String> excluded = new ArrayList<>();
         for (JsonNode field : api.get("/api/catalog/base-products/" + baseId).json().get("fields")) {
             String fieldKey = field.get("fieldKey").asString();
@@ -201,20 +187,31 @@ public abstract class AbstractIntegrationTest {
         return created.json().get("id").asString();
     }
 
-    /** Id of the base product of a platform, looked up by its seed key such as {@code IRS}. */
-    protected String baseProductId(String platformCode, String baseCode) {
-        String baseName = SEED_BASE_NAMES.getOrDefault(baseCode, baseCode);
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
+    /** Id of the product group value carrying the given name, such as {@code MW}. */
+    protected String groupId(String groupName) {
+        for (JsonNode group : api.get("/api/catalog").json()) {
+            if (groupName.equals(group.get("name").asString())) {
+                return group.get("id").asString();
+            }
+        }
+        throw new IllegalStateException("Product group " + groupName + " not found");
+    }
+
+    /** Id of the base product of a product group, looked up by its seed key such as {@code IRS}. */
+    protected String baseProductId(String groupName, String baseCode) {
+        String baseName = seedBaseName(baseCode);
+        String group = groupId(groupName);
+        for (JsonNode candidate : api.get("/api/catalog").json()) {
+            if (!group.equals(candidate.get("id").asString())) {
                 continue;
             }
-            for (JsonNode base : platform.get("baseProducts")) {
+            for (JsonNode base : candidate.get("baseProducts")) {
                 if (baseName.equals(base.get("name").asString())) {
                     return base.get("id").asString();
                 }
             }
         }
-        throw new IllegalStateException("Base product " + platformCode + "/" + baseName + " not found");
+        throw new IllegalStateException("Base product " + groupName + "/" + baseName + " not found");
     }
 
     /** Name of a product, read back from its definition. */
@@ -223,15 +220,15 @@ public abstract class AbstractIntegrationTest {
     }
 
     /** Id of a product of a base product, looked up by the product name. */
-    protected String productId(String platformCode, String baseSeed, String productName) {
-        String baseId = baseProductId(platformCode, baseSeed);
+    protected String productId(String groupName, String baseSeed, String productName) {
+        String baseId = baseProductId(groupName, baseSeed);
         for (JsonNode product : api.get("/api/catalog/base-products/" + baseId).json().get("products")) {
             if (productName.equals(product.get("name").asString())) {
                 return product.get("id").asString();
             }
         }
         throw new IllegalStateException(
-                "Product " + productName + " not found on " + platformCode + "/" + baseSeed);
+                "Product " + productName + " not found on " + groupName + "/" + baseSeed);
     }
 
     /**
@@ -266,13 +263,13 @@ public abstract class AbstractIntegrationTest {
     /**
      * Creates a base product through the API.
      *
-     * @param platformCode owning platform code
+     * @param groupName name of the product group value that owns the base product
      * @param payload request body without the id, which the server generates
      * @return the created base product node, including the generated id
      */
-    protected JsonNode createBaseProduct(String platformCode, Map<String, Object> payload) {
-        ApiClient.Response created =
-                api.post("/api/catalog/platforms/" + platformCode + "/base-products", api.toJson(payload));
+    protected JsonNode createBaseProduct(String groupName, Map<String, Object> payload) {
+        ApiClient.Response created = api.post("/api/catalog/groups/" + groupId(groupName) + "/base-products",
+                api.toJson(payload));
         if (!created.ok()) {
             throw new IllegalStateException("Cannot create base product: " + created.body());
         }

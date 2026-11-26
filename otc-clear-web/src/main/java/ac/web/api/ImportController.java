@@ -107,6 +107,12 @@ public class ImportController {
         return body;
     }
 
+    @GetMapping("/uploads/{uploadId}/sheets/{sheetIndex}/bounds")
+    public PreviewService.SheetBounds bounds(@PathVariable String uploadId, @PathVariable int sheetIndex,
+            @RequestParam(defaultValue = "0") int headerRow) {
+        return previewService.bounds(tenantProvider.tenantId(), uploadId, sheetIndex, headerRow);
+    }
+
     @PostMapping("/imports")
     public ImportResult commit(@RequestBody ImportCommitRequest request) {
         return importService.commit(tenantProvider.tenantId(), request);

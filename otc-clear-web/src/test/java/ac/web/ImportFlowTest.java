@@ -297,18 +297,48 @@ class ImportFlowTest extends AbstractIntegrationTest {
 
     /** Imports the CSV with the given extra request flags and returns the first case detail. */
     private JsonNode importCase(String csv, String fileName, String productCode, Map<String, Object> flags) {
+        return importCase(csv, fileName, productCode, flags, Map.of());
+    }
+
+    /** Imports the CSV with a narrowed sheet window and returns the first case detail. */
+    private JsonNode importCase(String csv, String fileName, String productCode, Map<String, Object> flags,
+            Map<String, Object> sheetWindow) {
         var upload = api.upload("/api/uploads", fileName, csv.getBytes(StandardCharsets.UTF_8));
         assertThat(upload.ok()).as(upload.body()).isTrue();
         Map<String, Object> payload = new java.util.LinkedHashMap<>(flags);
         payload.put("uploadId", upload.json().get("uploadId").asString());
         payload.put("force", false);
-        payload.put("sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)));
+        Map<String, Object> sheet = new java.util.LinkedHashMap<>(sheetWindow);
+        sheet.put("sheetIndex", 0);
+        sheet.put("productId", productCode);
+        payload.put("sheets", List.of(sheet));
         var imported = api.post("/api/imports", api.toJson(payload));
         assertThat(imported.ok()).as(imported.body()).isTrue();
         String batchId = imported.json().get("batches").get(0).get("batchId").asString();
         var cases = api.get("/api/batches/" + batchId + "/cases?page=1&size=5");
         String caseId = cases.json().get("items").get(0).get("id").asString();
         return api.get("/api/cases/" + caseId).json();
+    }
+
+    @Test
+    void anEndColumnLimitsTheImportedColumns() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
+                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
+        String csv = """
+                _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
+                ENDCOL-%s,note,ENDCOL-%s,2026-01-02,2031-01-02,1000000,USD,0.03,BUY,ref-1
+                """.formatted(suffix, suffix);
+
+        // the trailing column sits outside the window: it is neither matched nor imported
+        JsonNode narrowed = importCase(csv, "endcol_" + suffix + ".csv", productCode,
+                Map.of("includeUnmappedColumns", true), Map.of("tradeEndColumn", 9));
+        assertThat(narrowed.get("extras").size()).isZero();
+        assertThat(narrowed.get("values").get("tradeId").asString()).isEqualTo("ENDCOL-" + suffix);
+
+        JsonNode widened = importCase(csv, "endcol2_" + suffix + ".csv", productCode,
+                Map.of("includeUnmappedColumns", true), Map.of("tradeEndColumn", 10));
+        assertThat(widened.get("extras").get("Extra Ref").asString()).isEqualTo("ref-1");
     }
 
     @Test

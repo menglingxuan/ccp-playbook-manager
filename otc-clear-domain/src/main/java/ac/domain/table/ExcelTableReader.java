@@ -65,6 +65,67 @@ public final class ExcelTableReader {
         }
     }
 
+    /**
+     * Last row and column that hold content in one sheet.
+     *
+     * <p>The row index comes from the sheet metadata, so a huge sheet is not converted: only the
+     * trailing rows are inspected to skip rows that exist but stayed empty, and the width is the
+     * widest row of the sheet.
+     *
+     * @return {@code [lastRow, lastColumn]}, both 1-based, zero for an empty sheet
+     */
+    public static int[] bounds(Path file, int sheetIndex) {
+        try (Workbook workbook = open(file)) {
+            if (sheetIndex < 0 || sheetIndex >= workbook.getNumberOfSheets()) {
+                throw new TableReadException("Sheet index " + sheetIndex + " does not exist");
+            }
+            Sheet sheet = workbook.getSheetAt(sheetIndex);
+            int lastRow = 0;
+            for (int rowIndex = sheet.getLastRowNum(); rowIndex >= sheet.getFirstRowNum(); rowIndex--) {
+                Row row = sheet.getRow(rowIndex);
+                if (row != null && row.getLastCellNum() > 0 && hasContent(row)) {
+                    lastRow = rowIndex + 1;
+                    break;
+                }
+            }
+            int lastColumn = 0;
+            for (int rowIndex = sheet.getFirstRowNum(); rowIndex <= sheet.getLastRowNum(); rowIndex++) {
+                Row row = sheet.getRow(rowIndex);
+                if (row != null) {
+                    lastColumn = Math.max(lastColumn, row.getLastCellNum());
+                }
+            }
+            return new int[]{lastRow, lastColumn};
+        } catch (IOException | RuntimeException e) {
+            throw wrap(file, e);
+        }
+    }
+
+    /** True when the row holds at least one non blank text or a real value. */
+    private static boolean hasContent(Row row) {
+        for (int column = 0; column < row.getLastCellNum(); column++) {
+            Cell cell = row.getCell(column, Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
+            if (cell == null) {
+                continue;
+            }
+            CellType type = cell.getCellType();
+            if (type == CellType.BLANK) {
+                continue;
+            }
+            if (type == CellType.STRING) {
+                if (!cell.getStringCellValue().isBlank()) {
+                    return true;
+                }
+                continue;
+            }
+            if (type == CellType.FORMULA) {
+                return true;
+            }
+            return true;
+        }
+        return false;
+    }
+
     public static RawTable readSheet(Path file, int sheetIndex, int maxRows) {
         return readSheet(file, sheetIndex, maxRows, TableLimits.DEFAULT);
     }

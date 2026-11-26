@@ -11,7 +11,7 @@ import java.util.Locale;
  */
 public enum DefinitionScope {
 
-    /** Platforms, base products with their fields, and the derived products. */
+    /** Product groups, base products with their fields, and the derived products. */
     PRODUCT("产品定义"),
 
     /** Meta sets and their values: value types, roles, tags, formulas and validation rules. */

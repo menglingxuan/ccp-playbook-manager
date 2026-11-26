@@ -44,7 +44,8 @@ public final class SheetAnalyzer {
                 ? options.tradeStartColumn()
                 : SheetDetector.detectTradeStartColumn(schema, table, headerRow);
         try {
-            SheetLayout layout = ColumnLayoutResolver.resolve(schema, table, headerRow, tradeStartColumn);
+            SheetLayout layout = ColumnLayoutResolver.resolve(schema, table, headerRow, tradeStartColumn,
+                    options.tradeEndColumn());
             if (options.dataStartRow() > 0 && options.dataStartRow() != layout.dataStartRow()) {
                 layout = new SheetLayout(layout.headerRow(), options.dataStartRow(),
                         layout.tradeStartColumn(), layout.tradeEndColumn(), layout.lastColumn(),

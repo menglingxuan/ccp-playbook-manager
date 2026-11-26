@@ -12,10 +12,13 @@ import java.util.List;
  *                            are used for every field left out
  * @param recalculateFormulas recalculate the workbook formulas before writing; {@code null} keeps
  *                            the default, which is enabled
+ * @param forceFormulaErrors  export even when a formula cannot be recalculated, writing its error text
+ *                            ({@code #VALUE!}, ...) into that cell; only effective when
+ *                            {@code recalculateFormulas} is on, {@code null} means disabled
  * @param overrides           transient field overrides applied while rendering, never persisted
  */
 public record ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatch options,
-        Boolean recalculateFormulas, List<FieldOverride> overrides) {
+        Boolean recalculateFormulas, Boolean forceFormulaErrors, List<FieldOverride> overrides) {
 
     public ExportRequest {
         caseIds = caseIds == null ? List.of() : List.copyOf(caseIds);
@@ -23,17 +26,31 @@ public record ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatc
     }
 
     public ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatch options,
+            Boolean recalculateFormulas, List<FieldOverride> overrides) {
+        this(batchId, caseIds, options, recalculateFormulas, null, overrides);
+    }
+
+    public ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatch options,
             Boolean recalculateFormulas) {
-        this(batchId, caseIds, options, recalculateFormulas, List.of());
+        this(batchId, caseIds, options, recalculateFormulas, null, List.of());
     }
 
     public ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatch options) {
-        this(batchId, caseIds, options, null, List.of());
+        this(batchId, caseIds, options, null, null, List.of());
     }
 
     /** Recalculation is on unless the caller switched it off explicitly. */
     public boolean recalculateEnabled() {
         return recalculateFormulas == null || recalculateFormulas;
+    }
+
+    /**
+     * True when recalculation errors are written into the CSV instead of blocking the export.
+     *
+     * <p>Without recalculation there is no formula outcome to ignore, so the flag needs both.
+     */
+    public boolean forceFormulaErrorsEnabled() {
+        return recalculateEnabled() && Boolean.TRUE.equals(forceFormulaErrors);
     }
 
     /** True when at least one field is overridden for this run only. */
@@ -43,6 +60,12 @@ public record ExportRequest(String batchId, List<String> caseIds, CsvOptionsPatc
 
     /** Same request without the transient overrides, used by the stored-value precheck. */
     public ExportRequest withoutOverrides() {
-        return new ExportRequest(batchId, caseIds, options, recalculateFormulas);
+        return new ExportRequest(batchId, caseIds, options, recalculateFormulas, forceFormulaErrors,
+                List.of());
+    }
+
+    /** Same request with recalculation switched off, used by the stored-value precheck. */
+    public ExportRequest withoutRecalculation() {
+        return new ExportRequest(batchId, caseIds, options, Boolean.FALSE, null, overrides);
     }
 }

@@ -1,5 +1,7 @@
 import { del, get, patch, query } from '../api.js';
 import * as ui from '../ui.js';
+import * as batchCard from '../batch-card.js';
+import { parseQuery, QUERY_HELP } from '../query.js';
 import { openCaseDrawer } from './case-drawer.js';
 import { openValidationPanel } from '../validation-panel.js';
 
@@ -50,7 +52,8 @@ const state = {
   detail: {
     caseId: null,
     vertical: null,
-    col: { header: '', value: '', type: '', formula: false },
+    col: { header: '', value: '', formulaText: '', type: '', formula: false },
+    valueTypes: null,
     locked: false,
     sort: { key: null, dir: 0 },
   },
@@ -67,11 +70,7 @@ const TYPE_LABEL = {
   ENUM: '枚举',
 };
 
-const KIND_LABEL = {
-  IMPORT: '文件导入',
-  CLONE: '克隆',
-  EXTERNAL_OUTPUT: '外部产出',
-};
+const KIND_LABEL = batchCard.KIND_LABEL;
 
 const SORT_LABEL = {
   created_desc: '创建时间 ↓',
@@ -353,18 +352,17 @@ function renderDock() {
   dock.querySelectorAll('button[data-batch]').forEach((button) => {
     // hovering previews the batch, a single click loads it
     button.addEventListener('mouseenter', () => {
-      cancelQuickDetailHide();
-      window.clearTimeout(quickDetail.showTimer);
-      quickDetail.showTimer = window.setTimeout(() => {
+      batchCard.cancelScheduledHide();
+      batchCard.scheduleShow(200, () => {
         const batch = findBatch(button.dataset.batch);
         if (batch) {
           showQuickDetail(button, batch, 'hover');
         }
-      }, 200);
+      });
     });
     button.addEventListener('mouseleave', () => {
-      window.clearTimeout(quickDetail.showTimer);
-      scheduleQuickDetailHide();
+      batchCard.cancelScheduledShow();
+      batchCard.scheduleHide();
     });
     button.addEventListener('click', () => loadBatch(button.dataset.batch));
   });
@@ -474,14 +472,28 @@ function optionHtml(value, label, current) {
   return `<option value="${escapeHtml(value)}"${value === current ? ' selected' : ''}>${escapeHtml(label)}</option>`;
 }
 
+/**
+ * One card of the batch list: the title and its buttons on the first row, the description on the
+ * second row (only when the batch carries one), the creation time on the third row, then the status
+ * chip followed by the fixed chips (kind, product group, base product, product) and finally the tags
+ * the user typed. The row count closes the last row.
+ */
 function batchItemHtml(batch) {
   const active = batch.id === state.cases.batchId;
   const tags = (batch.tags || [])
     .map((tag) => `<span class="bp-tag" data-tag="${escapeHtml(tag)}">${escapeHtml(tag)}</span>`).join('');
+  const fixed = [
+    ['类型', KIND_LABEL[batch.kind] || batch.kind],
+    ['产品组', batch.productGroupName],
+    ['基产品', batch.baseProductName],
+    ['产品', batch.productName],
+  ]
+    .filter(([, value]) => value)
+    .map(([label, value]) => `<span class="bp-fixed" title="${label}">${escapeHtml(value)}</span>`)
+    .join('');
   const note = batch.note
     ? `<div class="bp-note" title="${escapeHtml(batch.note)}">${escapeHtml(batch.note)}</div>`
     : '';
-  // three rows: name + kind + base product, time + product name, status icon + tags + row count
   const closing = `<span class="bp-count" title="已导入行数 / 无效行">${batch.totalRows} 行${
     batch.invalidRows ? ` · ${batch.invalidRows} 无效` : ''}</span>`;
   return `
@@ -489,22 +501,19 @@ function batchItemHtml(batch) {
       <div class="bp-item-head">
         <button class="bp-open" data-open="${escapeHtml(batch.id)}"
                 title="单击查看批次详情 · 双击加载该批次（源文件 ${escapeHtml(batch.sourceFilename)}）">${escapeHtml(batch.name || batch.sourceFilename)}</button>
-        <span class="bp-kind">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind)}</span>
-        <span class="bp-product" title="基产品">${escapeHtml(batch.baseProductName || batch.productName || '—')}</span>
         <div class="bp-actions">
           <button class="bp-act${batch.favorite ? ' on' : ''}" data-favorite="${escapeHtml(batch.id)}"
                   title="${batch.favorite ? '取消收藏' : '收藏'}">★</button>
-          <button class="bp-act" data-meta="${escapeHtml(batch.id)}" title="编辑备注与标签">✎</button>
+          <button class="bp-act" data-meta="${escapeHtml(batch.id)}" title="编辑批次描述与标签">✎</button>
           <a class="bp-act" href="/batches/${encodeURIComponent(batch.id)}" title="进入批次详情页">↗</a>
           <button class="bp-act danger" data-delete="${escapeHtml(batch.id)}" title="删除批次">🗑</button>
         </div>
       </div>
+      ${note}
       <div class="bp-meta">
         <span class="mono" title="创建时间">${escapeHtml(batch.createdAt)}</span>
-        <span class="bp-name" title="产品${batch.sheetName ? ` · Sheet ${escapeHtml(batch.sheetName)}` : ''}">${
-          escapeHtml(batch.productName || '—')}</span>
       </div>
-      <div class="bp-tags">${ui.statusTag(batch.status)}${tags}${note}${closing}</div>
+      <div class="bp-tags">${ui.statusTag(batch.status)}${fixed}${tags}${closing}</div>
     </div>`;
 }
 
@@ -619,7 +628,6 @@ function renderPanel() {
     <div class="bp-chips">${activeFilterChips().map((chip) => `
       <span class="bp-chip" data-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('')}
     </div>
-    <div class="bp-hint">单击查看批次详情 · 双击加载批次</div>
     <div class="bp-list" id="bpList">${rows || '<div class="bp-empty">没有匹配的批次</div>'}</div>
     <div class="bp-foot">
       <div class="pagination" id="bpPager"></div>
@@ -705,13 +713,6 @@ function findBatch(batchId) {
 
 // ------------------------------------------------------------------ batch quick detail
 
-const quickDetail = { node: null, batchId: null, anchor: null, mode: 'click', showTimer: 0, hideTimer: 0 };
-
-function quickDetailRow(label, value) {
-  return value ? `<div class="bq-row"><span class="bq-k">${escapeHtml(label)}</span>
-    <span class="bq-v">${value}</span></div>` : '';
-}
-
 /**
  * Shows the floating detail card of a batch next to the list entry it belongs to.
  *
@@ -721,115 +722,22 @@ function quickDetailRow(label, value) {
  *               for the batch list (single click previews, double click loads)
  */
 function showQuickDetail(anchor, batch, mode = 'click') {
-  hideQuickDetail();
-  const hover = mode === 'hover';
-  const card = document.createElement('div');
-  card.className = 'batch-qd';
-  card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-label', '批次详情');
-  const tags = (batch.tags || []).map((tag) => `<span class="bp-tag">${escapeHtml(tag)}</span>`).join('');
-  card.innerHTML = `
-    <div class="bq-name" title="${escapeHtml(batch.sourceFilename || '')}">${
-  escapeHtml(batch.name || batch.sourceFilename || batch.id)}</div>
-    <div class="bq-time mono">${escapeHtml(batch.createdAt || '')}</div>
-    <div class="bq-badges">
-      ${ui.statusTag(batch.status)}
-      <span class="dh-chip">${escapeHtml(KIND_LABEL[batch.kind] || batch.kind || '—')}</span>
-      ${batch.productName ? `<span class="dh-chip">${escapeHtml(batch.productName)}</span>` : ''}
-      <span class="dh-chip">${batch.totalRows} 行${
-  batch.invalidRows ? ` · ${batch.invalidRows} 无效` : ''}</span>
-    </div>
-    <div class="bq-kv">
-      ${quickDetailRow('源文件', escapeHtml(batch.sourceFilename || ''))}
-      ${quickDetailRow('Sheet', batch.sheetName ? escapeHtml(batch.sheetName) : '')}
-      ${quickDetailRow('基产品', batch.baseProductName ? escapeHtml(batch.baseProductName) : '')}
-      ${quickDetailRow('备注', batch.note ? escapeHtml(batch.note) : '')}
-      ${quickDetailRow('标签', tags)}
-    </div>
-    <div class="bq-actions">
-      <button class="tool-btn small primary" id="bqLoad"
-              title="加载该批次的用例与字段（${hover ? '单击方块' : '双击列表项'}同效）">加载该批次</button>
-      <a class="tool-btn small" href="/batches/${encodeURIComponent(batch.id)}"
-         title="进入批次详情页">批次详情</a>
-    </div>
-    <div class="bq-hint">${hover ? '悬停预览 · 单击加载该批次' : '单击查看批次详情 · 双击加载批次'}</div>`;
-  document.body.appendChild(card);
-  positionQuickDetail(card, anchor);
-  card.querySelector('#bqLoad').addEventListener('click', () => loadBatch(batch.id));
-  if (hover) {
-    // the pointer has to travel from the square to the card, so keep it while hovering the card
-    card.addEventListener('mouseenter', () => cancelQuickDetailHide());
-    card.addEventListener('mouseleave', () => scheduleQuickDetailHide());
-  }
-  quickDetail.node = card;
-  quickDetail.batchId = batch.id;
-  quickDetail.anchor = anchor;
-  quickDetail.mode = mode;
-}
-
-function cancelQuickDetailHide() {
-  window.clearTimeout(quickDetail.hideTimer);
-  quickDetail.hideTimer = 0;
-}
-
-function scheduleQuickDetailHide() {
-  cancelQuickDetailHide();
-  quickDetail.hideTimer = window.setTimeout(() => hideQuickDetail(), 180);
-}
-
-/** Places the card beside its anchor, flipped to the other side when it would leave the viewport. */
-function positionQuickDetail(card, anchor) {
-  const rect = anchor.getBoundingClientRect();
-  const gap = 10;
-  const width = card.offsetWidth;
-  const height = card.offsetHeight;
-  let left = state.panel.side === 'left' ? rect.right + gap : rect.left - width - gap;
-  if (left < 8 || left + width > window.innerWidth - 8) {
-    left = rect.right + gap;
-  }
-  left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - width - 8));
-  const top = Math.min(Math.max(8, rect.top), Math.max(8, window.innerHeight - height - 8));
-  card.style.left = `${Math.round(left)}px`;
-  card.style.top = `${Math.round(top)}px`;
+  batchCard.show(anchor, batch, { mode, side: state.panel.side, onLoad: loadBatch });
 }
 
 /** Closes the card; returns true when there was one. */
 function hideQuickDetail() {
-  cancelQuickDetailHide();
-  window.clearTimeout(quickDetail.showTimer);
-  quickDetail.showTimer = 0;
-  if (!quickDetail.node) {
-    return false;
-  }
-  quickDetail.node.remove();
-  quickDetail.node = null;
-  quickDetail.batchId = null;
-  quickDetail.anchor = null;
-  quickDetail.mode = 'click';
-  return true;
+  return batchCard.hide();
 }
 
 /** Loads a batch into the console: the explicit action behind the double click. */
 function loadBatch(batchId) {
-  hideQuickDetail();
+  batchCard.hide();
   selectBatch(batchId);
 }
 
 function bindQuickDetailDismiss() {
-  document.addEventListener('pointerdown', (event) => {
-    if (!quickDetail.node) {
-      return;
-    }
-    if (quickDetail.node.contains(event.target)) {
-      return;
-    }
-    if (quickDetail.anchor && quickDetail.anchor.contains(event.target)) {
-      return;
-    }
-    hideQuickDetail();
-  }, true);
-  document.addEventListener('scroll', () => hideQuickDetail(), true);
-  window.addEventListener('resize', () => hideQuickDetail());
+  batchCard.bindDismiss();
 }
 
 /** Toggles the favorite flag of one batch. */
@@ -1075,7 +983,7 @@ function renderSidebar() {
       <button class="side-btn" id="casePrev" title="上一条（K）" aria-label="上一条">↑</button>
       <button class="side-btn" id="caseNext" title="下一条（J）" aria-label="下一条">↓</button>
       <button class="side-btn" id="caseValidate" title="批量校验当前批次的字段值"
-        aria-label="批量校验"${batchId ? '' : ' disabled'}>${ui.icon('check', 14)}</button>`;
+        aria-label="批量校验"${batchId ? '' : ' disabled'}>${ui.icon('validate', 14)}</button>`;
     ui.byId('casePrev').addEventListener('click', () => moveCase(-1));
     ui.byId('caseNext').addEventListener('click', () => moveCase(1));
     ui.byId('caseValidate').addEventListener('click', () => {
@@ -1212,6 +1120,8 @@ function openCaseDetail() {
   const ids = state.cases.items.map((item) => item.id);
   const index = currentCaseIndex();
   openCaseDrawer(ids, index < 0 ? 0 : index, {
+    // the console only browses the values, editing happens on the batch detail page
+    readOnly: true,
     onChanged: async () => {
       await loadCases(true, true);
       if (state.detail.caseId) {
@@ -1239,15 +1149,20 @@ function fieldRows() {
 
 function visibleRows() {
   const filters = state.detail.col;
-  const needleHeader = filters.header.trim().toLowerCase();
-  const needleValue = filters.value.trim().toLowerCase();
+  const headerQuery = parseQuery(filters.header);
+  const valueQuery = parseQuery(filters.value);
+  const formulaQuery = parseQuery(filters.formulaText);
   let rows = fieldRows().filter((row) => {
-    if (needleHeader
-      && !String(row.header || '').toLowerCase().includes(needleHeader)
-      && !String(row.fieldKey || '').toLowerCase().includes(needleHeader)) {
+    if (!headerQuery.empty
+      && !headerQuery.predicate(row.header)
+      // a plain word also matches the internal key, so typing a key still finds the field
+      && !(headerQuery.plain && headerQuery.predicate(row.fieldKey))) {
       return false;
     }
-    if (needleValue && !String(row.value || '').toLowerCase().includes(needleValue)) {
+    if (!valueQuery.empty && !valueQuery.predicate(row.value)) {
+      return false;
+    }
+    if (!formulaQuery.empty && !formulaQuery.predicate(row.formula)) {
       return false;
     }
     if (filters.type && row.type !== filters.type) {
@@ -1260,8 +1175,10 @@ function visibleRows() {
   });
   const { key, dir } = state.detail.sort;
   if (key && dir) {
-    rows = rows.slice().sort((left, right) => String(left[key] ?? '')
-      .localeCompare(String(right[key] ?? ''), 'zh-Hans-CN') * dir);
+    // the type column shows the label, so it sorts by what the user reads
+    const sortValue = key === 'type' ? (row) => typeLabel(row.type) : (row) => row[key];
+    rows = rows.slice().sort((left, right) => String(sortValue(left) ?? '')
+      .localeCompare(String(sortValue(right) ?? ''), 'zh-Hans-CN') * dir);
   }
   return rows;
 }
@@ -1311,8 +1228,11 @@ function detailFilterChips() {
   if (filters.value) {
     chips.push({ key: 'value', label: `值：${filters.value}` });
   }
+  if (filters.formulaText) {
+    chips.push({ key: 'formulaText', label: `公式：${filters.formulaText}` });
+  }
   if (filters.type) {
-    chips.push({ key: 'type', label: `类型：${TYPE_LABEL[filters.type] || filters.type}` });
+    chips.push({ key: 'type', label: `类型：${typeLabel(filters.type)}` });
   }
   if (filters.formula) {
     chips.push({ key: 'formula', label: '仅公式' });
@@ -1326,49 +1246,130 @@ function detailFilterChips() {
   return chips;
 }
 
+/** Clears every detail filter and rebuilds the filter bar so the inputs match the state. */
+function resetDetailFilters() {
+  state.detail.col = { header: '', value: '', formulaText: '', type: '', formula: false };
+  const filters = ui.byId('detailFilters');
+  if (filters) {
+    filters.dataset.caseId = '';
+  }
+  renderDetail();
+}
+
 function toggleLock() {
   state.detail.locked = !state.detail.locked;
   savePrefs();
   ui.toast(state.detail.locked ? '筛选已锁定：切换用例/批次时保留' : '筛选已解锁', 'ok');
+  const lock = ui.byId('dfLock');
+  if (lock) {
+    lock.classList.toggle('on', state.detail.locked);
+    lock.textContent = `${state.detail.locked ? '🔒' : '🔓'} 锁定`;
+  }
+  const filters = ui.byId('detailFilters');
+  if (filters) {
+    renderFilterStatus(filters);
+  }
   renderDetail();
 }
 
-function renderDetail() {
-  const head = ui.byId('detailHead');
+/** Label of a value type: the well known ones are shown in Chinese, others keep their own label. */
+function typeLabel(value) {
+  if (!value) {
+    return '';
+  }
+  return TYPE_LABEL[value] || value;
+}
+
+/** Value types offered by the type filter: the union of $FIELD_VALUE_TYPE and _FIELD_VALUE_TYPE. */
+function valueTypeOptions() {
+  const loaded = state.detail.valueTypes;
+  if (loaded && loaded.length) {
+    return loaded;
+  }
+  return Object.keys(TYPE_LABEL).map((code) => ({ value: code, label: typeLabel(code) }));
+}
+
+/** Loads the value type union once; the filter falls back to the known codes until it arrives. */
+async function loadValueTypes() {
+  if (state.detail.valueTypes) {
+    return;
+  }
+  try {
+    const options = await get('/api/meta/options');
+    const items = (options && options.valueTypes && options.valueTypes.items) || [];
+    state.detail.valueTypes = items
+      .filter((item) => item && item.label)
+      .map((item) => ({ value: item.label, label: typeLabel(item.label) }));
+    if (!state.detail.valueTypes.length) {
+      state.detail.valueTypes = null;
+    }
+  } catch (error) {
+    state.detail.valueTypes = null;
+  }
   const filters = ui.byId('detailFilters');
-  const body = ui.byId('detailBody');
-  if (!head || !filters || !body) {
+  if (filters) {
+    refreshTypeOptions(filters);
+  }
+}
+
+/** Rebuilds the type select after the value types arrive, keeping the current choice. */
+function refreshTypeOptions(filters) {
+  const select = filters.querySelector('#dfType');
+  if (!select) {
     return;
   }
-  const row = detailRow();
-  if (!row) {
-    head.innerHTML = '<div class="detail-placeholder">选择一条用例查看字段明细</div>';
-    filters.innerHTML = '';
-    body.innerHTML = '';
+  const current = state.detail.col.type;
+  select.innerHTML = `<option value="">全部类型</option>${valueTypeOptions()
+    .map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`)
+    .join('')}`;
+  select.value = current && valueTypeOptions().some((option) => option.value === current) ? current : '';
+  state.detail.col.type = select.value;
+}
+
+/** Shows the syntax of the filter boxes. */
+function showFilterHelp() {
+  const rows = QUERY_HELP
+    .map(([syntax, description]) => `<tr><td><code>${escapeHtml(syntax)}</code></td><td>${escapeHtml(description)}</td></tr>`)
+    .join('');
+  ui.openModal('筛选语法', `
+    <p class="muted">字段、值、公式三个筛选框共用一套语法，条件之间是「同时满足」。</p>
+    <table class="help-table"><tbody>${rows}</tbody></table>`, undefined, { wide: false });
+}
+
+function renderDetailHead(head, row, batch, index) {
+  const headKey = [row.id, index, state.cases.total, batch ? batch.id : ''].join('|');
+  if (head.dataset.headKey === headKey) {
     return;
   }
-  const batch = findBatch(state.cases.batchId);
-  const index = currentCaseIndex();
+  head.dataset.headKey = headKey;
   head.innerHTML = `
     <div class="dh-main">
-      <span class="dh-id mono">${escapeHtml(row.testCaseId || row.id)}</span>
+      <button class="dh-id dh-id-btn mono" id="detailBatchName"
+              title="查看批次详情（当前批次 ${escapeHtml(batch ? batch.name || batch.sourceFilename : '')}）">${
+  escapeHtml(row.testCaseId || row.id)}</button>
       ${row.keyValue ? `<span class="dh-key mono" title="唯一字段">${escapeHtml(row.keyValue)}</span>` : ''}
-      <span class="dh-chip">#${row.rowNo}</span>
-      ${row.productName ? `<span class="dh-chip">${escapeHtml(row.productName)}</span>` : ''}
-      ${batch ? `<span class="dh-file" title="源文件 ${escapeHtml(batch.sourceFilename)}">${escapeHtml(batch.name || batch.sourceFilename)}</span>` : ''}
     </div>
     <div class="dh-actions">
       <span class="dh-nav">
         <button class="tool-btn small" id="detailPrev" title="上一条（K）"${index <= 0 ? ' disabled' : ''}>←</button>
         <span class="dh-index" title="当前第 ${index + 1} 条 / 共 ${state.cases.total} 条">${
-          index + 1} / ${state.cases.total}</span>
+  index + 1} / ${state.cases.total}</span>
         <button class="tool-btn small" id="detailNext" title="下一条（J）"
                 ${index >= state.cases.items.length - 1 && state.cases.items.length >= state.cases.total ? ' disabled' : ''}>→</button>
       </span>
-      ${batch ? `<a class="tool-btn small" href="/batches/${encodeURIComponent(batch.id)}" title="进入批次详情页（Enter）">批次详情</a>
-      <button class="tool-btn small" id="detailValidateBatch" title="批量校验该批次的字段值">校验</button>` : ''}
-      <button class="tool-btn small" id="detailOpenCase" title="查看该用例的完整字段详情（D）">用例详情</button>
+      ${batch ? `${ui.iconLink('open-record', `/batches/${encodeURIComponent(batch.id)}`, '批次详情（Enter）')}
+      ${ui.iconButton('validate', '批量校验该批次的字段值', '', 'id="detailValidateBatch"')}` : ''}
+      ${ui.iconButton('eye', '用例详情（D）', '', 'id="detailOpenCase"')}
     </div>`;
+  const nameBtn = ui.byId('detailBatchName');
+  if (nameBtn) {
+    // the case name opens the same floating batch card the batch list shows
+    nameBtn.addEventListener('click', () => {
+      if (batch) {
+        showQuickDetail(nameBtn, batch, 'click');
+      }
+    });
+  }
   const prev = ui.byId('detailPrev');
   const next = ui.byId('detailNext');
   if (prev) {
@@ -1390,55 +1391,106 @@ function renderDetail() {
   if (openCaseBtn) {
     openCaseBtn.addEventListener('click', () => openCaseDetail());
   }
+}
 
-  const types = [...new Set(fieldRows().map((item) => item.type).filter(Boolean))];
+/**
+ * Builds the filter bar once per case: rebuilding it on every keystroke would drop the caret and
+ * make typing in the boxes impossible.
+ */
+function renderFilterBar(filters) {
+  if (filters.dataset.caseId === String(state.detail.caseId) && filters.querySelector('#dfHeader')) {
+    return;
+  }
+  filters.dataset.caseId = String(state.detail.caseId);
+  const col = state.detail.col;
   filters.innerHTML = `
     <div class="df-row">
-      <input type="search" id="dfHeader" placeholder="筛选字段" value="${escapeHtml(state.detail.col.header)}">
-      <input type="search" id="dfValue" placeholder="筛选值" value="${escapeHtml(state.detail.col.value)}">
+      <input type="search" id="dfHeader" placeholder="筛选字段"
+             title="支持标签语法：startswith: endswith: regex: length: >1 等，点「语法」查看" value="${escapeHtml(col.header)}">
+      <input type="search" id="dfValue" placeholder="筛选值"
+             title="支持标签语法：gt: empty: regex: >100 等，点「语法」查看" value="${escapeHtml(col.value)}">
+      <input type="search" id="dfFormulaText" placeholder="筛选公式"
+             title="支持标签语法：contains: regex: empty: 等，点「语法」查看" value="${escapeHtml(col.formulaText)}">
       <select id="dfType" aria-label="字段类型">
         <option value="">全部类型</option>
-        ${types.map((type) => `<option value="${escapeHtml(type)}"${state.detail.col.type === type ? ' selected' : ''}>${escapeHtml(TYPE_LABEL[type] || type)}</option>`).join('')}
+        ${valueTypeOptions().map((option) => `<option value="${escapeHtml(option.value)}"${
+  col.type === option.value ? ' selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}
       </select>
-      <button class="df-toggle${state.detail.col.formula ? ' on' : ''}" id="dfFormula" title="只看公式字段">ƒ 公式</button>
+      <button class="df-toggle${col.formula ? ' on' : ''}" id="dfFormula" title="只看公式字段">ƒ 公式</button>
       <button class="df-lock${state.detail.locked ? ' on' : ''}" id="dfLock"
               title="锁定筛选（L）：切换用例/批次时保留">${state.detail.locked ? '🔒' : '🔓'} 锁定</button>
-      <span class="df-count">${visibleRows().length} / ${fieldRows().length}</span>
+      <button class="df-help" id="dfHelp" title="筛选语法说明">语法</button>
+      <span class="df-count" id="dfCount"></span>
     </div>
-    <div class="df-chips">${detailFilterChips().map((chip) => `
-      <span class="bp-chip" data-col-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('')}</div>`;
+    <div class="df-chips" id="dfChips"></div>`;
 
-  ui.byId('dfHeader').addEventListener('input', debounce((event) => {
-    state.detail.col.header = event.target.value;
-    renderDetail();
-  }, 220));
-  ui.byId('dfValue').addEventListener('input', debounce((event) => {
-    state.detail.col.value = event.target.value;
-    renderDetail();
-  }, 220));
-  ui.byId('dfType').addEventListener('change', (event) => {
+  const bindQuery = (id, key) => {
+    filters.querySelector(id).addEventListener('input', debounce((event) => {
+      state.detail.col[key] = event.target.value;
+      renderFilterStatus(filters);
+      renderDetailBody();
+    }, 200));
+  };
+  bindQuery('#dfHeader', 'header');
+  bindQuery('#dfValue', 'value');
+  bindQuery('#dfFormulaText', 'formulaText');
+  filters.querySelector('#dfType').addEventListener('change', (event) => {
     state.detail.col.type = event.target.value;
-    renderDetail();
+    renderFilterStatus(filters);
+    renderDetailBody();
   });
-  ui.byId('dfFormula').addEventListener('click', () => {
+  filters.querySelector('#dfFormula').addEventListener('click', () => {
     state.detail.col.formula = !state.detail.col.formula;
-    renderDetail();
+    filters.querySelector('#dfFormula').classList.toggle('on', state.detail.col.formula);
+    renderFilterStatus(filters);
+    renderDetailBody();
   });
-  ui.byId('dfLock').addEventListener('click', () => toggleLock());
-  filters.querySelectorAll('[data-col-clear]').forEach((chip) => {
-    chip.addEventListener('click', () => {
-      const key = chip.dataset.colClear;
-      if (key === 'formula') {
-        state.detail.col.formula = false;
-      } else if (key === 'sort') {
-        state.detail.sort = { key: null, dir: 0 };
-      } else {
-        state.detail.col[key] = '';
+  filters.querySelector('#dfLock').addEventListener('click', () => toggleLock());
+  filters.querySelector('#dfHelp').addEventListener('click', showFilterHelp);
+  filters.querySelector('#dfChips').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-col-clear]');
+    if (!chip) {
+      return;
+    }
+    const key = chip.dataset.colClear;
+    if (key === 'formula') {
+      state.detail.col.formula = false;
+      filters.querySelector('#dfFormula').classList.remove('on');
+    } else if (key === 'sort') {
+      state.detail.sort = { key: null, dir: 0 };
+    } else if (key === 'type') {
+      state.detail.col.type = '';
+      filters.querySelector('#dfType').value = '';
+    } else {
+      state.detail.col[key] = '';
+      const input = filters.querySelector({ header: '#dfHeader', value: '#dfValue', formulaText: '#dfFormulaText' }[key]);
+      if (input) {
+        input.value = '';
       }
-      renderDetail();
-    });
+    }
+    renderFilterStatus(filters);
+    renderDetailBody();
   });
+}
 
+/** Updates the chips and the match counter without touching the filter inputs themselves. */
+function renderFilterStatus(filters) {
+  const chips = filters.querySelector('#dfChips');
+  const count = filters.querySelector('#dfCount');
+  if (chips) {
+    chips.innerHTML = detailFilterChips().map((chip) => `
+      <span class="bp-chip" data-col-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('');
+  }
+  if (count) {
+    count.textContent = `${visibleRows().length} / ${fieldRows().length}`;
+  }
+}
+
+function renderDetailBody() {
+  const body = ui.byId('detailBody');
+  if (!body) {
+    return;
+  }
   const rows = visibleRows();
   body.innerHTML = `
     <div class="table-wrap detail-table-wrap">
@@ -1464,7 +1516,7 @@ function renderDetail() {
             <td class="col-formula">${item.formula
               ? `<span class="ft-formula" title="${escapeHtml(item.formula)}">ƒ ${escapeHtml(item.formula)}</span>`
               : ''}</td>
-            <td class="col-type">${escapeHtml(TYPE_LABEL[item.type] || item.type || '')}</td>
+            <td class="col-type">${escapeHtml(typeLabel(item.type))}</td>
           </tr>`).join('') || '<tr><td colspan="4" class="empty">没有匹配的字段</td></tr>'}
         </tbody>
       </table>
@@ -1480,6 +1532,28 @@ function renderDetail() {
   });
 }
 
+function renderDetail() {
+  const head = ui.byId('detailHead');
+  const filters = ui.byId('detailFilters');
+  const body = ui.byId('detailBody');
+  if (!head || !filters || !body) {
+    return;
+  }
+  const row = detailRow();
+  if (!row) {
+    head.dataset.headKey = '';
+    head.innerHTML = '<div class="detail-placeholder">选择一条用例查看字段明细</div>';
+    filters.dataset.caseId = '';
+    filters.innerHTML = '';
+    body.innerHTML = '';
+    return;
+  }
+  const batch = findBatch(state.cases.batchId);
+  renderDetailHead(head, row, batch, currentCaseIndex());
+  renderFilterBar(filters);
+  renderFilterStatus(filters);
+  renderDetailBody();
+}
 // ------------------------------------------------------------------ global search
 
 function openGlobalSearch() {
@@ -1568,7 +1642,7 @@ function showHelp() {
     <div class="help-grid">
       <div class="help-row"><kbd>tag:x</kbd><span>按批次标签</span></div>
       <div class="help-row"><kbd>product:IRS</kbd><span>按产品名称（或产品 ID）</span></div>
-      <div class="help-row"><kbd>batch:x</kbd><span>文件名 / Sheet / 备注 / 标签</span></div>
+      <div class="help-row"><kbd>batch:x</kbd><span>文件名 / Sheet / 批次描述 / 标签</span></div>
       <div class="help-row"><kbd>case:x</kbd><span>用例 ID / Trade ID / 字段值</span></div>
       <div class="help-row"><kbd>value:x</kbd><span>字段值</span></div>
       <div class="help-row"><kbd>scope:batch</kbd><span>只返回批次（或 case）</span></div>
@@ -1591,8 +1665,7 @@ function bindKeys() {
       } else if (typing) {
         event.target.blur();
       } else {
-        state.detail.col = { header: '', value: '', type: '', formula: false };
-        renderDetail();
+        resetDetailFilters();
       }
       return;
     }
@@ -1664,6 +1737,7 @@ async function init() {
   loadPrefs();
   applySide();
   applyPanelWidth();
+  await loadValueTypes();
 
   ui.byId('globalSearch').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {

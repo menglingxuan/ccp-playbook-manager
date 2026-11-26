@@ -4,6 +4,7 @@ import ac.core.common.TimeProvider;
 import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.MetaRepository;
 import ac.core.persistence.ProductRepository;
+import ac.core.service.meta.RequiredMeta;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -56,18 +57,22 @@ public class DefinitionExportService {
             tables.put(table, new ArrayList<>());
         }
         if (scope == DefinitionScope.PRODUCT) {
-            for (MetaRepository.PlatformRow platform : meta.platforms()) {
-                tables.get(DefinitionTable.PLATFORM).add(DefinitionBundle.Row.of(Map.of())
-                        .put("code", platform.code())
-                        .put("name", platform.name())
-                        .put("description", platform.description())
-                        .put("sort_order", Integer.toString(platform.sortOrder()))
-                        .put("enabled", Boolean.toString(platform.enabled())));
+            Map<String, String> groupNames = new LinkedHashMap<>();
+            for (MetaRepository.MetaItemRow group
+                    : meta.items(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID)) {
+                groupNames.put(group.id(), group.label());
+                tables.get(DefinitionTable.PRODUCT_GROUP).add(DefinitionBundle.Row.of(Map.of())
+                        .put("id", group.id())
+                        .put("name", group.label())
+                        .put("sort_order", Integer.toString(group.sortOrder()))
+                        .put("enabled", Boolean.toString(group.enabled())));
             }
             for (BaseProductRepository.BaseProductRow base : bases.listAll(tenantId)) {
                 tables.get(DefinitionTable.BASE_PRODUCT).add(DefinitionBundle.Row.of(Map.of())
-                        .put("platform_code", base.platformCode())
+                        .put("group_id", base.groupId())
+                        .put("group_name", groupNames.get(base.groupId()))
                         .put("id", base.id())
+                        .put("field_mode", base.fieldMode())
                         .put("name", base.name())
                         .put("nick_name", base.nickName())
                         .put("description", base.description())
@@ -75,7 +80,7 @@ public class DefinitionExportService {
                         .put("sort_order", Integer.toString(base.sortOrder()))
                         .put("schema_hash", base.schemaHash()));
                 for (BaseProductRepository.BaseFieldRow field : bases.listFields(tenantId, base.id())) {
-                    tables.get(DefinitionTable.BASE_FIELD).add(fieldRow(base.platformCode(), base.id(),
+                    tables.get(DefinitionTable.BASE_FIELD).add(fieldRow(base.id(),
                             field.fieldKey(), field.header(), field.displayName(), field.aliases(),
                             field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                             field.businessKey(), field.keyFlag(), field.sortOrder(), field.remark(),
@@ -84,7 +89,6 @@ public class DefinitionExportService {
             }
             for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
                 tables.get(DefinitionTable.PRODUCT).add(DefinitionBundle.Row.of(Map.of())
-                        .put("platform_code", product.platformCode())
                         .put("base_id", product.baseProductId())
                         .put("id", product.id())
                         .put("name", product.name())
@@ -173,12 +177,11 @@ public class DefinitionExportService {
         return prefix + "-" + tenantId + "-" + now.format(STAMP) + "." + extension;
     }
 
-    private static DefinitionBundle.Row fieldRow(String platformCode, String baseId, String fieldKey,
+    private static DefinitionBundle.Row fieldRow(String baseId, String fieldKey,
             String header, String displayName, List<String> aliases, String valueTypeId, String roleId,
             List<String> tags, boolean required, boolean businessKey, boolean keyFlag, int sortOrder,
             String remark, String formatHint, String clonePattern, String validationExpr) {
         return DefinitionBundle.Row.of(Map.of())
-                .put("platform_code", platformCode)
                 .put("base_id", baseId)
                 .put("field_key", fieldKey)
                 .put("header", header)

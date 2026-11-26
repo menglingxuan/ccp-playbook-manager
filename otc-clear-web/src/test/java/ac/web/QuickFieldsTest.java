@@ -23,11 +23,11 @@ class QuickFieldsTest extends AbstractIntegrationTest {
 
     @AfterEach
     void removeCreatedBaseProducts() {
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!"CFETS".equals(platform.get("code").asString())) {
+        for (JsonNode group : api.get("/api/catalog").json()) {
+            if (!"CFETS".equals(group.get("name").asString())) {
                 continue;
             }
-            for (JsonNode base : platform.get("baseProducts")) {
+            for (JsonNode base : group.get("baseProducts")) {
                 if (base.get("name").asString().startsWith("Quick fields ")) {
                     api.delete("/api/catalog/base-products/" + base.get("id").asString());
                 }

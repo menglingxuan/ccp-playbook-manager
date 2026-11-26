@@ -9,6 +9,7 @@ import ac.core.persistence.ProductRepository;
 import ac.core.service.audit.AuditModule;
 import ac.core.service.audit.AuditService;
 import ac.core.service.product.MetaLookup;
+import ac.core.service.product.ProductDefinitionService;
 import ac.core.service.meta.MetaSetNames;
 import ac.core.service.meta.MetaSetType;
 import ac.core.service.meta.RequiredMeta;
@@ -312,14 +313,15 @@ public class DefinitionImportService {
     }
 
     /** Stored definitions a classification compares against, plus what the file will add. */
-    private record Snapshot(Map<String, MetaRepository.PlatformRow> platforms,
+    private record Snapshot(Map<String, MetaRepository.MetaItemRow> productGroups,
             Map<String, MetaRepository.MetaSetRow> sets,
             Map<String, MetaRepository.MetaItemRow> items,
             Map<String, BaseProductRepository.BaseProductRow> baseProducts,
             Map<String, BaseProductRepository.BaseFieldRow> baseFields,
             Map<String, ProductRepository.ProductRow> products,
             Map<String, ProductRepository.ProductFieldRow> productFields,
-            Set<String> valueTypes, Set<String> roles) {
+            Set<String> valueTypes, Set<String> roles,
+            Map<String, String> valueTypeLabelOwners) {
     }
 
     private Evaluation evaluate(String tenantId, DefinitionBundle bundle) {
@@ -332,16 +334,26 @@ public class DefinitionImportService {
         for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.META_SET)) {
             setTypes.put(row.get("id"), row.get("type", "VALUE").toUpperCase(Locale.ROOT));
         }
-        Set<String> plannedPlatforms = new LinkedHashSet<>(snapshot.platforms().keySet());
-        bundle.rows(DefinitionTable.PLATFORM).forEach(row -> plannedPlatforms.add(row.get("code")));
+        Set<String> plannedGroups = new LinkedHashSet<>(snapshot.productGroups().keySet());
+        Set<String> plannedGroupNames = new LinkedHashSet<>();
+        snapshot.productGroups().values().forEach(group -> plannedGroupNames.add(groupKey(group.label())));
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.PRODUCT_GROUP)) {
+            plannedGroups.add(row.get("id"));
+            plannedGroupNames.add(groupKey(row.get("name")));
+        }
         Set<String> plannedSets = new LinkedHashSet<>(snapshot.sets().keySet());
         bundle.rows(DefinitionTable.META_SET).forEach(row -> plannedSets.add(row.get("id")));
         Set<String> plannedBases = new LinkedHashSet<>(snapshot.baseProducts().keySet());
-        bundle.rows(DefinitionTable.BASE_PRODUCT).forEach(row -> plannedBases.add(
-                row.get("platform_code") + "/" + row.get("id")));
+        bundle.rows(DefinitionTable.BASE_PRODUCT).forEach(row -> plannedBases.add(row.get("id")));
+        // the file may describe the base products as well, so its field modes win over the stored ones
+        Map<String, String> fieldModes = new LinkedHashMap<>();
+        snapshot.baseProducts().forEach((id, base) -> fieldModes.put(id, base.fieldMode()));
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.BASE_PRODUCT)) {
+            fieldModes.put(row.get("id"), fieldMode(row.get("field_mode")));
+        }
         Set<String> plannedBaseFields = new LinkedHashSet<>(snapshot.baseFields().keySet());
         bundle.rows(DefinitionTable.BASE_FIELD).forEach(row -> plannedBaseFields.add(
-                row.get("platform_code") + "/" + row.get("base_id") + "/" + row.get("field_key")));
+                row.get("base_id") + "/" + row.get("field_key")));
         Set<String> plannedProducts = new LinkedHashSet<>(snapshot.products().keySet());
         bundle.rows(DefinitionTable.PRODUCT).forEach(row -> plannedProducts.add(row.get("id")));
         Map<String, String> ruleOwners = ruleOwners(snapshot, bundle, setTypes);
@@ -357,12 +369,13 @@ public class DefinitionImportService {
                 Checked checked;
                 try {
                     checked = switch (table) {
-                        case PLATFORM -> checkPlatform(row, snapshot, problems);
-                        case BASE_PRODUCT -> checkBaseProduct(row, snapshot, plannedPlatforms, problems);
+                        case PRODUCT_GROUP -> checkProductGroup(row, snapshot, problems);
+                        case BASE_PRODUCT -> checkBaseProduct(row, snapshot, plannedGroups,
+                                plannedGroupNames, problems);
                         case BASE_FIELD -> checkBaseField(row, snapshot, plannedBases, problems);
                         case PRODUCT -> checkProduct(row, snapshot, plannedBases, problems);
-                        case PRODUCT_FIELD -> checkProductField(row, snapshot, plannedBases, plannedBaseFields,
-                                plannedProducts, problems);
+                        case PRODUCT_FIELD -> checkProductField(row, snapshot, plannedBaseFields,
+                                plannedProducts, fieldModes, problems);
                         case META_SET -> checkMetaSet(row, snapshot, problems);
                         case META_ITEM -> checkMetaItem(row, snapshot, plannedSets, setTypes, ruleOwners, problems);
                     };
@@ -410,18 +423,19 @@ public class DefinitionImportService {
     }
 
     private Snapshot snapshot(String tenantId) {
-        Map<String, MetaRepository.PlatformRow> platforms = new LinkedHashMap<>();
-        meta.platforms().forEach(row -> platforms.put(row.code(), row));
+        Map<String, MetaRepository.MetaItemRow> productGroups = new LinkedHashMap<>();
+        meta.items(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID)
+                .forEach(row -> productGroups.put(row.id(), row));
         Map<String, MetaRepository.MetaSetRow> sets = new LinkedHashMap<>();
         meta.sets(tenantId).forEach(row -> sets.put(row.id(), row));
         Map<String, MetaRepository.MetaItemRow> items = new LinkedHashMap<>();
         meta.allItems(tenantId).forEach(row -> items.put(row.setId() + "/" + row.id(), row));
         Map<String, BaseProductRepository.BaseProductRow> baseProducts = new LinkedHashMap<>();
-        bases.listAll(tenantId).forEach(row -> baseProducts.put(row.platformCode() + "/" + row.id(), row));
+        bases.listAll(tenantId).forEach(row -> baseProducts.put(row.id(), row));
         Map<String, BaseProductRepository.BaseFieldRow> baseFields = new LinkedHashMap<>();
         for (BaseProductRepository.BaseProductRow base : baseProducts.values()) {
             for (BaseProductRepository.BaseFieldRow field : bases.listFields(tenantId, base.id())) {
-                baseFields.put(base.platformCode() + "/" + base.id() + "/" + field.fieldKey(), field);
+                baseFields.put(base.id() + "/" + field.fieldKey(), field);
             }
         }
         Map<String, ProductRepository.ProductRow> products = new LinkedHashMap<>();
@@ -434,15 +448,19 @@ public class DefinitionImportService {
         }
         Set<String> valueTypes = new LinkedHashSet<>();
         Set<String> roles = new LinkedHashSet<>();
+        // value type labels are unique across both value type sets, so the owner tells a rename from a clash
+        Map<String, String> valueTypeLabelOwners = new LinkedHashMap<>();
         for (MetaRepository.MetaItemRow item : items.values()) {
-            if (RequiredMeta.VALUE_TYPE_SET_ID.equals(item.setId())) {
+            if (RequiredMeta.VALUE_TYPE_SET_ID.equals(item.setId())
+                    || RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(item.setId())) {
                     valueTypes.add(item.id());
+                    valueTypeLabelOwners.putIfAbsent(groupKey(item.label()), item.id());
                 } else if (RequiredMeta.FIELD_ROLE_SET_ID.equals(item.setId())) {
                     roles.add(item.id());
             }
         }
-        return new Snapshot(platforms, sets, items, baseProducts, baseFields, products, productFields,
-                valueTypes, roles);
+        return new Snapshot(productGroups, sets, items, baseProducts, baseFields, products, productFields,
+                valueTypes, roles, valueTypeLabelOwners);
     }
 
     private List<ProductRepository.ProductRow> products(String tenantId) {
@@ -468,29 +486,39 @@ public class DefinitionImportService {
         return owners;
     }
 
-    private Checked checkPlatform(DefinitionBundle.Row row, Snapshot snapshot, List<String> problems) {
-        requireColumns(row, List.of("code", "name"), problems);
-        MetaRepository.PlatformRow stored = snapshot.platforms().get(row.get("code"));
-        boolean differs = problems.isEmpty() && stored != null && platformDiffers(stored, row);
+    private Checked checkProductGroup(DefinitionBundle.Row row, Snapshot snapshot, List<String> problems) {
+        requireColumns(row, List.of("id", "name"), problems);
+        MetaRepository.MetaItemRow stored = snapshot.productGroups().get(row.get("id"));
+        boolean differs = problems.isEmpty() && stored != null && productGroupDiffers(stored, row);
         return new Checked(stored, differs);
     }
 
-    private Checked checkBaseProduct(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedPlatforms,
-            List<String> problems) {
-        requireColumns(row, List.of("platform_code", "id", "name"), problems);
-        if (row.get("platform_code") != null && !plannedPlatforms.contains(row.get("platform_code"))) {
-            problems.add("平台 " + row.get("platform_code") + " 不存在");
+    private Checked checkBaseProduct(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedGroups,
+            Set<String> plannedGroupNames, List<String> problems) {
+        requireColumns(row, List.of("id", "name"), problems);
+        // the groups travel with the file, so a base product may name the group instead of its id
+        if (row.get("group_id") == null && row.get("group_name") == null) {
+            problems.add("缺少必填列值 group_id 或 group_name");
         }
-        BaseProductRepository.BaseProductRow stored =
-                snapshot.baseProducts().get(row.get("platform_code") + "/" + row.get("id"));
+        String groupId = row.get("group_id");
+        String groupName = row.get("group_name");
+        boolean knownGroup = (groupId != null && plannedGroups.contains(groupId))
+                || (groupName != null && plannedGroupNames.contains(groupKey(groupName)));
+        if (!knownGroup) {
+            problems.add("产品组 " + (groupName == null ? groupId : groupName) + " 不存在");
+        }
+        if (row.get("field_mode") != null && fieldMode(row.get("field_mode")) == null) {
+            problems.add("field_mode 必须是 INHERIT 或 STANDALONE");
+        }
+        BaseProductRepository.BaseProductRow stored = snapshot.baseProducts().get(row.get("id"));
         boolean differs = problems.isEmpty() && stored != null && baseProductDiffers(stored, row);
         return new Checked(stored, differs);
     }
 
     private Checked checkBaseField(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedBases,
             List<String> problems) {
-        requireColumns(row, List.of("platform_code", "base_id", "field_key", "header"), problems);
-        String baseKey = row.get("platform_code") + "/" + row.get("base_id");
+        requireColumns(row, List.of("base_id", "field_key", "header"), problems);
+        String baseKey = row.get("base_id");
         if (!plannedBases.contains(baseKey)) {
             problems.add("基产品 " + baseKey + " 不存在");
         }
@@ -502,30 +530,32 @@ public class DefinitionImportService {
 
     private Checked checkProduct(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedBases,
             List<String> problems) {
-        requireColumns(row, List.of("platform_code", "base_id", "id", "name"), problems);
-        String baseKey = row.get("platform_code") + "/" + row.get("base_id");
+        requireColumns(row, List.of("base_id", "id", "name"), problems);
+        String baseKey = row.get("base_id");
         if (!plannedBases.contains(baseKey)) {
             problems.add("基产品 " + baseKey + " 不存在");
         }
         ProductRepository.ProductRow stored = snapshot.products().get(row.get("id"));
         if (stored != null && !stored.baseProductId().equals(row.get("base_id"))) {
-            problems.add("产品 " + row.get("name") + " 已挂在基产品 " + stored.platformCode() + "/"
-                    + stored.baseProductId() + "，不能改挂其他基产品");
+            problems.add("产品 " + row.get("name") + " 已挂在基产品 " + stored.baseProductId()
+                    + "，不能改挂其他基产品");
         }
         boolean differs = problems.isEmpty() && stored != null && productDiffers(stored, row);
         return new Checked(stored, differs);
     }
 
-    private Checked checkProductField(DefinitionBundle.Row row, Snapshot snapshot, Set<String> plannedBases,
-            Set<String> plannedBaseFields, Set<String> plannedProducts, List<String> problems) {
+    private Checked checkProductField(DefinitionBundle.Row row, Snapshot snapshot,
+            Set<String> plannedBaseFields, Set<String> plannedProducts, Map<String, String> fieldModes,
+            List<String> problems) {
         requireColumns(row, List.of("product_id", "field_key", "header"), problems);
         ProductRepository.ProductRow product = snapshot.products().get(row.get("product_id"));
         if (product == null && !plannedProducts.contains(row.get("product_id"))) {
             problems.add("产品 " + row.get("product_id") + " 不存在");
         }
-        String baseKey = product == null ? null
-                : product.platformCode() + "/" + product.baseProductId();
-        if (baseKey != null && !plannedBaseFields.contains(baseKey + "/" + row.get("field_key"))) {
+        String baseKey = product == null ? null : product.baseProductId();
+        // a standalone base product defines no field, so its products carry the complete definition
+        if (baseKey != null && !isStandalone(fieldModes.get(baseKey))
+                && !plannedBaseFields.contains(baseKey + "/" + row.get("field_key"))) {
             problems.add("基产品 " + baseKey + " 未定义字段 " + row.get("field_key"));
         }
         requireDictionary(row, snapshot, problems);
@@ -537,18 +567,33 @@ public class DefinitionImportService {
 
     private Checked checkMetaSet(DefinitionBundle.Row row, Snapshot snapshot, List<String> problems) {
         requireColumns(row, List.of("id", "name", "type"), problems);
-        String name = row.get("name");
-        if (!MetaSetNames.isValid(name)) {
-            problems.add("集合名称只能使用字母、数字、下划线或 $，且必须以字母或 $ 开头（最多 "
-                    + MetaSetNames.MAX_LENGTH + " 字符）：" + name);
-        }
         String type = row.get("type", "VALUE").toUpperCase(Locale.ROOT);
         try {
             MetaSetType.of(type);
         } catch (IllegalArgumentException e) {
             problems.add("集合类型必须是 VALUE / FORMULA / TAG / VALIDATION");
         }
+        // a system set is marked by the '$' prefix, a built-in set by '_', an ordinary set by a letter
+        boolean system = MetaSetType.SYSTEM.name().equals(type);
         MetaRepository.MetaSetRow stored = snapshot.sets().get(row.get("id"));
+        boolean builtIn = (stored != null && stored.builtIn()) || RequiredMeta.isOwnedSet(row.get("id"));
+        String name = row.get("name");
+        boolean validName = system ? MetaSetNames.isSystemName(name)
+                : builtIn ? MetaSetNames.isBuiltInName(name) : MetaSetNames.isValid(name);
+        if (!validName) {
+            problems.add(system
+                    ? "系统集合名称必须以 $ 开头，且只能使用字母、数字、下划线或 $（最多 "
+                            + MetaSetNames.MAX_LENGTH + " 字符）：" + name
+                    : builtIn
+                            ? "内置集合名称必须以 _ 开头，且只能使用字母、数字、下划线或 $（最多 "
+                                    + MetaSetNames.MAX_LENGTH + " 字符）：" + name
+                            : "集合名称只能使用字母、数字、下划线或 $，且必须以字母开头（$ 与 _ 前缀分别保留给系统集合与内置集合，最多 "
+                                    + MetaSetNames.MAX_LENGTH + " 字符）：" + name);
+        }
+        // a built-in set keeps its stored kind: it is composed into the value types or the catalogue
+        if (stored != null && stored.builtIn() && !stored.setType().equals(type)) {
+            problems.add("内置集合 " + stored.name() + " 的内容类型不可修改");
+        }
         boolean differs = problems.isEmpty() && stored != null && metaSetDiffers(stored, row);
         return new Checked(stored, differs);
     }
@@ -568,7 +613,23 @@ public class DefinitionImportService {
             problems.add("取值不能引用自己所在的集合");
         }
         requireRule(row, setTypes.get(setCode), ruleOwners, problems);
+        // a value type of the built-in set must not reuse a name of another value type
+        String label = row.get("label");
+        boolean builtInValueType = RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(setCode);
+        String labelOwner = label == null ? null : snapshot.valueTypeLabelOwners().get(groupKey(label));
+        if (builtInValueType && labelOwner != null && !labelOwner.equals(row.get("id"))) {
+            problems.add("值类型 " + label + " 已被其它值类型使用");
+        }
+        // a member referencing a set is the link of that set's "as field value type" switch
+        if (builtInValueType && refSet != null) {
+            problems.add("内置值类型集合的成员不能引用集合，请在该集合上打开「作为字段值类型」");
+        }
         MetaRepository.MetaItemRow stored = snapshot.items().get(setCode + "/" + row.get("id"));
+        if (builtInValueType && stored != null && stored.refSetId() != null && !stored.refSetId().isBlank()
+                && metaItemDiffers(stored, row, setTypes.get(setCode))) {
+            problems.add("链接成员由集合的「作为字段值类型」开关维护，不能修改");
+            return new Checked(stored, false);
+        }
         boolean differs = problems.isEmpty() && stored != null
                 && metaItemDiffers(stored, row, setTypes.get(setCode));
         if (differs && RequiredMeta.isProtected(setCode, row.get("id"))) {
@@ -639,16 +700,35 @@ public class DefinitionImportService {
 
     // ------------------------------------------------------------------ field comparison
 
-    private static boolean platformDiffers(MetaRepository.PlatformRow stored, DefinitionBundle.Row row) {
-        return !sameText(stored.name(), row.get("name"))
-                || !sameText(stored.description(), row.get("description"))
+    /** Normalized field mode of a cell, {@code null} when the cell names no mode. */
+    private static String fieldMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return ProductDefinitionService.FIELD_MODE_INHERIT;
+        }
+        String mode = raw.trim().toUpperCase(Locale.ROOT);
+        return ProductDefinitionService.FIELD_MODE_STANDALONE.equals(mode)
+                || ProductDefinitionService.FIELD_MODE_INHERIT.equals(mode) ? mode : null;
+    }
+
+    private static boolean isStandalone(String fieldMode) {
+        return ProductDefinitionService.FIELD_MODE_STANDALONE.equals(fieldMode);
+    }
+
+    private static boolean productGroupDiffers(MetaRepository.MetaItemRow stored, DefinitionBundle.Row row) {
+        return !sameText(stored.label(), row.get("name"))
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || stored.enabled() != row.getBoolean("enabled", true);
     }
 
+    /** Groups are matched by name ignoring case, the way the definition screens show them. */
+    private static String groupKey(String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+    }
+
     private static boolean baseProductDiffers(BaseProductRepository.BaseProductRow stored,
             DefinitionBundle.Row row) {
-        return !sameText(stored.name(), row.get("name"))
+        return !sameText(stored.fieldMode(), fieldMode(row.get("field_mode")))
+                || !sameText(stored.name(), row.get("name"))
                 || !sameText(stored.nickName(), row.get("nick_name"))
                 || !sameText(stored.description(), row.get("description"))
                 || stored.sortOrder() != row.getInt("sort_order", 0);
@@ -762,6 +842,8 @@ public class DefinitionImportService {
         }
         Set<String> protectedSets = new HashSet<>();
         RequiredMeta.SETS.forEach(def -> protectedSets.add(def.id()));
+        // a built-in set always exists: a full restore replaces its values but never the set itself
+        RequiredMeta.BUILT_IN_SETS.forEach(def -> protectedSets.add(def.id()));
         for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
             if (RequiredMeta.isProtected(item.setId(), item.id())) {
                 notes.add("保留必须取值 " + item.label());
@@ -795,7 +877,7 @@ public class DefinitionImportService {
         private void create(Classified classified) {
             DefinitionBundle.Row row = classified.row();
             switch (classified.table()) {
-                case PLATFORM -> meta.upsertPlatform(platformRow(row));
+                case PRODUCT_GROUP -> meta.insertItem(tenantId, groupRow(row), now);
                 case BASE_PRODUCT -> bases.insert(baseProductRow(row));
                 case BASE_FIELD -> bases.insertField(baseFieldRow(row));
                 case PRODUCT -> products.insert(productRow(row));
@@ -829,7 +911,14 @@ public class DefinitionImportService {
         private void update(Classified classified) {
             DefinitionBundle.Row row = classified.row();
             switch (classified.table()) {
-                case PLATFORM -> meta.upsertPlatform(platformRow(row));
+                case PRODUCT_GROUP -> {
+                    MetaRepository.MetaItemRow stored = (MetaRepository.MetaItemRow) classified.existing();
+                    meta.updateItem(tenantId, stored.setId(), stored.id(),
+                            row.get("name", stored.label()), stored.nickName(), null,
+                            row.getInt("sort_order", stored.sortOrder()),
+                            row.getBoolean("enabled", stored.enabled()), stored.remark(), null, null,
+                            ValidationSeverity.of(stored.severity()).name(), now);
+                }
                 case BASE_PRODUCT -> {
                     BaseProductRepository.BaseProductRow stored =
                             (BaseProductRepository.BaseProductRow) classified.existing();
@@ -870,19 +959,48 @@ public class DefinitionImportService {
             updated++;
         }
 
-        private MetaRepository.PlatformRow platformRow(DefinitionBundle.Row row) {
-            return new MetaRepository.PlatformRow(row.get("code"), row.get("name", ""), row.get("description"),
-                    row.getInt("sort_order", 0), row.getBoolean("enabled", true));
+        private MetaRepository.MetaItemRow groupRow(DefinitionBundle.Row row) {
+            return new MetaRepository.MetaItemRow(RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, row.get("id"),
+                    row.get("name", ""), null, null, row.getInt("sort_order", 0),
+                    row.getBoolean("enabled", true), null, null, null, null);
+        }
+
+        /**
+         * Group of a base product row: the stored group its id names, or the stored group carrying its
+         * name, or a new group created from that name. The file has to name a group either way.
+         */
+        private String resolveGroup(DefinitionBundle.Row row) {
+            String groupId = row.get("group_id");
+            if (groupId != null && !groupId.isBlank()
+                    && meta.item(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, groupId).isPresent()) {
+                return groupId;
+            }
+            String name = row.get("group_name");
+            if (name == null || name.isBlank()) {
+                throw ApiException.invalid("基产品 " + row.get("id") + " 未指定产品组");
+            }
+            List<MetaRepository.MetaItemRow> groups =
+                    meta.items(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID);
+            for (MetaRepository.MetaItemRow group : groups) {
+                if (groupKey(group.label()).equals(groupKey(name))) {
+                    return group.id();
+                }
+            }
+            String created = Ids.newId();
+            meta.insertItem(tenantId, new MetaRepository.MetaItemRow(
+                    RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, created, name.trim(), null, null,
+                    groups.size() + 1, true, null, null, null, null), now);
+            return created;
         }
 
         private BaseProductRepository.BaseProductRow baseProductRow(DefinitionBundle.Row row) {
-            return new BaseProductRepository.BaseProductRow(row.get("id"), tenantId, row.get("platform_code"),
-                    row.get("name", ""), row.get("nick_name"), row.get("description"),
+            return new BaseProductRepository.BaseProductRow(row.get("id"), tenantId, resolveGroup(row),
+                    fieldMode(row.get("field_mode")), row.get("name", ""), row.get("nick_name"), row.get("description"),
                     row.get("status", "ACTIVE"), row.getInt("sort_order", 0), null, now, now);
         }
 
         private BaseProductRepository.BaseFieldRow baseFieldRow(DefinitionBundle.Row row) {
-            String baseId = requireBase(tenantId, row.get("platform_code"), row.get("base_id")).id();
+            String baseId = requireBase(tenantId, row.get("base_id")).id();
             return baseFieldRow(Ids.newId(), baseId, row);
         }
 
@@ -897,19 +1015,17 @@ public class DefinitionImportService {
         }
 
         private ProductRepository.ProductRow productRow(DefinitionBundle.Row row) {
-            BaseProductRepository.BaseProductRow base = requireBase(tenantId, row.get("platform_code"),
-                    row.get("base_id"));
-            return new ProductRepository.ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
-                    row.get("code"), row.get("name", ""), row.get("description"),
+            BaseProductRepository.BaseProductRow base = requireBase(tenantId, row.get("base_id"));
+            // the file keeps the identifiers, so the rows that point at the product stay valid
+            return new ProductRepository.ProductRow(row.get("id"), tenantId, base.id(),
+                    row.get("name", ""), row.get("nick_name"), row.get("description"),
                     row.get("status", "ACTIVE"), row.getBoolean("strict_match", false), null, now, now);
         }
 
-        /** Stored base product of one platform, failing with a readable message when the file points nowhere. */
-        private BaseProductRepository.BaseProductRow requireBase(String tenantId, String platformCode,
-                String baseId) {
+        /** Stored base product, failing with a readable message when the file points nowhere. */
+        private BaseProductRepository.BaseProductRow requireBase(String tenantId, String baseId) {
             return bases.findById(tenantId, baseId)
-                    .filter(base -> base.platformCode().equals(platformCode))
-                    .orElseThrow(() -> ApiException.invalid("基产品 " + platformCode + "/" + baseId + " 不存在"));
+                    .orElseThrow(() -> ApiException.invalid("基产品 " + baseId + " 不存在"));
         }
 
         private ProductRepository.ProductFieldRow productFieldRow(DefinitionBundle.Row row) {
@@ -941,7 +1057,17 @@ public class DefinitionImportService {
             return productFieldRow(id, productId, baseFieldId, row);
         }
 
+        /**
+         * Base field a product field was copied from.
+         *
+         * @return the base field id, or {@code null} when the base product is standalone and the product
+         *         therefore owns the complete definition
+         */
         private String findBaseFieldId(ProductRepository.ProductRow product, String fieldKey) {
+            BaseProductRepository.BaseProductRow base = requireBase(tenantId, product.baseProductId());
+            if (isStandalone(base.fieldMode())) {
+                return null;
+            }
             for (BaseProductRepository.BaseFieldRow field : bases.listFields(tenantId, product.baseProductId())) {
                 if (field.fieldKey().equals(fieldKey)) {
                     return field.id();

@@ -3,10 +3,13 @@ package ac.core.service.product;
 import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.BaseProductRepository.BaseFieldRow;
 import ac.core.persistence.BaseProductRepository.BaseProductRow;
+import ac.core.persistence.MetaRepository;
 import ac.core.persistence.ProductRepository;
 import ac.core.persistence.ProductRepository.ProductFieldRow;
 import ac.core.persistence.ProductRepository.ProductRow;
+import ac.core.service.meta.RequiredMeta;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,12 +34,14 @@ public class ProductSearchService {
     private final BaseProductRepository baseRepository;
     private final ProductRepository productRepository;
     private final MetaLookup metaLookup;
+    private final MetaRepository metaRepository;
 
     public ProductSearchService(BaseProductRepository baseRepository, ProductRepository productRepository,
-            MetaLookup metaLookup) {
+            MetaLookup metaLookup, MetaRepository metaRepository) {
         this.baseRepository = baseRepository;
         this.productRepository = productRepository;
         this.metaLookup = metaLookup;
+        this.metaRepository = metaRepository;
     }
 
     /** Kinds returned by the search, in display order. */
@@ -53,7 +58,8 @@ public class ProductSearchService {
      * One search hit.
      *
      * @param kind            hit kind
-     * @param platformCode    owning platform
+     * @param groupId         owning product group id
+     * @param groupName       owning product group name
      * @param baseProductId   owning base product id
      * @param baseProductName owning base product name
      * @param productId       product id, only for product kinds
@@ -65,7 +71,7 @@ public class ProductSearchService {
      * @param matchedIn       attribute that matched
      * @param snippet         text around the match, already collapsed
      */
-    public record Hit(Kind kind, String platformCode, String baseProductId,
+    public record Hit(Kind kind, String groupId, String groupName, String baseProductId,
             String baseProductName, String productId, String productName, String productNickName,
             String fieldId, String header, List<String> tags, Match matchedIn, String snippet) {
 
@@ -78,11 +84,11 @@ public class ProductSearchService {
      * Search response.
      *
      * @param query    normalized query
-     * @param platform platform the search was limited to, {@code null} when global
+     * @param group    product group the search was limited to, {@code null} when global
      * @param total    number of hits
      * @param hits     hits ordered by kind
      */
-    public record Result(String query, String platform, int total, List<Hit> hits) {
+    public record Result(String query, String group, int total, List<Hit> hits) {
 
         public Result {
             hits = List.copyOf(hits);
@@ -94,17 +100,21 @@ public class ProductSearchService {
     }
 
     /**
-     * Searches the catalogue, optionally limited to one platform.
+     * Searches the catalogue, optionally limited to one product group.
      *
-     * @param platformCode platform filter, {@code null} or blank searches every platform
+     * @param groupId product group filter, {@code null} or blank searches every group
      */
-    public Result search(String tenantId, String platformCode, String query) {
+    public Result search(String tenantId, String groupId, String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) {
             return new Result("", null, 0, List.of());
         }
-        String platformFilter = platformCode == null || platformCode.isBlank()
-                ? null : platformCode.trim().toUpperCase(Locale.ROOT);
+        String groupFilter = groupId == null || groupId.isBlank() ? null : groupId.trim();
+        Map<String, String> groupNames = new LinkedHashMap<>();
+        for (MetaRepository.MetaItemRow group : metaRepository.items(tenantId,
+                RequiredMeta.BASE_PRODUCT_GROUP_SET_ID)) {
+            groupNames.put(group.id(), group.label());
+        }
         Map<String, String> tagLabels = metaLookup.load(tenantId).tagLabels();
         List<Hit> baseHits = new ArrayList<>();
         List<Hit> productHits = new ArrayList<>();
@@ -112,21 +122,22 @@ public class ProductSearchService {
         List<Hit> productFieldHits = new ArrayList<>();
 
         for (BaseProductRow base : baseRepository.listAll(tenantId)) {
-            if (platformFilter != null && !platformFilter.equals(base.platformCode())) {
+            if (groupFilter != null && !groupFilter.equals(base.groupId())) {
                 continue;
             }
+            String groupName = groupNames.getOrDefault(base.groupId(), "");
             if (baseHits.size() + productHits.size() + baseFieldHits.size()
                     + productFieldHits.size() >= HIT_LIMIT) {
                 break;
             }
-            collectBaseProduct(base, q, baseHits);
+            collectBaseProduct(base, groupName, q, baseHits);
             for (BaseFieldRow field : baseRepository.listFields(tenantId, base.id())) {
-                collectField(field, q, tagLabels, base, null, Kind.BASE_FIELD, baseFieldHits);
+                collectField(field, q, tagLabels, base, groupName, null, Kind.BASE_FIELD, baseFieldHits);
             }
             for (ProductRow product : productRepository.listByBaseProduct(tenantId, base.id())) {
-                collectProduct(base, product, q, productHits);
+                collectProduct(base, groupName, product, q, productHits);
                 for (ProductFieldRow field : productRepository.listFields(tenantId, product.id())) {
-                    collectProductField(field, q, tagLabels, base, product, productFieldHits);
+                    collectProductField(field, q, tagLabels, base, groupName, product, productFieldHits);
                 }
             }
         }
@@ -139,37 +150,38 @@ public class ProductSearchService {
         if (hits.size() > HIT_LIMIT) {
             hits = hits.subList(0, HIT_LIMIT);
         }
-        return new Result(q, platformFilter, hits.size(), hits);
+        return new Result(q, groupFilter, hits.size(), hits);
     }
 
-    private void collectBaseProduct(BaseProductRow base, String q, List<Hit> sink) {
+    private void collectBaseProduct(BaseProductRow base, String groupName, String q, List<Hit> sink) {
         Match match = matchNameOrCode(base.name(), base.nickName(), q);
         if (match == null) {
             return;
         }
         String source = match == Match.NAME ? base.name() : base.nickName();
-        sink.add(new Hit(Kind.BASE_PRODUCT, base.platformCode(), base.id(), base.name(),
+        sink.add(new Hit(Kind.BASE_PRODUCT, base.groupId(), groupName, base.id(), base.name(),
                 null, null, null, null, null, List.of(), match, snippet(source, q)));
     }
 
-    private void collectProduct(BaseProductRow base, ProductRow product, String q, List<Hit> sink) {
+    private void collectProduct(BaseProductRow base, String groupName, ProductRow product, String q,
+            List<Hit> sink) {
         Match match = matchNameOrCode(product.name(), product.nickName(), q);
         if (match == null) {
             return;
         }
         String source = match == Match.NAME ? product.name() : product.nickName();
-        sink.add(new Hit(Kind.PRODUCT, base.platformCode(), base.id(), base.name(),
+        sink.add(new Hit(Kind.PRODUCT, base.groupId(), groupName, base.id(), base.name(),
                 product.id(), product.name(), product.nickName(), null, null, List.of(), match,
                 snippet(source, q)));
     }
 
     private void collectField(BaseFieldRow field, String q, Map<String, String> tagLabels,
-            BaseProductRow base, ProductRow product, Kind kind, List<Hit> sink) {
+            BaseProductRow base, String groupName, ProductRow product, Kind kind, List<Hit> sink) {
         Match match = matchField(field.header(), field.aliases(), field.tags(), field.remark(), q, tagLabels);
         if (match == null) {
             return;
         }
-        sink.add(new Hit(kind, base.platformCode(), base.id(), base.name(),
+        sink.add(new Hit(kind, base.groupId(), groupName, base.id(), base.name(),
                 product == null ? null : product.id(), product == null ? null : product.name(),
                 product == null ? null : product.nickName(), field.id(), field.header(), field.tags(),
                 match,
@@ -178,12 +190,12 @@ public class ProductSearchService {
     }
 
     private void collectProductField(ProductFieldRow field, String q, Map<String, String> tagLabels,
-            BaseProductRow base, ProductRow product, List<Hit> sink) {
+            BaseProductRow base, String groupName, ProductRow product, List<Hit> sink) {
         Match match = matchField(field.header(), field.aliases(), field.tags(), field.remark(), q, tagLabels);
         if (match == null) {
             return;
         }
-        sink.add(new Hit(Kind.PRODUCT_FIELD, base.platformCode(), base.id(), base.name(),
+        sink.add(new Hit(Kind.PRODUCT_FIELD, base.groupId(), groupName, base.id(), base.name(),
                 product.id(), product.name(), product.nickName(), field.id(), field.header(), field.tags(),
                 match,
                 snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),

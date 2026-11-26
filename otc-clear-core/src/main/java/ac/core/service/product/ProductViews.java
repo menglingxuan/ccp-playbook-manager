@@ -8,16 +8,27 @@ public final class ProductViews {
     private ProductViews() {
     }
 
-    /** Platform with its associated base products. */
-    public record PlatformView(String code, String name, String description, List<BaseProductSummary> baseProducts) {
+    /**
+     * Product group with its base products.
+     *
+     * <p>A group is a value of the built-in set {@code _BASE_PRODUCT_GROUP}. {@code id} is
+     * {@code null} for the group of the base products whose group value no longer exists.
+     */
+    public record ProductGroupView(String id, String name, List<BaseProductSummary> baseProducts) {
 
-        public PlatformView {
+        public ProductGroupView {
             baseProducts = List.copyOf(baseProducts);
         }
     }
 
-    /** Base product summary. */
-    public record BaseProductSummary(String id, String platformCode, String name,
+    /**
+     * Base product summary.
+     *
+     * @param fieldMode {@code INHERIT} when the base product owns the field definitions, {@code
+     *                  STANDALONE} when every product defines its own fields
+     */
+    public record BaseProductSummary(String id, String groupId, String groupName, String fieldMode,
+            String name,
             String nickName, String description, int sortOrder, long fieldCount, long productCount,
             String schemaHash) {
     }
@@ -34,7 +45,7 @@ public final class ProductViews {
     }
 
     /** Concrete product summary. */
-    public record ProductSummary(String id, String platformCode, String baseProductId, String name,
+    public record ProductSummary(String id, String baseProductId, String name,
             String nickName, String description, String status, boolean strictMatch, int fieldCount,
             long caseCount, String schemaHash, boolean definitionValid) {
     }

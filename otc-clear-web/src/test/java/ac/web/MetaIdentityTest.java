@@ -37,7 +37,7 @@ class MetaIdentityTest extends AbstractIntegrationTest {
         Map<String, Object> basePayload = new LinkedHashMap<>();
         basePayload.put("code", "MY_BASE");
         basePayload.put("name", "Identity base " + suffix);
-        JsonNode base = api.post("/api/catalog/platforms/MW/base-products", api.toJson(basePayload)).json();
+        JsonNode base = api.post("/api/catalog/groups/" + groupId("MW") + "/base-products", api.toJson(basePayload)).json();
         assertThat(base.get("id").asString()).matches(GENERATED).isNotEqualTo("MY_BASE");
 
         // the generated id is stable and the client never sees the value it sent
@@ -75,10 +75,14 @@ class MetaIdentityTest extends AbstractIntegrationTest {
     @Test
     void setNameMustLookLikeAnIdentifier() {
         String suffix = suffix();
-        // letters, digits, '_' and '$' are allowed; the value is stored exactly as written
-        String dollarName = "$set_" + suffix;
+        // letters, digits, '_' and '$' are allowed after the first letter; '$' may sit in the middle
+        String dollarName = "set$" + suffix;
         JsonNode created = api.post("/api/meta/sets", api.toJson(Map.of("name", dollarName))).json();
         assertThat(created.get("name").asString()).isEqualTo(dollarName);
+
+        // a leading '$' marks a system set, so ordinary sets cannot use it
+        assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", "$set_" + suffix))).status())
+                .isEqualTo(400);
 
         for (String bad : java.util.List.of("has space", "has-dash", "中文集合", "1leading", "trailing!")) {
             assertThat(api.post("/api/meta/sets", api.toJson(Map.of("name", bad))).status())
@@ -118,24 +122,59 @@ class MetaIdentityTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void baseProductNamesAndNicknamesAreUniquePerPlatform() {
+    void baseProductNamesAndNicknamesAreUniquePerGroup() {
         String suffix = suffix();
         String nickname = "id-base-" + suffix;
         JsonNode first = createBaseProduct("MW", Map.of("name", "Identity base " + suffix,
                 "nickName", nickname));
 
-        assertThat(api.post("/api/catalog/platforms/MW/base-products", api.toJson(Map.of(
+        assertThat(api.post("/api/catalog/groups/" + groupId("MW") + "/base-products", api.toJson(Map.of(
                 "name", "Identity base " + suffix))).status()).isEqualTo(409);
-        assertThat(api.post("/api/catalog/platforms/MW/base-products", api.toJson(Map.of(
+        assertThat(api.post("/api/catalog/groups/" + groupId("MW") + "/base-products", api.toJson(Map.of(
                 "name", "Identity base other " + suffix, "nickName", nickname))).status()).isEqualTo(409);
 
-        // another platform keeps its own namespace
+        // another product group keeps its own namespace
         JsonNode foreign = createBaseProduct("CFETS", Map.of("name", "Identity base " + suffix,
                 "nickName", nickname));
         assertThat(foreign.get("id").asString()).isNotEqualTo(first.get("id").asString());
 
         assertThat(api.delete("/api/catalog/base-products/" + foreign.get("id").asString()).ok()).isTrue();
         assertThat(api.delete("/api/catalog/base-products/" + first.get("id").asString()).ok()).isTrue();
+    }
+
+    @Test
+    void itemOrderCanBeRewrittenAsAWhole() {
+        String suffix = suffix();
+        String setCode = createMetaSet(Map.of("name", "ORDER_" + suffix));
+        String first = createMetaItem(setCode, Map.of("label", "First " + suffix));
+        String second = createMetaItem(setCode, Map.of("label", "Second " + suffix));
+        String third = createMetaItem(setCode, Map.of("label", "Third " + suffix));
+
+        // the drag & drop list sends every id in the new order; the server renumbers 1..N
+        var reordered = api.post("/api/meta/sets/" + setCode + "/items/reorder",
+                api.toJson(Map.of("itemIds", java.util.List.of(third, first, second))));
+        assertThat(reordered.ok()).as(reordered.body()).isTrue();
+        assertThat(reordered.json().findValues("label").stream().map(JsonNode::asString).toList())
+                .containsExactly("Third " + suffix, "First " + suffix, "Second " + suffix);
+        assertThat(api.get("/api/meta/sets/" + setCode + "/items").json().findValues("sortOrder").stream()
+                .map(JsonNode::asInt).toList()).containsExactly(1, 2, 3);
+
+        // a partial or duplicated list would renumber a subset silently, so it is rejected
+        assertThat(api.post("/api/meta/sets/" + setCode + "/items/reorder",
+                api.toJson(Map.of("itemIds", java.util.List.of(third, first)))).status()).isEqualTo(400);
+        assertThat(api.post("/api/meta/sets/" + setCode + "/items/reorder",
+                api.toJson(Map.of("itemIds", java.util.List.of(third, third, first)))).status())
+                .isEqualTo(400);
+
+        // the system sets keep the order the application depends on
+        String systemSet = setId("$FIELD_VALUE_TYPE");
+        var systemItems = api.get("/api/meta/sets/" + systemSet + "/items").json();
+        var systemIds = new java.util.ArrayList<String>();
+        systemItems.forEach(node -> systemIds.add(node.get("id").asString()));
+        assertThat(api.post("/api/meta/sets/" + systemSet + "/items/reorder",
+                api.toJson(Map.of("itemIds", systemIds.reversed()))).status()).isEqualTo(409);
+
+        assertThat(api.delete("/api/meta/sets/" + setCode).ok()).isTrue();
     }
 
     private static String suffix() {

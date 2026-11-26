@@ -31,7 +31,7 @@ public final class StartupHelp {
     /** Help text shown for {@code --help}. */
     public static String text() {
         return """
-                Tabular structured text data manager
+                Tabular text data management tool
 
                 Usage:
                   java -jar otc-clear-testdata.jar [options]
@@ -45,7 +45,7 @@ public final class StartupHelp {
                 Data
                   --init-database             wipe the data of the resolved tenant, then create a fresh
                                               database with the factory definitions (built-in type
-                                              sets, platform catalogue and starter products).
+                                              sets, product groups and starter products).
                                               Only that tenant directory is touched. The data is not
                                               deleted until YES is typed at the prompt.
 

@@ -317,7 +317,7 @@ async function removeTask(id) {
   }
 }
 
-/** Base products grouped by platform, so the filter follows the definition hierarchy. */
+/** Base products grouped by product group, so the filter follows the definition hierarchy. */
 async function loadBaseProductOptions() {
   const select = ui.byId('taskProduct');
   if (!select) {
@@ -325,13 +325,14 @@ async function loadBaseProductOptions() {
   }
   const options = ['<option value="">全部基产品</option>'];
   try {
-    const platforms = await get('/api/catalog');
-    platforms.forEach((platform) => {
-      const items = platform.baseProducts || [];
+    const groups = await get('/api/catalog');
+    groups.forEach((group) => {
+      const items = group.baseProducts || [];
       if (!items.length) {
         return;
       }
-      options.push(`<optgroup label="${ui.escapeHtml(platform.name || platform.code)}">`);
+      const label = group.id ? group.name : '未分组';
+      options.push(`<optgroup label="${ui.escapeHtml(label)}">`);
       items.forEach((base) => {
         options.push(`<option value="${ui.escapeHtml(base.id)}">${ui.escapeHtml(base.name)}</option>`);
       });

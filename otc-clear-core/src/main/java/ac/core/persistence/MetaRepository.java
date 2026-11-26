@@ -10,7 +10,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** SQL access for the platform catalogue and the field meta information. */
+/** SQL access for the meta dictionaries and the field meta information. */
 @Repository
 public class MetaRepository {
 
@@ -18,10 +18,6 @@ public class MetaRepository {
 
     public MetaRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
-    }
-
-    /** Platform reference row. */
-    public record PlatformRow(String code, String name, String description, int sortOrder, boolean enabled) {
     }
 
     /** Meta set row; {@code setType} is {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION}. */
@@ -37,41 +33,6 @@ public class MetaRepository {
      */
     public record MetaItemRow(String setId, String id, String label, String nickName, String refSetId,
             int sortOrder, boolean enabled, String remark, String content, String ruleType, String severity) {
-    }
-
-    public void upsertPlatform(PlatformRow row) {
-        int updated = jdbc.sql("""
-                        UPDATE platform SET name = :name, description = :description,
-                            sort_order = :sortOrder, enabled = :enabled
-                        WHERE code = :code
-                        """)
-                .param("name", row.name()).param("description", row.description())
-                .param("sortOrder", row.sortOrder()).param("enabled", row.enabled())
-                .param("code", row.code()).update();
-        if (updated == 0) {
-            jdbc.sql("""
-                            INSERT INTO platform (code, name, description, sort_order, enabled)
-                            VALUES (:code, :name, :description, :sortOrder, :enabled)
-                            """)
-                    .param("code", row.code()).param("name", row.name())
-                    .param("description", row.description()).param("sortOrder", row.sortOrder())
-                    .param("enabled", row.enabled()).update();
-        }
-    }
-
-    public List<PlatformRow> platforms() {
-        return jdbc.sql("SELECT code, name, description, sort_order, enabled FROM platform ORDER BY sort_order, code")
-                .query((rs, rowNum) -> new PlatformRow(rs.getString("code"), rs.getString("name"),
-                        rs.getString("description"), rs.getInt("sort_order"), rs.getBoolean("enabled")))
-                .list();
-    }
-
-    public Optional<PlatformRow> platform(String code) {
-        return jdbc.sql("SELECT code, name, description, sort_order, enabled FROM platform WHERE code = :code")
-                .param("code", code)
-                .query((rs, rowNum) -> new PlatformRow(rs.getString("code"), rs.getString("name"),
-                        rs.getString("description"), rs.getInt("sort_order"), rs.getBoolean("enabled")))
-                .optional();
     }
 
     // ------------------------------------------------------------------ meta sets
@@ -109,10 +70,16 @@ public class MetaRepository {
                 .param("tenantId", tenantId).param("setId", setId).update();
     }
 
+    /**
+     * Sets of one tenant, grouped by owner: the system sets first, then the built-in sets the user
+     * fills, then the sets the user created; each group keeps its own order.
+     */
     public List<MetaSetRow> sets(String tenantId) {
         return jdbc.sql("""
                         SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
-                        WHERE tenant_id = :tenantId ORDER BY sort_order, name
+                        WHERE tenant_id = :tenantId
+                        ORDER BY CASE WHEN set_type = 'SYSTEM' THEN 0 WHEN built_in = TRUE THEN 1 ELSE 2 END,
+                            sort_order, name
                         """)
                 .param("tenantId", tenantId)
                 .query(this::mapSet).list();
@@ -187,6 +154,17 @@ public class MetaRepository {
                 .param("ruleType", ruleType).param("severity", severity)
                 .param("now", now).param("tenantId", tenantId).param("setId", setId)
                 .param("itemId", itemId).update();
+    }
+
+    /** Writes only the order of one item; used when a set is reordered as a whole. */
+    public void updateItemOrder(String tenantId, String setId, String itemId, int sortOrder,
+            LocalDateTime now) {
+        jdbc.sql("""
+                        UPDATE meta_item SET sort_order = :sortOrder, updated_at = :now
+                        WHERE tenant_id = :tenantId AND set_id = :setId AND id = :itemId
+                        """)
+                .param("sortOrder", sortOrder).param("now", now)
+                .param("tenantId", tenantId).param("setId", setId).param("itemId", itemId).update();
     }
 
     public void deleteItem(String tenantId, String setId, String itemId) {

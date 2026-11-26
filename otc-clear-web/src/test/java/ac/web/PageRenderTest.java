@@ -14,7 +14,7 @@ class PageRenderTest extends AbstractIntegrationTest {
         for (String path : paths) {
             var response = api.get(path);
             assertThat(response.status()).as(path + " -> " + response.body()).isEqualTo(200);
-            assertThat(response.body()).contains("Tabular 结构化文本数据管理工具");
+            assertThat(response.body()).contains("表格化文本数据管理工具");
         }
     }
 

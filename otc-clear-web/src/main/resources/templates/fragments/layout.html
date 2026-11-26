@@ -3,7 +3,7 @@
 <head th:fragment="head(pageTitle)">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title th:text="${pageTitle} + ' · ' + #{app.title}">Tabular 结构化文本数据管理工具</title>
+  <title th:text="${pageTitle} + ' · ' + #{app.title}">表格化文本数据管理工具</title>
   <link rel="stylesheet" th:href="@{/css/theme.css}">
   <link rel="stylesheet" th:href="@{/css/app.css}">
 </head>
@@ -12,7 +12,7 @@
 <header th:fragment="topbar(active)" class="topbar">
   <div class="topbar-inner">
     <div class="topbar-left">
-      <div class="topbar-title" th:text="#{app.title}">Tabular 结构化文本数据管理工具</div>
+      <div class="topbar-title" th:text="#{app.title}">表格化文本数据管理工具</div>
       <div class="topbar-sub" id="ctxSub" th:text="#{common.loading}">加载中…</div>
     </div>
     <div class="topbar-right">

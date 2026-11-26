@@ -11,21 +11,33 @@ import java.util.Optional;
  * enumerations, so they must always exist and must never be renamed, disabled or deleted. Their ids
  * are fixed, so a restored backup and a fresh install agree on them. Everything else in the
  * dictionaries is data the user may maintain freely.
+ *
+ * <p>{@link #SETS} holds the system sets: the application owns both the set and its values, so the
+ * whole set is read only. {@link #BUILT_IN_SETS} holds the sets that always exist but whose values
+ * belong to the user: they start empty, allow any number of values, and only the set itself is fixed.
  */
 public final class RequiredMeta {
 
     /** One required value of a built-in set. */
-    public record ItemDef(String id, String label, FieldType fieldType, String refSetId) {
+    public record ItemDef(String id, String label, FieldType fieldType, String refSetId, String remark) {
     }
 
     /** One built-in set with its required values. */
     public record SetDef(String id, String name, String description, List<ItemDef> items) {
     }
 
+    /** One built-in set the user fills: it always exists, its values are ordinary data. */
+    public record OwnedSetDef(String id, String name, String description) {
+    }
+
     public static final String VALUE_TYPE_SET_ID = "10000000-0000-4000-8000-000000000001";
     public static final String FIELD_ROLE_SET_ID = "10000000-0000-4000-8000-000000000002";
     /** The tag dictionary the seed creates; it stays ordinary data the user may rename or delete. */
     public static final String FIELD_TAG_SET_ID = "10000000-0000-4000-8000-000000000003";
+    /** Value types the user adds; they extend the system value types but carry no parser of their own. */
+    public static final String FIELD_VALUE_TYPE_SET_ID = "10000000-0000-4000-8000-000000000004";
+    /** Grouping values for base products, kept empty until the catalogue starts using them. */
+    public static final String BASE_PRODUCT_GROUP_SET_ID = "10000000-0000-4000-8000-000000000005";
 
     public static final String TEXT_ID = "20000000-0000-4000-8000-000000000001";
     public static final String INTEGER_ID = "20000000-0000-4000-8000-000000000002";
@@ -40,16 +52,30 @@ public final class RequiredMeta {
 
     public static final List<SetDef> SETS = List.of(
             new SetDef(VALUE_TYPE_SET_ID, "$FIELD_VALUE_TYPE", "系统集合：字段取值的类型，应用依赖，只读", List.of(
-                    new ItemDef(TEXT_ID, "TEXT", FieldType.TEXT, null),
-                    new ItemDef(INTEGER_ID, "INTEGER", FieldType.INTEGER, null),
-                    new ItemDef(DECIMAL_ID, "DECIMAL", FieldType.DECIMAL, null),
-                    new ItemDef(DATE_ID, "DATE", FieldType.DATE, null),
-                    new ItemDef(TIME_ID, "TIME", FieldType.TIME, null),
-                    new ItemDef(DATETIME_ID, "DATETIME", FieldType.DATETIME, null),
-                    new ItemDef(BOOLEAN_ID, "BOOLEAN", FieldType.BOOLEAN, null))),
+                    new ItemDef(TEXT_ID, "TEXT", FieldType.TEXT, null,
+                            "不存归一化副本，行体积最小；原文即值"),
+                    new ItemDef(INTEGER_ID, "INTEGER", FieldType.INTEGER, null,
+                            "存整数归一化副本，用于数值排序、范围筛选与稳定哈希"),
+                    new ItemDef(DECIMAL_ID, "DECIMAL", FieldType.DECIMAL, null,
+                            "存定点小数归一化副本（去尾零），用于精确比较与排序"),
+                    new ItemDef(DATE_ID, "DATE", FieldType.DATE, null,
+                            "存 ISO 日期归一化副本，用于按日期排序与范围筛选"),
+                    new ItemDef(TIME_ID, "TIME", FieldType.TIME, null,
+                            "存 ISO 时间归一化副本，用于按时间排序与比较"),
+                    new ItemDef(DATETIME_ID, "DATETIME", FieldType.DATETIME, null,
+                            "存 ISO 日期时间归一化副本，用于排序与范围筛选"),
+                    new ItemDef(BOOLEAN_ID, "BOOLEAN", FieldType.BOOLEAN, null,
+                            "存布尔归一化副本，统一 TRUE/FALSE 等写法"))),
             new SetDef(FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE", "系统集合：字段在交易块中的角色，应用依赖，只读", List.of(
-                    new ItemDef(BUSINESS_ID, "业务字段", FieldType.TEXT, null),
-                    new ItemDef(MANAGED_ID, "管理字段", FieldType.TEXT, null))));
+                    new ItemDef(BUSINESS_ID, "BUSINESS", FieldType.TEXT, null, null),
+                    new ItemDef(MANAGED_ID, "MANAGED", FieldType.TEXT, null, null))));
+
+    /** Built-in sets the user fills; the seed creates them empty and never touches their values. */
+    public static final List<OwnedSetDef> BUILT_IN_SETS = List.of(
+            new OwnedSetDef(FIELD_VALUE_TYPE_SET_ID, "_FIELD_VALUE_TYPE",
+                    "内置集合：自定义字段值类型，与 $FIELD_VALUE_TYPE 合并成产品字段的值类型总集"),
+            new OwnedSetDef(BASE_PRODUCT_GROUP_SET_ID, "_BASE_PRODUCT_GROUP",
+                    "内置集合：基产品分组，供产品定义归类使用"));
 
     private RequiredMeta() {
     }
@@ -57,6 +83,21 @@ public final class RequiredMeta {
     /** Definition of one built-in set. */
     public static Optional<SetDef> set(String setId) {
         return SETS.stream().filter(def -> def.id().equals(setId)).findFirst();
+    }
+
+    /** Definition of one set the user fills. */
+    public static Optional<OwnedSetDef> ownedSet(String setId) {
+        return BUILT_IN_SETS.stream().filter(def -> def.id().equals(setId)).findFirst();
+    }
+
+    /** True when the set always exists, so it can never be deleted. */
+    public static boolean isFixedSet(String setId) {
+        return set(setId).isPresent() || ownedSet(setId).isPresent();
+    }
+
+    /** True when the values of the set belong to the user even though the set itself is fixed. */
+    public static boolean isOwnedSet(String setId) {
+        return ownedSet(setId).isPresent();
     }
 
     /** True when the value belongs to a built-in set and therefore must not change. */

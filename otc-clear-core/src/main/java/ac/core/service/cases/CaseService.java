@@ -133,7 +133,11 @@ public class CaseService {
         for (FieldDef field : schema.tradeFields()) {
             trade.add(new VerticalView.VerticalRow(field.key(), field.displayHeader(),
                     nullToEmpty(texts.trade(field.key())),
-                    formulas.get(field.key()), field.type().name(), field.isKey()));
+                    formulas.get(field.key()),
+                    // the column shows the value type, which is the union of $FIELD_VALUE_TYPE and
+                    // _FIELD_VALUE_TYPE, so the type filter of the console can reuse the same labels
+                    schema.valueTypeLabel(field.key(), field.type().name()),
+                    field.isKey()));
         }
 
         List<VerticalView.VerticalRow> managedRows = new ArrayList<>();

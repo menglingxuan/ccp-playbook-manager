@@ -16,8 +16,14 @@ public class BaseProductRepository {
         this.jdbc = jdbc;
     }
 
-    /** Base product row. */
-    public record BaseProductRow(String id, String tenantId, String platformCode, String name,
+    /**
+     * Base product row.
+     *
+     * @param groupId   value of the built-in product group set the base product belongs to
+     * @param fieldMode {@code INHERIT} when the base product defines the fields its products inherit,
+     *                  {@code STANDALONE} when its products carry their own field definitions
+     */
+    public record BaseProductRow(String id, String tenantId, String groupId, String fieldMode, String name,
             String nickName, String description, String status, int sortOrder, String schemaHash,
             LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
@@ -30,8 +36,8 @@ public class BaseProductRepository {
     }
 
     private static final String BASE_COLUMNS = """
-            id, tenant_id, platform_code, name, nick_name, description, status, sort_order, schema_hash,
-            created_at, updated_at
+            id, tenant_id, group_id, field_mode, name, nick_name, description, status, sort_order,
+            schema_hash, created_at, updated_at
             """;
 
     private static final String FIELD_COLUMNS = """
@@ -42,13 +48,14 @@ public class BaseProductRepository {
 
     public void insert(BaseProductRow row) {
         jdbc.sql("""
-                        INSERT INTO base_product (id, tenant_id, platform_code, name, nick_name, description,
-                            status, sort_order, schema_hash, created_at, updated_at)
-                        VALUES (:id, :tenantId, :platformCode, :name, :nickName, :description, :status,
-                            :sortOrder, :schemaHash, :createdAt, :updatedAt)
+                        INSERT INTO base_product (id, tenant_id, group_id, field_mode, name, nick_name,
+                            description, status, sort_order, schema_hash, created_at, updated_at)
+                        VALUES (:id, :tenantId, :groupId, :fieldMode, :name, :nickName, :description,
+                            :status, :sortOrder, :schemaHash, :createdAt, :updatedAt)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
-                .param("platformCode", row.platformCode()).param("name", row.name())
+                .param("groupId", row.groupId()).param("fieldMode", row.fieldMode())
+                .param("name", row.name())
                 .param("nickName", row.nickName())
                 .param("description", row.description()).param("status", row.status())
                 .param("sortOrder", row.sortOrder()).param("schemaHash", row.schemaHash())
@@ -67,27 +74,27 @@ public class BaseProductRepository {
                 .param("updatedAt", updatedAt).param("id", id).update();
     }
 
-    /** True when another base product of the platform already carries the name. */
-    public boolean nameTaken(String tenantId, String platformCode, String name, String excludeId) {
+    /** True when another base product of the group already carries the name. */
+    public boolean nameTaken(String tenantId, String groupId, String name, String excludeId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM base_product
-                        WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                        WHERE tenant_id = :tenantId AND group_id = :groupId
                             AND LOWER(name) = LOWER(:name)
                             AND (:excludeId IS NULL OR id <> :excludeId)
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode).param("name", name)
+                .param("tenantId", tenantId).param("groupId", groupId).param("name", name)
                 .param("excludeId", excludeId).query(Long.class).single() > 0;
     }
 
-    /** True when another base product of the platform already carries the nickname. */
-    public boolean nickNameTaken(String tenantId, String platformCode, String nickName, String excludeId) {
+    /** True when another base product of the group already carries the nickname. */
+    public boolean nickNameTaken(String tenantId, String groupId, String nickName, String excludeId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM base_product
-                        WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                        WHERE tenant_id = :tenantId AND group_id = :groupId
                             AND LOWER(nick_name) = LOWER(:nickName)
                             AND (:excludeId IS NULL OR id <> :excludeId)
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode).param("nickName", nickName)
+                .param("tenantId", tenantId).param("groupId", groupId).param("nickName", nickName)
                 .param("excludeId", excludeId).query(Long.class).single() > 0;
     }
 
@@ -106,39 +113,40 @@ public class BaseProductRepository {
                 .param("tenantId", tenantId).param("id", id).query(this::mapBase).optional();
     }
 
-    public Optional<BaseProductRow> findByName(String tenantId, String platformCode, String name) {
+    public Optional<BaseProductRow> findByName(String tenantId, String groupId, String name) {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
                          FROM base_product
-                         WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                         WHERE tenant_id = :tenantId AND group_id = :groupId
                              AND LOWER(name) = LOWER(:name)
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode).param("name", name)
+                .param("tenantId", tenantId).param("groupId", groupId).param("name", name)
                 .query(this::mapBase).optional();
     }
 
-    public List<BaseProductRow> listByPlatform(String tenantId, String platformCode) {
+    public List<BaseProductRow> listByGroup(String tenantId, String groupId) {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
                          FROM base_product
-                         WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                         WHERE tenant_id = :tenantId AND group_id = :groupId
                          ORDER BY sort_order, name
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode)
+                .param("tenantId", tenantId).param("groupId", groupId)
                 .query(this::mapBase).list();
     }
 
     public List<BaseProductRow> listAll(String tenantId) {
         return jdbc.sql("SELECT " + BASE_COLUMNS + """
-                         FROM base_product WHERE tenant_id = :tenantId ORDER BY platform_code, sort_order, name
+                         FROM base_product WHERE tenant_id = :tenantId ORDER BY group_id, sort_order, name
                         """)
                 .param("tenantId", tenantId).query(this::mapBase).list();
     }
 
-    public long countByPlatform(String tenantId, String platformCode) {
+    /** Number of base products of a group, used to keep the order and to refuse deleting a used group. */
+    public long countByGroup(String tenantId, String groupId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM base_product
-                        WHERE tenant_id = :tenantId AND platform_code = :platformCode
+                        WHERE tenant_id = :tenantId AND group_id = :groupId
                         """)
-                .param("tenantId", tenantId).param("platformCode", platformCode)
+                .param("tenantId", tenantId).param("groupId", groupId)
                 .query(Long.class).single();
     }
 
@@ -233,7 +241,7 @@ public class BaseProductRepository {
 
     private BaseProductRow mapBase(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
         return new BaseProductRow(rs.getString("id"), rs.getString("tenant_id"),
-                rs.getString("platform_code"), rs.getString("name"),
+                rs.getString("group_id"), rs.getString("field_mode"), rs.getString("name"),
                 rs.getString("nick_name"), rs.getString("description"), rs.getString("status"),
                 rs.getInt("sort_order"), rs.getString("schema_hash"),
                 rs.getObject("created_at", LocalDateTime.class),

@@ -104,6 +104,47 @@ public final class CsvTableReader {
         }
     }
 
+    /**
+     * Row count and width of a delimited file, streamed without keeping the cells.
+     *
+     * <p>Used to resolve the last data row and the last column of a file: a delimited file has no
+     * index, so the records have to be walked once, but nothing is materialised on the way.
+     *
+     * @return {@code [rows, columns]}, both zero for an empty file
+     */
+    public static int[] bounds(Path file, TableLimits limits) {
+        if (file == null || !Files.isRegularFile(file)) {
+            throw new TableReadException("The source file is no longer available");
+        }
+        TableLimits guards = limits == null ? TableLimits.DEFAULT : limits;
+        Charset charset = CharsetDetector.detect(file);
+        try (BufferedReader reader = open(file, charset)) {
+            char delimiter = detectDelimiter(readHead(file, charset));
+            CSVFormat format = CSVFormat.Builder.create()
+                    .setDelimiter(delimiter)
+                    .setQuote('"')
+                    .setIgnoreSurroundingSpaces(false)
+                    .setAllowMissingColumnNames(true)
+                    .setRecordSeparator('\n')
+                    .get();
+            try (CSVParser parser = CSVParser.parse(reader, format)) {
+                int records = 0;
+                int columns = 0;
+                for (CSVRecord record : parser) {
+                    records++;
+                    columns = Math.max(columns, record.size());
+                    guards.checkColumns(sheetName(file), records, record.size());
+                }
+                return new int[]{records, columns};
+            }
+        } catch (IOException e) {
+            throw new TableReadException("Cannot read the delimited file: " + e.getMessage(), e);
+        } catch (java.io.UncheckedIOException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            throw new TableReadException("Cannot parse CSV content: " + cause.getMessage(), cause);
+        }
+    }
+
     public static RawTable parse(String content, char delimiter, String sheetName, int maxRows) {
         return parse(content, delimiter, sheetName, maxRows, TableLimits.DEFAULT, true);
     }

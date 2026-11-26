@@ -35,7 +35,8 @@ class AuditDisabledTest {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("code", "OFF_" + suffix.toUpperCase());
         payload.put("name", "off");
-        assertThat(api.post("/api/catalog/platforms/MW/base-products", api.toJson(payload)).ok()).isTrue();
+        String groupId = api.get("/api/catalog").json().get(0).get("id").asString();
+        assertThat(api.post("/api/catalog/groups/" + groupId + "/base-products", api.toJson(payload)).ok()).isTrue();
 
         assertThat(api.get("/audit").status()).isEqualTo(404);
         assertThat(api.get("/api/audit").status()).isEqualTo(404);

@@ -1,6 +1,7 @@
 package ac.core.service.definition;
 
 import ac.core.common.Ids;
+import ac.core.service.meta.RequiredMeta;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -9,12 +10,15 @@ import java.util.List;
  * Writes a definition export as replayable SQL.
  *
  * <p>The script clears the rows of the scope for one tenant and re-inserts them with fresh
- * identifiers, so it can be replayed against any H2 database holding that tenant. Platform rows are
- * global, so they are merged by code instead of being deleted.
+ * identifiers, so it can be replayed against any H2 database holding that tenant. Product groups are
+ * values of a built-in dictionary, so they are merged by id instead of being deleted.
  */
 public final class DefinitionSqlWriter {
 
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+
+    /** The product groups travel with the definitions as values of this built-in dictionary. */
+    private static final String PRODUCT_GROUP_SET_ID = RequiredMeta.BASE_PRODUCT_GROUP_SET_ID;
 
     private DefinitionSqlWriter() {
     }
@@ -63,13 +67,14 @@ public final class DefinitionSqlWriter {
 
     private static String insert(DefinitionTable table, DefinitionBundle.Row row, String tenantId) {
         return switch (table) {
-            case PLATFORM -> "MERGE INTO platform (code, name, description, sort_order, enabled) KEY (code) VALUES ("
-                    + text(row.get("code")) + ", " + text(row.get("name", "")) + ", "
-                    + text(row.get("description")) + ", " + number(row.getInt("sort_order", 0)) + ", "
-                    + bool(row.getBoolean("enabled", true)) + ");";
-            case BASE_PRODUCT -> "INSERT INTO base_product (id, tenant_id, platform_code, name, "
+            case PRODUCT_GROUP -> "MERGE INTO meta_item (id, tenant_id, set_id, label, sort_order, enabled, "
+                    + "created_at, updated_at) KEY (id) VALUES (" + text(row.get("id")) + ", "
+                    + text(tenantId) + ", " + text(PRODUCT_GROUP_SET_ID) + ", "
+                    + text(row.get("name", "")) + ", " + number(row.getInt("sort_order", 0)) + ", "
+                    + bool(row.getBoolean("enabled", true)) + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);";
+            case BASE_PRODUCT -> "INSERT INTO base_product (id, tenant_id, group_id, name, "
                     + "nick_name, description, status, sort_order, schema_hash, created_at, updated_at) VALUES ("
-                    + text(row.get("id")) + ", " + text(tenantId) + ", " + text(row.get("platform_code")) + ", "
+                    + text(row.get("id")) + ", " + text(tenantId) + ", " + text(row.get("group_id")) + ", "
                     + text(row.get("name", "")) + ", "
                     + text(row.get("nick_name")) + ", "
                     + text(row.get("description")) + ", " + text(row.get("status", "ACTIVE")) + ", "
@@ -88,19 +93,15 @@ public final class DefinitionSqlWriter {
                     + ", " + text(row.get("remark")) + ", " + text(row.get("format_hint")) + ", "
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
-                    + text(tenantId) + " AND b.platform_code = " + text(row.get("platform_code"))
-                    + " AND b.id = " + text(row.get("base_id")) + ";";
-            case PRODUCT -> "INSERT INTO product (id, tenant_id, platform_code, base_product_id, "
+                    + text(tenantId) + " AND b.id = " + text(row.get("base_id")) + ";";
+            case PRODUCT -> "INSERT INTO product (id, tenant_id, base_product_id, "
                     + "name, nick_name, description, status, strict_match, schema_hash, "
-                    + "created_at, updated_at) SELECT " + text(row.get("id")) + ", " + text(tenantId) + ", "
-                    + text(row.get("platform_code")) + ", b.id, "
+                    + "created_at, updated_at) SELECT " + text(row.get("id")) + ", " + text(tenantId) + ", b.id, "
                     + text(row.get("name", "")) + ", " + text(row.get("nick_name")) + ", "
-                    + text(row.get("description")) + ", "
                     + text(row.get("description")) + ", " + text(row.get("status", "ACTIVE")) + ", "
                     + bool(row.getBoolean("strict_match", false)) + ", " + text(row.get("schema_hash"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
-                    + text(tenantId) + " AND b.platform_code = " + text(row.get("platform_code"))
-                    + " AND b.id = " + text(row.get("base_id")) + ";";
+                    + text(tenantId) + " AND b.id = " + text(row.get("base_id")) + ";";
             case PRODUCT_FIELD -> "INSERT INTO product_field (id, tenant_id, product_id, base_field_id, "
                     + "field_key, header, display_name, aliases, value_type_id, role_id, tags, "
                     + "required_flag, business_key, key_flag, sort_order, remark, format_hint, clone_pattern, "

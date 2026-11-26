@@ -159,8 +159,8 @@ public class ImportService {
                 ProductSchema schema = products.requireImportable(tenantId, selection.productId());
                 RawTable table = previewService.loadFullSheet(tenantId, upload, sheetIndex);
                 PreviewOptions options = new PreviewOptions(selection.headerRowOrAuto(),
-                        selection.tradeStartColumnOrAuto(), selection.dataStartRowOrAuto(),
-                        selection.dataEndRowOrAuto());
+                        selection.tradeStartColumnOrAuto(), selection.tradeEndColumnOrAuto(),
+                        selection.dataStartRowOrAuto(), selection.dataEndRowOrAuto());
                 SheetAnalysis analysis = SheetAnalyzer.analyze(schema, table, options, upload.fileName(),
                         properties.getIds().getHashLength(), properties.getIds().isNormalizeFormulaRefs(),
                         new ImportStopPolicy(request.stopAtEmptyRowEnabled(),
@@ -586,6 +586,7 @@ public class ImportService {
             item.put("productId", selection.productId());
             item.put("headerRow", selection.headerRowOrAuto());
             item.put("tradeStartColumn", selection.tradeStartColumnOrAuto());
+            item.put("tradeEndColumn", selection.tradeEndColumnOrAuto());
             item.put("dataStartRow", selection.dataStartRowOrAuto());
             item.put("dataEndRow", selection.dataEndRowOrAuto());
             item.put("includeManagedColumns", request.managedColumnsEnabled());

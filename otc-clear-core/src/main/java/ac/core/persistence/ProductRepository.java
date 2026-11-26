@@ -17,12 +17,17 @@ public class ProductRepository {
     }
 
     /** Concrete product row derived from a base product. */
-    public record ProductRow(String id, String tenantId, String platformCode, String baseProductId,
+    public record ProductRow(String id, String tenantId, String baseProductId,
             String name, String nickName, String description, String status,
             boolean strictMatch, String schemaHash, LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
-    /** Product field row; {@code baseFieldId} links back to the inherited definition. */
+    /**
+     * Product field row.
+     *
+     * @param baseFieldId inherited definition the row was copied from, {@code null} for a field the
+     *                    product defines itself (a product of a standalone base product)
+     */
     public record ProductFieldRow(String id, String tenantId, String productId, String baseFieldId,
             String fieldKey, String header, String displayName, List<String> aliases, String valueTypeId,
             String roleId, List<String> tags, boolean required, boolean businessKey, boolean keyFlag,
@@ -30,7 +35,7 @@ public class ProductRepository {
     }
 
     private static final String PRODUCT_COLUMNS = """
-            id, tenant_id, platform_code, base_product_id, name, nick_name, description, status,
+            id, tenant_id, base_product_id, name, nick_name, description, status,
             strict_match, schema_hash, created_at, updated_at
             """;
 
@@ -42,15 +47,15 @@ public class ProductRepository {
 
     public void insert(ProductRow row) {
         jdbc.sql("""
-                        INSERT INTO product (id, tenant_id, platform_code, base_product_id,
+                        INSERT INTO product (id, tenant_id, base_product_id,
                             name, nick_name, description, status, strict_match, schema_hash,
                             created_at, updated_at)
-                        VALUES (:id, :tenantId, :platformCode, :baseProductId,
+                        VALUES (:id, :tenantId, :baseProductId,
                             :name, :nickName, :description, :status, :strictMatch, :schemaHash,
                             :createdAt, :updatedAt)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
-                .param("platformCode", row.platformCode()).param("baseProductId", row.baseProductId())
+                .param("baseProductId", row.baseProductId())
                 .param("name", row.name()).param("nickName", row.nickName())
                 .param("description", row.description()).param("status", row.status())
                 .param("strictMatch", row.strictMatch())
@@ -107,7 +112,7 @@ public class ProductRepository {
     public List<ProductRow> listActive(String tenantId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId AND status = 'ACTIVE'
-                         ORDER BY platform_code, base_product_id, name
+                         ORDER BY base_product_id, name
                         """)
                 .param("tenantId", tenantId).query(this::mapProduct).list();
     }
@@ -115,7 +120,7 @@ public class ProductRepository {
     public List<ProductRow> listAll(String tenantId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId
-                         ORDER BY platform_code, base_product_id, name
+                         ORDER BY base_product_id, name
                         """)
                 .param("tenantId", tenantId).query(this::mapProduct).list();
     }
@@ -126,6 +131,16 @@ public class ProductRepository {
     }
 
     /** True when another product of the base product already carries the name. */
+    /** True when the product already declares the field key, used for the fields it defines itself. */
+    public boolean fieldKeyExists(String productId, String fieldKey) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM product_field
+                        WHERE product_id = :productId AND field_key = :fieldKey
+                        """)
+                .param("productId", productId).param("fieldKey", fieldKey)
+                .query(Long.class).single() > 0;
+    }
+
     public boolean nameTaken(String tenantId, String baseProductId, String name, String excludeId) {
         return jdbc.sql("""
                         SELECT COUNT(*) FROM product
@@ -229,7 +244,7 @@ public class ProductRepository {
     }
 
     private ProductRow mapProduct(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
-        return new ProductRow(rs.getString("id"), rs.getString("tenant_id"), rs.getString("platform_code"),
+        return new ProductRow(rs.getString("id"), rs.getString("tenant_id"),
                 rs.getString("base_product_id"), rs.getString("name"), rs.getString("nick_name"),
                 rs.getString("description"), rs.getString("status"),
                 rs.getBoolean("strict_match"), rs.getString("schema_hash"),

@@ -1,6 +1,8 @@
 import { del, get, query } from '../api.js';
 import * as ui from '../ui.js';
+import * as batchCard from '../batch-card.js';
 import { bindRemarks, remarkHtml } from '../remark.js';
+import { parseScopedQuery, QUERY_HELP } from '../query.js';
 
 /* Export management: exports are stored as records first, the file is downloaded on demand. */
 
@@ -14,6 +16,7 @@ const OPTION_LABELS = {
   managedColumns: (value) => (value === 'ALL' ? '含未映射列' : '交易字段'),
   bom: (value) => (value ? 'BOM' : ''),
   lineEnding: (value) => value,
+  forceFormulaErrors: (value) => (value ? '强制忽略公式错误' : ''),
 };
 
 /** Shared debounce; the page keeps its own default delay. */
@@ -75,6 +78,31 @@ function overrideCell(overrides) {
     </details>`;
 }
 
+/** Formula cells that were exported with their error text, empty when the export had none. */
+function formulaErrorsOf(item) {
+  const list = item.options && item.options.formulaErrors;
+  return Array.isArray(list) ? list : [];
+}
+
+/** Marker with the formula error cells of one export; empty when every cell computed. */
+function formulaErrorCell(item) {
+  const errors = formulaErrorsOf(item);
+  if (!errors.length) {
+    return '<span class="muted">—</span>';
+  }
+  const total = Number((item.options && item.options.formulaErrorCount) || errors.length);
+  const rows = errors.map((error) => `
+    <div class="exp-ov-row">
+      <span class="chip warn mono">行 ${error.row}</span>
+      <span>${ui.escapeHtml(error.header || error.fieldKey || '—')}</span>
+      <span class="mono" title="${ui.escapeHtml(error.error || '')}">${ui.escapeHtml(error.error || '')}</span>
+    </div>`).join('');
+  return `<details class="exp-ov">
+      <summary><span class="badge warn exp-ov-pill" title="公式重算失败 ${total} 个单元格，已按错误文本导出，点击展开明细">${total} 个</span></summary>
+      ${rows}
+    </details>`;
+}
+
 function rowHtml(item) {
   const overrides = overridesOf(item);
   const batchId = item.batchId || '';
@@ -98,12 +126,16 @@ function rowHtml(item) {
       <td class="mono" title="${ui.escapeHtml(item.fileName)}">
         <button class="link-btn mono exp-file" data-detail="${ui.escapeHtml(item.id)}" title="查看数据详情：${ui.escapeHtml(item.fileName)}">${ui.escapeHtml(item.fileName)}</button>
       </td>
-      <td>${ui.escapeHtml(item.productName || '')}</td>
+      <td>${batchId
+    ? `<button class="link-btn exp-product" data-batch-card="${ui.escapeHtml(batchId)}"
+          title="查看所属批次详情：${ui.escapeHtml(item.productName || '')}">${ui.escapeHtml(item.productName || '—')}</button>`
+    : `${ui.escapeHtml(item.productName || '')}`}</td>
       <td class="exp-scope-cell">${scope}</td>
       <td class="num">${item.rowCount}</td>
       <td class="num">${ui.bytes(item.fileSize)}</td>
       <td class="exp-opts-cell">${optionSummary(item.options, true)}</td>
       <td class="exp-ov-cell">${overrideCell(overrides)}</td>
+      <td class="exp-ov-cell">${formulaErrorCell(item)}</td>
       <td class="remark-col">${remarkHtml('export', item.id, item.note)}</td>
       <td>
         <div class="row-actions">
@@ -115,11 +147,24 @@ function rowHtml(item) {
     </tr>`;
 }
 
+/** Opens the floating detail card of a batch; the product cell of a row is the entry point. */
+async function showBatchCard(anchor, batchId) {
+  try {
+    anchor.disabled = true;
+    const batch = await get(`/api/batches/${encodeURIComponent(batchId)}`);
+    batchCard.show(anchor, batch, { hint: '单击查看批次详情 · 点击别处关闭' });
+  } catch (error) {
+    ui.showError(error);
+  } finally {
+    anchor.disabled = false;
+  }
+}
+
 /**
  * Vertical view of one stored export row: every column on its own line.
  *
  * <p>Rows can be searched and switched without leaving the drawer, and the fields can be filtered
- * by header, value or emptiness.
+ * with the tagged search syntax (column name / value) or by emptiness.
  */
 function openExportVerticalDrawer(item, startRow = 0) {
   const host = ui.byId('drawerHost') || document.body;
@@ -145,7 +190,9 @@ function openExportVerticalDrawer(item, startRow = 0) {
         <span class="muted" id="vertRowCount"></span>
       </div>
       <div class="drawer-tools">
-        <input type="search" id="vertFieldSearch" placeholder="搜索字段名 / 值…" style="flex:1 1 180px">
+        <input type="search" id="vertFieldSearch" placeholder="搜索字段名 / 值…（支持标签语法）"
+               title="支持 field:/value: 两级标签语法，点右侧「语法」查看" style="flex:1 1 180px">
+        <button class="tool-btn small" id="vertFieldSearchHelp" title="筛选语法">语法</button>
         <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
           <input type="checkbox" id="vertOnlyEmpty"> 仅空值
         </label>
@@ -204,6 +251,36 @@ function openExportVerticalDrawer(item, startRow = 0) {
     $('#vertNext').disabled = index >= preview.rowCount - 1;
   };
 
+  /** First level of the search syntax: the two things an exported cell row carries. */
+  const searchScopes = {
+    field: (item) => [item.header],
+    value: (item) => [item.value],
+  };
+  const searchAll = (item) => [...searchScopes.field(item), ...searchScopes.value(item)];
+
+  /** Shows the syntax of the search box; an export has no formulas, so only two scopes exist. */
+  const showFieldSyntaxHelp = () => {
+    ui.openModal('字段筛选语法', `
+      <p class="muted">空格分隔多个条件即「同时满足」，条件前加 <code>!</code> 或
+        <code>not:</code> 表示取反，含空格的值用双引号。一级标签限定范围，二 / 三级是运算符与取值；
+        导出记录只有列名与取值、没有公式，所以一级标签只有两个。</p>
+      <table class="help-table"><tbody>
+        <tr><td colspan="2" class="help-group">一级标签：限定搜索范围</td></tr>
+        <tr><td><code>—</code></td><td>列名 / 值</td></tr>
+        <tr><td><code>field:</code></td><td>列名</td></tr>
+        <tr><td><code>value:</code></td><td>单元格值</td></tr>
+        <tr><td colspan="2" class="help-group">二 / 三级标签：运算符与取值</td></tr>
+        ${QUERY_HELP.map(([syntax, description]) => `<tr><td><code>${ui.escapeHtml(syntax)}</code></td>
+          <td>${ui.escapeHtml(description)}</td></tr>`).join('')}
+        <tr><td colspan="2" class="help-group">示例</td></tr>
+        <tr><td><code>field:startswith:Trade</code></td><td>列名以 Trade 开头</td></tr>
+        <tr><td><code>value:&gt;1000</code></td><td>值大于 1000</td></tr>
+        <tr><td><code>value:empty:</code></td><td>该列为空</td></tr>
+        <tr><td><code>!value:blank:</code></td><td>值不为空</td></tr>
+      </tbody></table>`);
+  };
+  $('#vertFieldSearchHelp').addEventListener('click', showFieldSyntaxHelp);
+
   const renderFields = () => {
     const body = $('#vertBody');
     if (!preview || !preview.rows.length) {
@@ -211,33 +288,29 @@ function openExportVerticalDrawer(item, startRow = 0) {
       return;
     }
     const row = preview.rows[Math.min(index, preview.rows.length - 1)] || [];
-    const needle = ($('#vertFieldSearch').value || '').trim().toLowerCase();
     const onlyEmpty = $('#vertOnlyEmpty').checked;
-    let visible = 0;
-    const rows = preview.headers.map((header, column) => {
-      const value = row[column] === undefined ? '' : row[column];
-      if (onlyEmpty && value !== '') {
-        return '';
-      }
-      if (needle && !`${header} ${value}`.toLowerCase().includes(needle)) {
-        return '';
-      }
-      visible += 1;
-      return `<div class="vrow exp-vrow">
-          <div class="vcol-no" title="第 ${column + 1} 列">${column + 1}</div>
-          <div class="vkey">${ui.escapeHtml(header)}</div>
-          <div class="vval ${value === '' ? 'blank' : ''}">${value === '' ? '—' : ui.escapeHtml(value)}</div>
-        </div>`;
-    });
-    body.innerHTML = rows.join('') || '<div class="muted">没有匹配的字段。</div>';
-    if (rows.some((html) => html !== '')) {
-      body.innerHTML = `<div class="vrow exp-vrow exp-vrow-head">
+    const matchesQuery = parseScopedQuery(($('#vertFieldSearch').value || '').trim(),
+      searchScopes, searchAll);
+    const items = preview.headers
+      .map((header, column) => ({
+        header,
+        column,
+        value: row[column] === undefined || row[column] === null ? '' : String(row[column]),
+      }))
+      .filter((item) => (!onlyEmpty || item.value === '') && matchesQuery(item));
+    const rows = items.map((item) => `<div class="vrow exp-vrow">
+          <div class="vcol-no" title="第 ${item.column + 1} 列">${item.column + 1}</div>
+          <div class="vkey">${ui.escapeHtml(item.header)}</div>
+          <div class="vval ${item.value === '' ? 'blank' : ''}">${item.value === '' ? '—' : ui.escapeHtml(item.value)}</div>
+        </div>`);
+    body.innerHTML = rows.length
+      ? `<div class="vrow exp-vrow exp-vrow-head">
           <div class="vcol-no">#</div>
           <div class="vkey">列名</div>
           <div class="vval">值</div>
-        </div>` + body.innerHTML;
-    }
-    $('#vertFieldCount').textContent = `显示 ${visible} / ${preview.headers.length} 个字段`;
+        </div>` + rows.join('')
+      : '<div class="muted">没有匹配的字段。</div>';
+    $('#vertFieldCount').textContent = `显示 ${items.length} / ${preview.headers.length} 个字段`;
   };
 
   const renderAll = () => {
@@ -310,6 +383,13 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
   const overrides = overridesOf(item);
+  const formulaErrors = formulaErrorsOf(item);
+  const formulaErrorBlock = formulaErrors.length
+    ? `<div class="exp-meta-item"><div class="k">公式错误</div><div class="v">${formulaErrors.map((error) =>
+      `<div class="exp-ov-row"><span class="chip warn mono">行 ${error.row}</span>`
+      + `<span>${ui.escapeHtml(error.header || error.fieldKey || '—')}</span>`
+      + `<span class="mono">${ui.escapeHtml(error.error || '')}</span></div>`).join('')}</div></div>`
+    : '';
   const overrideBlock = overrides.length
     ? `<div class="exp-meta-item"><div class="k">临时更新</div><div class="v">${overrides.map((override) =>
       `<div class="exp-ov-row"><span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>`
@@ -368,6 +448,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
       <div class="exp-meta-item"><div class="k">状态</div><div class="v">${ui.statusBadge(item.status)}</div></div>
       <div class="exp-meta-item"><div class="k">CSV 选项</div><div class="v">${optionSummary(item.options)}</div></div>
       ${overrideBlock}
+      ${formulaErrorBlock}
     </div>
     <div class="drawer-tools" style="border-radius:8px;border:1px solid var(--border);margin:0 0 10px">
       <input type="search" id="expPreviewSearch" placeholder="搜索单元格内容…" style="flex:1 1 200px">
@@ -496,7 +577,7 @@ async function load() {
     state.page = result.page;
     const rows = result.items.map(rowHtml);
     ui.setHtml('exportRows', rows.length ? rows.join('')
-      : '<tr><td colspan="10" class="empty">还没有导出记录：在批次详情页导出后会出现在这里</td></tr>');
+      : '<tr><td colspan="11" class="empty">还没有导出记录：在批次详情页导出后会出现在这里</td></tr>');
     bindRemarks(ui.byId('exportRows'));
     ui.setHtml('exportTotal', `共 ${result.total} 条`);
     ui.byId('exportRows').querySelectorAll('button[data-delete]').forEach((button) => {
@@ -509,6 +590,9 @@ async function load() {
           openExportDrawer(item);
         }
       });
+    });
+    ui.byId('exportRows').querySelectorAll('[data-batch-card]').forEach((button) => {
+      button.addEventListener('click', () => showBatchCard(button, button.dataset.batchCard));
     });
     ui.byId('exportRows').querySelectorAll('a[data-ov-confirm]').forEach((link) => {
       link.addEventListener('click', (event) => {
@@ -570,6 +654,7 @@ function highlightFocused() {
 
 async function init() {
   await ui.initShell();
+  batchCard.bindDismiss();
   await loadProductOptions();
   await load();
   renderSortHeaders();
@@ -604,6 +689,11 @@ async function init() {
     if (th && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       cycleSort(th.dataset.sort);
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && batchCard.isOpen()) {
+      batchCard.hide();
     }
   });
 }

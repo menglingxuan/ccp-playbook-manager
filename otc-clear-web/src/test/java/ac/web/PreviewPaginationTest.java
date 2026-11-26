@@ -162,6 +162,62 @@ class PreviewPaginationTest extends AbstractIntegrationTest {
         assertThat(tail.json().get("offset").asInt()).isEqualTo(40);
     }
 
+    @Test
+    void boundsReportTheLastRowAndColumn() {
+        String suffix = suffix();
+        var upload = api.upload("/api/uploads", "bounds_" + suffix + ".csv", csv(suffix));
+        assertThat(upload.ok()).as(upload.body()).isTrue();
+        String uploadId = upload.json().get("uploadId").asString();
+
+        var bounds = api.get("/api/uploads/" + uploadId + "/sheets/0/bounds?headerRow=1");
+        assertThat(bounds.ok()).as(bounds.body()).isTrue();
+        // the header is row 1, so the data ends on row ROWS + 1
+        assertThat(bounds.json().get("lastRow").asInt()).isEqualTo(ROWS + 1);
+        assertThat(bounds.json().get("lastColumn").asInt()).isEqualTo(8);
+        assertThat(bounds.json().get("sheetIndex").asInt()).isZero();
+    }
+
+    @Test
+    void theEndRowClipsThePageWindow() {
+        String suffix = suffix();
+        String productCode = productWithFields("MW", "IRS", FIELDS);
+        var upload = api.upload("/api/uploads", "window_" + suffix + ".csv", csv(suffix));
+        assertThat(upload.ok()).as(upload.body()).isTrue();
+        String uploadId = upload.json().get("uploadId").asString();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sheetIndex", 0);
+        body.put("productId", productCode);
+        body.put("dataEndRow", 6);
+        body.put("sampleLimit", 20);
+        body.put("sampleOffset", 0);
+        var response = api.post("/api/uploads/" + uploadId + "/preview/rows", api.toJson(body));
+        assertThat(response.ok()).as(response.body()).isTrue();
+        // rows 2..6 are the header row plus five data rows
+        assertThat(response.json().get("totalRows").asInt()).isEqualTo(5);
+        assertThat(response.json().get("rows")).hasSize(5);
+    }
+
+    @Test
+    void theEndColumnNarrowsTheTradeBlock() {
+        String suffix = suffix();
+        String productCode = productWithFields("MW", "IRS", FIELDS);
+        var upload = api.upload("/api/uploads", "endcol_" + suffix + ".csv", csv(suffix));
+        assertThat(upload.ok()).as(upload.body()).isTrue();
+        String uploadId = upload.json().get("uploadId").asString();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sheetIndex", 0);
+        body.put("productId", productCode);
+        body.put("tradeEndColumn", 3);
+        body.put("sampleLimit", 2);
+        var response = api.post("/api/uploads/" + uploadId + "/preview", api.toJson(body));
+        assertThat(response.ok()).as(response.body()).isTrue();
+        var layout = response.json().get("preview").get("layout");
+        assertThat(layout.get("tradeEndColumn").asInt()).isEqualTo(3);
+        assertThat(layout.get("lastColumn").asInt()).isEqualTo(3);
+    }
+
     private byte[] workbook(String suffix) {
         try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet("IRS");

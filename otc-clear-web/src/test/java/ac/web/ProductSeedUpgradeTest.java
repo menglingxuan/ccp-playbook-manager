@@ -33,20 +33,6 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
     @Autowired
     private ProductDefinitionSeeder seeder;
 
-    private String baseIdOf(String platformCode, String baseCode) {
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
-                continue;
-            }
-            for (JsonNode base : platform.get("baseProducts")) {
-                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
-                    return base.get("id").asString();
-                }
-            }
-        }
-        throw new IllegalStateException("Base product " + platformCode + "/" + baseCode + " not found");
-    }
-
     private static void execute(String sql, String... params) {
         try (Connection connection = DriverManager.getConnection(JDBC_URL, "sa", "");
                 PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -91,7 +77,7 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
 
     @Test
     void upgradingFromSeedVersionSixRequiresTheExampleBusinessFields() {
-        String baseId = baseIdOf("MW", "IRS");
+        String baseId = baseProductId("MW", "IRS");
         JsonNode stored = null;
         for (JsonNode field : api.get("/api/catalog/base-products/" + baseId).json().get("fields")) {
             if ("Effective Date".equals(field.get("header").asString())) {
@@ -153,7 +139,7 @@ class ProductSeedUpgradeTest extends AbstractIntegrationTest {
     @Test
     void shippedExampleBusinessFieldsAreRequired() {
         for (String baseCode : new String[] {"IRS", "OIS"}) {
-            JsonNode fields = api.get("/api/catalog/base-products/" + baseIdOf("MW", baseCode)).json()
+            JsonNode fields = api.get("/api/catalog/base-products/" + baseProductId("MW", baseCode)).json()
                     .get("fields");
             assertThat(fields).isNotEmpty();
             for (JsonNode field : fields) {

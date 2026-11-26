@@ -195,6 +195,16 @@ const ICONS = {
   alert: 'M8 2.8l5.4 9.9H2.6L8 2.8zM8 6.4v2.4M8 10.6h.01',
   slash: 'M4.2 11.8l7.6-7.6',
   diff: 'M2.6 4.4h5.2v5.2H2.6zM8.2 6.4h5.2v5.2H8.2z',
+  help: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.1 6.4a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.7.5-.7 1v.3M8 11.5h.01',
+  bolt: 'M8.9 1.9L3.9 8.6h3.3L7 14.1l5.1-6.9H8.7l.2-5.3z',
+  folder: 'M2.4 12.4V4.3a1 1 0 0 1 1-1h2.9l1.2 1.6h5.1a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3.4a1 1 0 0 1-1-1z',
+  file: 'M4.2 2.4h4.5l3.1 3.1v8.1H4.2zM8.7 2.4v3.2h3.1M6 8.6h4M6 11h2.6',
+  table: 'M2.5 3.4h11v9.2h-11zM2.5 6.6h11M2.5 9.8h11M6.3 3.4v9.2',
+  'to-end': 'M2.8 8h7.2M7.4 5.2L10.2 8l-2.8 2.8M12.8 3.2v9.6',
+  // open a record in its own page: a sheet with an arrow leaving it
+  'open-record': 'M9.2 2.6h4.2v4.2M13.4 2.6L8.1 7.9M11 9.4v3a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3.1',
+  link: 'M6.2 9.8l3.6-3.6M6.9 4.6l1.2-1.2a2.7 2.7 0 0 1 3.8 3.8l-1.2 1.2M9.1 11.4l-1.2 1.2a2.7 2.7 0 0 1-3.8-3.8l1.2-1.2',
+  validate: 'M5.6 3.4H4v10.2h8V3.4h-1.6M5.6 2.4h4.8v2H5.6zM6.2 8.9l1.6 1.6 2.6-3',
 };
 
 /** Returns an inline SVG icon that inherits the current text color. */
@@ -439,6 +449,34 @@ export function openDrawer(options) {
 /** Open dialogs, last one on top; Escape only dismisses the topmost dialog. */
 const modalStack = [];
 
+/**
+ * Renders the body of a help document so every page shows the same structure.
+ *
+ * <p>Text is escaped and backticks switch to inline code, e.g. {@code `$FIELD_VALUE_TYPE`}. A document
+ * is {@code {intro, sections: [{title, paragraphs, bullets}], notesTitle, notes}}.
+ *
+ * @param doc help document, every field is optional
+ * @returns HTML for the modal body
+ */
+export function helpDoc(doc = {}) {
+  const inline = (text) => escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+  const paragraphs = (items) => (items || []).filter(Boolean)
+    .map((text) => `<p>${inline(text)}</p>`).join('');
+  const bullets = (items) => (items && items.length
+    ? `<ul>${items.map((text) => `<li>${inline(text)}</li>`).join('')}</ul>` : '');
+  const sections = (doc.sections || []).map((section) => `
+      <section class="help-sec">
+        <h4>${escapeHtml(section.title)}</h4>
+        ${paragraphs(section.paragraphs)}${bullets(section.bullets)}
+      </section>`).join('');
+  const notes = doc.notes && doc.notes.length
+    ? `<section class="help-sec help-notes">
+        <h4>${escapeHtml(doc.notesTitle || t('common.notes'))}</h4>
+        ${bullets(doc.notes)}
+      </section>` : '';
+  return `<div class="help-doc">${paragraphs(doc.intro ? [doc.intro] : [])}${sections}${notes}</div>`;
+}
+
 /** Elements that can take focus inside a dialog, in tab order. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), '
   + 'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -473,17 +511,33 @@ function trapFocus(backdrop, entry) {
   document.addEventListener('keydown', entry.trap);
 }
 
-/** Opens a modal and returns the dialog element. */
+/**
+ * Opens a modal and returns the dialog element.
+ *
+ * @param title      dialog title
+ * @param bodyHtml   dialog body
+ * @param footerHtml optional footer
+ * @param options    {@code wide} widens the dialog, {@code help} places a help button next to the close
+ *                   button: either {@code {title, body}} or a function returning it, so a page can build
+ *                   the document lazily
+ */
 export function openModal(title, bodyHtml, footerHtml = '', options = {}) {
   const host = byId('modalHost') || document.body;
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
+  const helpButton = options.help
+    ? `<button type="button" class="modal-help" title="${escapeHtml(t('common.help'))}"
+               aria-label="${escapeHtml(t('common.help'))}">${icon('help')}</button>`
+    : '';
   backdrop.innerHTML = `
     <div class="modal${options.wide ? ' modal-wide' : ''}" role="dialog" aria-modal="true"
          aria-labelledby="modalTitle${modalStack.length}">
       <div class="modal-head">
         <h3 id="modalTitle${modalStack.length}">${escapeHtml(title)}</h3>
-        <button class="modal-close" aria-label="${escapeHtml(t('common.close'))}">×</button>
+        <div class="modal-head-actions">
+          ${helpButton}
+          <button class="modal-close" aria-label="${escapeHtml(t('common.close'))}">×</button>
+        </div>
       </div>
       <div class="modal-body">${bodyHtml}</div>
       ${footerHtml ? `<div class="modal-foot">${footerHtml}</div>` : ''}
@@ -510,6 +564,15 @@ export function openModal(title, bodyHtml, footerHtml = '', options = {}) {
   };
   modalStack.push(entry);
   document.addEventListener('keydown', onKey);
+  const helpNode = backdrop.querySelector('.modal-help');
+  if (helpNode) {
+    helpNode.addEventListener('click', () => {
+      const help = typeof options.help === 'function' ? options.help() : options.help;
+      const helpModal = openModal(help.title, help.body,
+        `<button class="tool-btn" data-act="dismiss">${escapeHtml(t('common.close'))}</button>`);
+      helpModal.root.querySelector('[data-act="dismiss"]').addEventListener('click', helpModal.close);
+    });
+  }
   backdrop.querySelector('.modal-close').addEventListener('click', entry.close);
   backdrop.addEventListener('click', (event) => {
     if (event.target === backdrop) {
@@ -675,8 +738,7 @@ export async function initShell() {
     }
     const sub = byId('ctxSub');
     if (sub) {
-      const productNames = ctx.products.map((product) => product.name).join(' / ');
-      sub.textContent = `v${ctx.version} · ${t('shell.products')} ${productNames}`;
+      sub.textContent = `v${ctx.version} · ${t('app.subtitle')}`;
     }
     return ctx;
   } catch (error) {

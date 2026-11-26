@@ -20,14 +20,13 @@ import ac.core.service.meta.MetaService;
 import ac.core.service.product.ProductViews.BaseFieldView;
 import ac.core.service.product.ProductViews.BaseProductDetail;
 import ac.core.service.product.ProductViews.BaseProductSummary;
-import ac.core.service.product.ProductViews.PlatformView;
+import ac.core.service.product.ProductViews.ProductGroupView;
 import ac.core.service.product.ProductViews.ProductDetail;
 import ac.core.service.product.ProductViews.ProductFieldView;
 import ac.core.service.product.ProductViews.ProductSummary;
 import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.BaseProductCode;
 import ac.domain.product.ColumnNames;
-import ac.domain.product.PlatformCode;
 import ac.domain.product.ProductSchema;
 import ac.domain.table.CsvTableReader;
 import ac.domain.table.RawTable;
@@ -53,7 +52,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Product definition management: platform to base product to concrete product.
+ * Product definition management: product group to base product to concrete product.
  *
  * <p>A base product owns the complete field list; a product inherits it and may only drop fields,
  * extend the required flag, reorder fields and adjust tags or remarks.
@@ -69,9 +68,23 @@ public class ProductDefinitionService {
 
     private static final Pattern PRODUCT_CODE = Pattern.compile("[A-Z0-9][A-Z0-9_.-]{0,63}");
 
-    /** Value type used when columns are imported straight from a file header. */
+    /** Base product that owns the field definitions its products inherit. */
+    public static final String FIELD_MODE_INHERIT = "INHERIT";
+    /** Base product that only gathers products defining their own fields. */
+    public static final String FIELD_MODE_STANDALONE = "STANDALONE";
+
     /** Text value type and business role, the defaults of the quick field import. */
     private static final int VALIDATION_EXPR_LENGTH = 512;
+
+    /**
+     * One field of the quick field import.
+     *
+     * @param header      column name, which also becomes the display name
+     * @param required    whether the field starts out required
+     * @param valueTypeId value type chosen in the dialog, {@code null} or blank means text
+     */
+    public record QuickField(String header, boolean required, String valueTypeId) {
+    }
 
     private final BaseProductRepository baseRepository;
     private final ProductRepository productRepository;
@@ -156,16 +169,33 @@ public class ProductDefinitionService {
 
     // ------------------------------------------------------------------ queries
 
-    public List<PlatformView> platforms(String tenantId) {
-        Map<String, List<BaseProductSummary>> byPlatform = new LinkedHashMap<>();
+    /**
+     * Product groups with their base products.
+     *
+     * <p>A group is a value of the built-in dictionary {@code _BASE_PRODUCT_GROUP}, so the screen
+     * follows the order and the enabled flag the dictionary keeps. Base products whose group value was
+     * removed are collected under a group without an id, named by the screen.
+     */
+    public List<ProductGroupView> groups(String tenantId) {
+        Map<String, List<BaseProductSummary>> byGroup = new LinkedHashMap<>();
         for (BaseProductRow base : baseRepository.listAll(tenantId)) {
-            byPlatform.computeIfAbsent(base.platformCode(), key -> new ArrayList<>())
+            byGroup.computeIfAbsent(base.groupId(), key -> new ArrayList<>())
                     .add(toSummary(tenantId, base));
         }
-        List<PlatformView> views = new ArrayList<>();
-        for (PlatformCode platform : PlatformCode.values()) {
-            List<BaseProductSummary> items = byPlatform.getOrDefault(platform.name(), List.of());
-            views.add(new PlatformView(platform.name(), platform.displayName(), "", items));
+        List<ProductGroupView> views = new ArrayList<>();
+        for (MetaRepository.MetaItemRow group
+                : metaRepository.items(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID)) {
+            if (!group.enabled()) {
+                continue;
+            }
+            List<BaseProductSummary> items = byGroup.remove(group.id());
+            views.add(new ProductGroupView(group.id(), group.label(),
+                    items == null ? List.of() : items));
+        }
+        List<BaseProductSummary> ungrouped = new ArrayList<>();
+        byGroup.values().forEach(ungrouped::addAll);
+        if (!ungrouped.isEmpty()) {
+            views.add(new ProductGroupView(null, "", ungrouped));
         }
         return views;
     }
@@ -195,33 +225,38 @@ public class ProductDefinitionService {
     // ------------------------------------------------------------ base products
 
     /**
-     * Creates a base product for the platform.
+     * Creates a base product inside a product group.
      *
      * <p>The user only names it: the internal id is generated, immutable and used by the rows that
-     * refer to the base product.
+     * refer to the base product. The group is a value of the built-in product group dictionary, so the
+     * group has to exist there and has to be enabled.
+     *
+     * @param fieldMode {@code INHERIT} to define the fields the products inherit, {@code STANDALONE}
+     *                  to let every product define its own fields; chosen once, it never changes
      */
     @Transactional
-    public BaseProductSummary createBaseProduct(String tenantId, String platformCode, String name,
-            String nickName, String description) {
-        PlatformCode platform = requirePlatform(platformCode);
+    public BaseProductSummary createBaseProduct(String tenantId, String groupId, String name,
+            String nickName, String description, String fieldMode) {
+        String mode = requireFieldMode(fieldMode);
+        MetaRepository.MetaItemRow group = requireGroup(tenantId, groupId);
         String displayName = MetaService.requireText(name, "Base product name");
-        if (baseRepository.nameTaken(tenantId, platform.name(), displayName, null)) {
+        if (baseRepository.nameTaken(tenantId, group.id(), displayName, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Base product '" + displayName + "' already exists on " + platform.name());
+                    "Base product '" + displayName + "' already exists in group " + group.label());
         }
         String nick = MetaService.normalizeNickName(nickName);
-        if (nick != null && baseRepository.nickNameTaken(tenantId, platform.name(), nick, null)) {
+        if (nick != null && baseRepository.nickNameTaken(tenantId, group.id(), nick, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Nickname '" + nick + "' is already used on " + platform.name());
+                    "Nickname '" + nick + "' is already used in group " + group.label());
         }
-        int sortOrder = (int) baseRepository.countByPlatform(tenantId, platform.name()) + 1;
+        int sortOrder = (int) baseRepository.countByGroup(tenantId, group.id()) + 1;
         LocalDateTime now = time.nowUtc();
-        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, platform.name(), displayName,
+        BaseProductRow row = new BaseProductRow(Ids.newId(), tenantId, group.id(), mode, displayName,
                 nick, description, "ACTIVE", sortOrder, null, now, now);
         baseRepository.insert(row);
         refreshBaseHash(tenantId, row.id());
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, row.id(), "CREATE",
-                Map.of("platform", platform.name(), "name", displayName));
+                Map.of("group", group.label(), "name", displayName, "fieldMode", mode));
         return toSummary(tenantId, requireBase(tenantId, row.id()));
     }
 
@@ -234,33 +269,105 @@ public class ProductDefinitionService {
      */
     @Transactional
     public List<String> importBaseFieldsFromHeaders(String tenantId, String baseProductId,
-            List<String> headers) {        requireBase(tenantId, baseProductId);
-        if (headers == null || headers.isEmpty()) {
+            List<String> headers) {
+        return importBaseFields(tenantId, baseProductId, requiredFields(headers));
+    }
+
+    /**
+     * Creates one text/business field per quick field entry, appending them in file order and using the
+     * required flag each entry carries.
+     *
+     * <p>Headers already present on the base product are skipped so the import stays idempotent; a
+     * header that appears twice inside the input yields two fields, exactly like the source file.
+     *
+     * @return field keys that were created
+     */
+    @Transactional
+    public List<String> importBaseFields(String tenantId, String baseProductId, List<QuickField> fields) {
+        Set<String> existing = baseFieldHeaders(tenantId, baseProductId);
+        if (fields == null || fields.isEmpty()) {
             throw ApiException.invalid("At least one column header is required");
         }
-        Set<String> existing = new LinkedHashSet<>();
-        for (BaseFieldRow field : baseRepository.listFields(tenantId, baseProductId)) {
-            existing.add(field.header().trim().toLowerCase(Locale.ROOT));
-        }
+        MetaLookup.Lookup lookup = metaLookup.load(tenantId);
         int order = baseRepository.maxFieldOrder(baseProductId);
         List<String> created = new ArrayList<>();
-        for (String raw : headers) {
-            String header = raw == null ? "" : raw.trim();
+        for (QuickField field : fields) {
+            String header = field.header() == null ? "" : field.header().trim();
             if (header.isEmpty() || existing.contains(header.toLowerCase(Locale.ROOT))) {
                 continue;
             }
             order++;
-            String fieldKey = suggestFieldKey(header, baseProductId, null);
+            String fieldKey = suggestFieldKey(header, null,
+                    candidate -> baseRepository.fieldKeyExists(baseProductId, candidate));
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, fieldKey, header,
-                    header, List.of(), RequiredMeta.TEXT_ID, RequiredMeta.BUSINESS_ID, List.of(), true, true,
-                    false, order, null, "", "", null);
+                    header, List.of(), requireValueType(lookup, field), RequiredMeta.BUSINESS_ID, List.of(),
+                    field.required(), true, false, order, null, "", "", null);
             baseRepository.insertField(row);
             created.add(fieldKey);
         }
         refreshBaseHash(tenantId, baseProductId);
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, baseProductId, "IMPORT_FIELDS",
-                Map.of("headers", headers.size(), "created", created.size()));
+                Map.of("headers", fields.size(), "created", created.size()));
         return created;
+    }
+
+    /** Wraps plain headers into all required text quick fields, the behaviour of the header import. */
+    private static List<QuickField> requiredFields(List<String> headers) {
+        if (headers == null) {
+            return List.of();
+        }
+        List<QuickField> fields = new ArrayList<>(headers.size());
+        for (String header : headers) {
+            fields.add(new QuickField(header, true, null));
+        }
+        return fields;
+    }
+
+    /** Value type chosen for a quick field, text when the dialog kept the default. */
+    private static String requireValueType(MetaLookup.Lookup lookup, QuickField field) {
+        String valueTypeId = field.valueTypeId() == null ? "" : field.valueTypeId().trim();
+        if (valueTypeId.isEmpty()) {
+            return RequiredMeta.TEXT_ID;
+        }
+        if (!lookup.hasValueType(valueTypeId)) {
+            throw ApiException.invalid("Unknown value type '" + valueTypeId + "' for column '"
+                    + field.header() + "'");
+        }
+        return valueTypeId;
+    }
+
+    /** Header texts of the given rows, trimmed and lower cased, for duplicate detection. */
+    private static Set<String> normalizedHeaders(List<BaseFieldRow> rows) {
+        Set<String> headers = new LinkedHashSet<>();
+        for (BaseFieldRow row : rows) {
+            headers.add(row.header().trim().toLowerCase(Locale.ROOT));
+        }
+        return headers;
+    }
+
+    private static Set<String> normalizedHeadersProduct(List<ProductFieldRow> rows) {
+        Set<String> headers = new LinkedHashSet<>();
+        for (ProductFieldRow row : rows) {
+            headers.add(row.header().trim().toLowerCase(Locale.ROOT));
+        }
+        return headers;
+    }
+
+    /**
+     * Field headers already defined on a base product, trimmed and lower cased.
+     *
+     * <p>Also checks that the base product exists and still defines the fields its products inherit.
+     */
+    public Set<String> baseFieldHeaders(String tenantId, String baseProductId) {
+        requireInheriting(requireBase(tenantId, baseProductId), "adding fields to the base product");
+        return normalizedHeaders(baseRepository.listFields(tenantId, baseProductId));
+    }
+
+    /** Field headers already defined on a product, trimmed and lower cased. */
+    public Set<String> productFieldHeaders(String tenantId, String productId) {
+        requireStandalone(requireBase(tenantId, requireProduct(tenantId, productId).baseProductId()),
+                "defining fields on a product");
+        return normalizedHeadersProduct(productRepository.listFields(tenantId, productId));
     }
 
     @Transactional
@@ -268,15 +375,15 @@ public class ProductDefinitionService {
             String description, Integer sortOrder) {
         BaseProductRow base = requireBase(tenantId, baseProductId);
         String displayName = MetaService.requireText(name, "Base product name");
-        if (baseRepository.nameTaken(tenantId, base.platformCode(), displayName, baseProductId)) {
+        if (baseRepository.nameTaken(tenantId, base.groupId(), displayName, baseProductId)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Base product '" + displayName + "' already exists on " + base.platformCode());
+                    "Base product '" + displayName + "' already exists in this product group");
         }
         String nick = MetaService.normalizeNickName(nickName);
-        if (nick != null && baseRepository.nickNameTaken(tenantId, base.platformCode(), nick,
+        if (nick != null && baseRepository.nickNameTaken(tenantId, base.groupId(), nick,
                 baseProductId)) {
             throw new ApiException(ErrorCode.CONFLICT,
-                    "Nickname '" + nick + "' is already used on " + base.platformCode());
+                    "Nickname '" + nick + "' is already used in this product group");
         }
         int order = sortOrder == null ? base.sortOrder() : sortOrder;
         baseRepository.update(baseProductId, displayName, nick, description, order, time.nowUtc());
@@ -301,9 +408,9 @@ public class ProductDefinitionService {
 
     @Transactional
     public BaseFieldView addBaseField(String tenantId, String baseProductId, FieldRequest request) {
-        requireBase(tenantId, baseProductId);
+        requireInheriting(requireBase(tenantId, baseProductId), "adding fields to the base product");
         MetaLookup.Lookup lookup = metaLookup.load(tenantId);
-        FieldSpec spec = validateField(tenantId, request, lookup, baseProductId, null);
+        FieldSpec spec = validateField(tenantId, request, lookup, baseProductId, false, null);
 
         int order = request.sortOrder() == null
                 ? baseRepository.maxFieldOrder(baseProductId) + 1 : request.sortOrder();
@@ -323,11 +430,11 @@ public class ProductDefinitionService {
     @Transactional
     public BaseFieldView updateBaseField(String tenantId, String baseProductId, String fieldId,
             FieldRequest request) {
-        requireBase(tenantId, baseProductId);
+        requireInheriting(requireBase(tenantId, baseProductId), "editing the fields of the base product");
         BaseFieldRow existing = baseRepository.findField(tenantId, baseProductId, fieldId)
                 .orElseThrow(() -> ApiException.notFound("Field " + fieldId + " does not exist"));
         MetaLookup.Lookup lookup = metaLookup.load(tenantId);
-        FieldSpec spec = validateField(tenantId, request, lookup, baseProductId, existing);
+        FieldSpec spec = validateField(tenantId, request, lookup, baseProductId, false, existing);
         int order = request.sortOrder() == null ? existing.sortOrder() : request.sortOrder();
         requireFreeOrder(tenantId, baseProductId, order, existing.id());
 
@@ -348,7 +455,7 @@ public class ProductDefinitionService {
 
     @Transactional
     public int deleteBaseField(String tenantId, String baseProductId, String fieldId) {
-        requireBase(tenantId, baseProductId);
+        requireInheriting(requireBase(tenantId, baseProductId), "deleting a field of the base product");
         BaseFieldRow existing = baseRepository.findField(tenantId, baseProductId, fieldId)
                 .orElseThrow(() -> ApiException.notFound("Field " + fieldId + " does not exist"));
         baseRepository.deleteField(fieldId);
@@ -365,7 +472,7 @@ public class ProductDefinitionService {
 
     @Transactional
     public void reorderBaseFields(String tenantId, String baseProductId, List<String> fieldIds) {
-        requireBase(tenantId, baseProductId);
+        requireInheriting(requireBase(tenantId, baseProductId), "reordering the fields of the base product");
         List<BaseFieldRow> fields = baseRepository.listFields(tenantId, baseProductId);
         Set<String> known = new LinkedHashSet<>();
         fields.forEach(field -> known.add(field.id()));
@@ -400,7 +507,7 @@ public class ProductDefinitionService {
         Set<String> excluded = new LinkedHashSet<>(excludedFieldKeys == null ? List.of() : excludedFieldKeys);
 
         LocalDateTime now = time.nowUtc();
-        ProductRow row = new ProductRow(Ids.newId(), tenantId, base.platformCode(), base.id(),
+        ProductRow row = new ProductRow(Ids.newId(), tenantId, base.id(),
                 displayName, nick, description, "ACTIVE", false, null, now, now);
         productRepository.insert(row);
 
@@ -442,6 +549,85 @@ public class ProductDefinitionService {
                 Map.of("name", newName, "strictMatch", strict));
     }
 
+    /**
+     * Defines one field inside a product of a standalone base product.
+     *
+     * <p>The row is not copied from a base field, so the product owns its complete definition: the key
+     * is unique inside the product and the field participates in the schema fingerprint like any other.
+     */
+    @Transactional
+    public ProductFieldView addProductField(String tenantId, String productId, FieldRequest request) {
+        ProductRow product = requireProduct(tenantId, productId);
+        requireStandalone(requireBase(tenantId, product.baseProductId()), "defining fields on a product");
+        MetaLookup.Lookup lookup = metaLookup.load(tenantId);
+        FieldSpec spec = validateField(tenantId, request, lookup, productId, true, null);
+        int order = request.sortOrder() == null || request.sortOrder() <= 0
+                ? maxProductFieldOrder(tenantId, productId) + 1 : request.sortOrder();
+        requireFreeProductOrder(tenantId, productId, order, null);
+        String normalizedExpr = requireValidationExpr(tenantId, request.validationExpr());
+        ProductFieldRow row = new ProductFieldRow(Ids.newId(), tenantId, productId, null, spec.fieldKey(),
+                spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
+                spec.tags(), request.required(), true, false, order, request.remark(), "", "",
+                normalizedExpr);
+        productRepository.insertField(row, time.nowUtc());
+        renumberProductFields(tenantId, productId);
+        refreshProductHash(tenantId, productId);
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT_FIELD, row.id(),
+                "CREATE", Map.of("productId", productId, "fieldKey", row.fieldKey()));
+        return toProductFieldView(row, null, lookup);
+    }
+
+    /**
+     * Creates one text/business/required field per file header inside a product of a standalone base
+     * product, appending them in file order. Headers already present on the product are skipped, so the
+     * import stays idempotent.
+     *
+     * @return field keys that were created
+     */
+    @Transactional
+    public List<String> importProductFieldsFromHeaders(String tenantId, String productId,
+            List<String> headers) {
+        return importProductFields(tenantId, productId, requiredFields(headers));
+    }
+
+    /**
+     * Creates one text/business field per quick field entry inside a product of a standalone base
+     * product, honouring the required flag of each entry.
+     *
+     * <p>Headers already present on the product are skipped, so the import stays idempotent.
+     *
+     * @return field keys that were created
+     */
+    @Transactional
+    public List<String> importProductFields(String tenantId, String productId, List<QuickField> fields) {
+        Set<String> existing = productFieldHeaders(tenantId, productId);
+        if (fields == null || fields.isEmpty()) {
+            throw ApiException.invalid("At least one column header is required");
+        }
+        MetaLookup.Lookup lookup = metaLookup.load(tenantId);
+        int order = maxProductFieldOrder(tenantId, productId);
+        LocalDateTime now = time.nowUtc();
+        List<String> created = new ArrayList<>();
+        for (QuickField field : fields) {
+            String header = field.header() == null ? "" : field.header().trim();
+            if (header.isEmpty() || existing.contains(header.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            order++;
+            String fieldKey = suggestFieldKey(header, null,
+                    candidate -> productRepository.fieldKeyExists(productId, candidate));
+            productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, null,
+                    fieldKey, header, header, List.of(), requireValueType(lookup, field),
+                    RequiredMeta.BUSINESS_ID, List.of(), field.required(), true, false, order, null, "", "",
+                    null), now);
+            created.add(fieldKey);
+        }
+        refreshProductHash(tenantId, productId);
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId,
+                "IMPORT_FIELDS", Map.of("headers", fields.size(), "created", created.size()));
+        return created;
+    }
+
     @Transactional
     public void deleteProduct(String tenantId, String productId) {
         ProductRow product = requireProduct(tenantId, productId);
@@ -465,8 +651,15 @@ public class ProductDefinitionService {
         ProductRow product = requireProduct(tenantId, productId);
         ProductFieldRow existing = productRepository.findField(tenantId, productId, fieldId)
                 .orElseThrow(() -> ApiException.notFound("Field " + fieldId + " does not exist"));
-        BaseFieldRow baseField = baseRepository.findField(tenantId, product.baseProductId(),
-                existing.baseFieldId()).orElse(null);
+        boolean owned = existing.baseFieldId() == null;
+        BaseFieldRow baseField = owned ? null
+                : baseRepository.findField(tenantId, product.baseProductId(), existing.baseFieldId())
+                        .orElse(null);
+        if (!owned && update.definesField()) {
+            throw ApiException.invalid("Field '" + existing.header()
+                    + "' inherits its definition from the base product; only the required flag, tags,"
+                    + " remark and validation expression change here");
+        }
         if (baseField != null && baseField.required() && !update.required()) {
             throw ApiException.conflict("Field '" + existing.fieldKey()
                     + "' is required by the base product and cannot be relaxed");
@@ -476,6 +669,34 @@ public class ProductDefinitionService {
         validateTags(tenantId, update.tags());
         int order = update.sortOrder() <= 0 ? existing.sortOrder() : update.sortOrder();
         requireFreeProductOrder(tenantId, productId, order, existing.id());
+
+        String fieldKey = existing.fieldKey();
+        String header = existing.header();
+        String displayName = existing.displayName();
+        List<String> aliases = existing.aliases();
+        String valueTypeId = existing.valueTypeId();
+        String roleId = existing.roleId();
+        if (owned) {
+            fieldKey = update.fieldKey() == null || update.fieldKey().isBlank()
+                    ? existing.fieldKey()
+                    : requireOwnedFieldKey(update.fieldKey().trim(), productId, existing.fieldKey());
+            header = MetaService.requireText(
+                    update.header() == null || update.header().isBlank() ? existing.header() : update.header(),
+                    "Field header");
+            displayName = update.header() == null || update.header().isBlank()
+                    ? existing.displayName() : header;
+            aliases = update.aliases() == null ? existing.aliases() : TagCodec.normalize(update.aliases());
+            valueTypeId = requireId(update.valueTypeId() == null || update.valueTypeId().isBlank()
+                    ? existing.valueTypeId() : update.valueTypeId(), "Value type");
+            if (!lookup.hasValueType(valueTypeId)) {
+                throw ApiException.invalid("Unknown value type");
+            }
+            roleId = requireId(update.roleId() == null || update.roleId().isBlank()
+                    ? existing.roleId() : update.roleId(), "Role type");
+            if (!lookup.roleLabels().containsKey(roleId)) {
+                throw ApiException.invalid("Unknown role type");
+            }
+        }
 
         String validationExpr;
         if (update.validationExpr() == null) {
@@ -488,9 +709,8 @@ public class ProductDefinitionService {
         }
 
         ProductFieldRow updated = new ProductFieldRow(existing.id(), tenantId, productId,
-                existing.baseFieldId(), existing.fieldKey(), existing.header(), existing.displayName(),
-                existing.aliases(), existing.valueTypeId(), existing.roleId(), update.tags(),
-                update.required(), existing.businessKey(),
+                existing.baseFieldId(), fieldKey, header, displayName, aliases, valueTypeId, roleId,
+                update.tags(), update.required(), existing.businessKey(),
                 existing.keyFlag(), order, update.remark(), existing.formatHint(), existing.clonePattern(),
                 validationExpr);
         productRepository.updateField(updated, time.nowUtc());
@@ -547,7 +767,10 @@ public class ProductDefinitionService {
         List<BaseFieldRow> baseFields = baseRepository.listFields(tenantId, product.baseProductId());
         Map<String, ProductFieldRow> byBaseField = new LinkedHashMap<>();
         for (ProductFieldRow field : productRepository.listFields(tenantId, productId)) {
-            byBaseField.put(field.baseFieldId(), field);
+            // a field the product defines itself has no base definition and is never aligned or dropped
+            if (field.baseFieldId() != null) {
+                byBaseField.put(field.baseFieldId(), field);
+            }
         }
         LocalDateTime now = time.nowUtc();
         Set<String> baseIds = new LinkedHashSet<>();
@@ -584,8 +807,14 @@ public class ProductDefinitionService {
             String roleId, List<String> tags) {
     }
 
+    /**
+     * Validates a field definition request.
+     *
+     * @param ownerId      base product that stores the definition, or the product for the fields it defines
+     * @param productScoped true when the field lives in a product, so keys are unique inside the product
+     */
     private FieldSpec validateField(String tenantId, FieldRequest request, MetaLookup.Lookup lookup,
-            String baseProductId, BaseFieldRow existing) {
+            String ownerId, boolean productScoped, BaseFieldRow existing) {
         String header = MetaService.requireText(request.header(), "Field header");
         String valueTypeId = requireId(request.valueTypeId(), "Value type");
         String roleId = requireId(request.roleId(), "Role type");
@@ -597,15 +826,18 @@ public class ProductDefinitionService {
         }
         validateTags(tenantId, request.tags());
 
+        java.util.function.Predicate<String> keyExists = productScoped
+                ? candidate -> productRepository.fieldKeyExists(ownerId, candidate)
+                : candidate -> baseRepository.fieldKeyExists(ownerId, candidate);
         String fieldKey = request.fieldKey() == null || request.fieldKey().isBlank()
-                ? suggestFieldKey(header, baseProductId, existing == null ? null : existing.fieldKey())
+                ? suggestFieldKey(header, existing == null ? null : existing.fieldKey(), keyExists)
                 : request.fieldKey().trim();
         if (!fieldKey.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) {
             throw ApiException.invalid("Field key must start with a letter and contain only letters, "
                     + "digits and underscore");
         }
         if (existing == null || !fieldKey.equals(existing.fieldKey())) {
-            if (baseRepository.fieldKeyExists(baseProductId, fieldKey)) {
+            if (keyExists.test(fieldKey)) {
                 throw new ApiException(ErrorCode.CONFLICT, "Field key '" + fieldKey + "' already exists");
             }
         }
@@ -625,7 +857,8 @@ public class ProductDefinitionService {
         }
     }
 
-    private String suggestFieldKey(String header, String baseProductId, String currentKey) {
+    private String suggestFieldKey(String header, String currentKey,
+            java.util.function.Predicate<String> keyExists) {
         StringBuilder sb = new StringBuilder();
         boolean upperNext = false;
         for (char c : header.toCharArray()) {
@@ -642,7 +875,7 @@ public class ProductDefinitionService {
         }
         String candidate = baseKey;
         int suffix = 2;
-        while (baseRepository.fieldKeyExists(baseProductId, candidate) && !candidate.equals(currentKey)) {
+        while (keyExists.test(candidate) && !candidate.equals(currentKey)) {
             candidate = baseKey + suffix;
             suffix++;
         }
@@ -804,9 +1037,89 @@ public class ProductDefinitionService {
                 .orElseThrow(() -> ApiException.notFound("Product " + productId + " does not exist"));
     }
 
-    private static PlatformCode requirePlatform(String value) {
-        return PlatformCode.find(value)
-                .orElseThrow(() -> ApiException.invalid("Unknown platform '" + value + "'"));
+    /**
+     * Parses the field mode, defaulting to {@link #FIELD_MODE_INHERIT}.
+     *
+     * @throws ApiException invalid when the value names no mode
+     */
+    private static String requireFieldMode(String value) {
+        String mode = value == null || value.isBlank() ? FIELD_MODE_INHERIT
+                : value.trim().toUpperCase(Locale.ROOT);
+        if (!FIELD_MODE_INHERIT.equals(mode) && !FIELD_MODE_STANDALONE.equals(mode)) {
+            throw ApiException.invalid("Field mode must be " + FIELD_MODE_INHERIT + " or "
+                    + FIELD_MODE_STANDALONE);
+        }
+        return mode;
+    }
+
+    /** True when the base product only gathers products that define their own fields. */
+    private static boolean isStandalone(BaseProductRow base) {
+        return FIELD_MODE_STANDALONE.equals(base.fieldMode());
+    }
+
+    /**
+     * Refuses a base product field operation on a base product whose products define their own fields.
+     *
+     * @throws ApiException invalid when the base product is standalone
+     */
+    private static void requireInheriting(BaseProductRow base, String action) {
+        if (isStandalone(base)) {
+            throw ApiException.invalid("Base product '" + base.name()
+                    + "' gathers products with their own fields; " + action + " is not available");
+        }
+    }
+
+    /**
+     * Refuses a product field operation on a product that inherits its fields from the base product.
+     *
+     * @throws ApiException invalid when the base product defines the fields
+     */
+    private static void requireStandalone(BaseProductRow base, String action) {
+        if (!isStandalone(base)) {
+            throw ApiException.invalid("Base product '" + base.name()
+                    + "' defines the fields of its products; " + action
+                    + " is only available for a standalone base product");
+        }
+    }
+
+    /** Validates the key of a field the product defines itself. */
+    private String requireOwnedFieldKey(String fieldKey, String productId, String currentKey) {
+        if (!fieldKey.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) {
+            throw ApiException.invalid("Field key must start with a letter and contain only letters, "
+                    + "digits and underscore");
+        }
+        if (!fieldKey.equals(currentKey) && productRepository.fieldKeyExists(productId, fieldKey)) {
+            throw new ApiException(ErrorCode.CONFLICT, "Field key '" + fieldKey + "' already exists");
+        }
+        return fieldKey;
+    }
+
+    /** Highest order of the fields a product stores, whether inherited or owned. */
+    private int maxProductFieldOrder(String tenantId, String productId) {
+        int max = 0;
+        for (ProductFieldRow field : productRepository.listFields(tenantId, productId)) {
+            max = Math.max(max, field.sortOrder());
+        }
+        return max;
+    }
+
+    /**
+     * The group of a base product is a value of the built-in product group dictionary: it has to exist
+     * there and has to be enabled, otherwise the row would point at a group the screens cannot show.
+     */
+    private MetaRepository.MetaItemRow requireGroup(String tenantId, String groupId) {
+        String key = groupId == null ? "" : groupId.trim();
+        return metaRepository.item(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, key)
+                .filter(MetaRepository.MetaItemRow::enabled)
+                .orElseThrow(() -> ApiException.invalid("Product group '" + groupId + "' does not exist"));
+    }
+
+    private String groupName(String tenantId, String groupId) {
+        if (groupId == null) {
+            return "";
+        }
+        return metaRepository.item(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, groupId)
+                .map(MetaRepository.MetaItemRow::label).orElse("");
     }
 
     /** Normalizes a code and validates it against {@link #PRODUCT_CODE}. */
@@ -830,7 +1143,8 @@ public class ProductDefinitionService {
     private BaseProductSummary toSummary(String tenantId, BaseProductRow row) {
         long fieldCount = baseRepository.listFields(tenantId, row.id()).size();
         long productCount = productRepository.countByBaseProduct(row.id());
-        return new BaseProductSummary(row.id(), row.platformCode(), row.name(), row.nickName(),
+        return new BaseProductSummary(row.id(), row.groupId(), groupName(tenantId, row.groupId()),
+                row.fieldMode(), row.name(), row.nickName(),
                 row.description(), row.sortOrder(), fieldCount, productCount, row.schemaHash());
     }
 
@@ -838,7 +1152,7 @@ public class ProductDefinitionService {
         List<ProductFieldRow> fields = productRepository.listFields(tenantId, row.id());
         long caseCount = caseRepository.countByProduct(tenantId, row.id());
         boolean definitionValid = row.strictMatch() || !hasDuplicateTradeHeaders(fields);
-        return new ProductSummary(row.id(), row.platformCode(), row.baseProductId(), row.name(),
+        return new ProductSummary(row.id(), row.baseProductId(), row.name(),
                 row.nickName(), row.description(), row.status(), row.strictMatch(), fields.size(),
                 caseCount, row.schemaHash(), definitionValid);
     }
@@ -876,7 +1190,6 @@ public class ProductDefinitionService {
                 field.remark(), field.validationExpr());
     }
 
-    /** Starter codes offered as suggestions when adding a base product to a platform. */
     /** Raw meta items, exposed for the definition screens. */
     public List<MetaRepository.MetaItemRow> rawItems(String tenantId) {
         return metaRepository.allItems(tenantId);

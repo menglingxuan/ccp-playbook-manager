@@ -34,7 +34,7 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
     private String newBaseProduct() {
         String code = "RQ" + suffix();
-        var created = api.post("/api/catalog/platforms/MW/base-products",
+        var created = api.post("/api/catalog/groups/" + groupId("MW") + "/base-products",
                 api.toJson(Map.of("code", code, "name", code)));
         assertThat(created.ok()).as(created.body()).isTrue();
         return created.json().get("id").asString();

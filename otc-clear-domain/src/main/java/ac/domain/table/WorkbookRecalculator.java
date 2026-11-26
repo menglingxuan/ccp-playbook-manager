@@ -41,6 +41,9 @@ public final class WorkbookRecalculator {
     /** Excel keeps 15 significant digits, which also hides binary floating point noise. */
     private static final MathContext EXCEL_CONTEXT = new MathContext(15, RoundingMode.HALF_UP);
 
+    /** Text written for a cell whose formula failed without an Excel error code. */
+    public static final String UNKNOWN_ERROR_TEXT = "!ERR";
+
     private WorkbookRecalculator() {
     }
 
@@ -71,23 +74,46 @@ public final class WorkbookRecalculator {
     }
 
     /**
+     * One formula cell the evaluator could not compute.
+     *
+     * @param caseId case the cell belongs to
+     * @param key    value key of the cell (field key or managed key)
+     * @param header column header, empty when the field is unknown
+     * @param column 1-based column number
+     * @param row    1-based row number inside the sheet
+     * @param error  text written into the CSV for that cell, an Excel error code such as
+     *               {@code #VALUE!} or {@link #UNKNOWN_ERROR_TEXT} when the evaluator gave no code
+     * @param reason human readable explanation
+     */
+    public record FailedCell(String caseId, String key, String header, int column, int row,
+            String error, String reason) {
+    }
+
+    /**
      * Recalculation outcome.
      *
-     * @param values      case id to field key to recalculated canonical text
-     * @param evaluated   number of formula cells that were computed
-     * @param failed      number of formula cells that could not be computed
-     * @param warnings    human readable reasons, capped by the caller if needed
+     * @param values   case id to field key to recalculated canonical text
+     * @param evaluated number of formula cells that were computed
+     * @param failed   number of formula cells that could not be computed
+     * @param warnings human readable reasons, capped by the caller if needed
+     * @param failures the cells behind {@code failed}, with the error text to export instead
      */
     public record Result(Map<String, Map<String, String>> values, int evaluated, int failed,
-            List<String> warnings) {
+            List<String> warnings, List<FailedCell> failures) {
 
         public Result {
             values = values == null ? Map.of() : values;
             warnings = warnings == null ? List.of() : List.copyOf(warnings);
+            failures = failures == null ? List.of() : List.copyOf(failures);
+        }
+
+        public Result(Map<String, Map<String, String>> values, int evaluated, int failed,
+                List<String> warnings) {
+            this(values, evaluated, failed, warnings, List.of());
         }
 
         public static Result empty() {
-            return new Result(Map.of(), 0, 0, List.of());
+            return new Result(Map.of(), 0, 0, List.of(), List.of());
         }
     }
 
@@ -135,6 +161,7 @@ public final class WorkbookRecalculator {
         Map<String, Map<String, String>> values = new LinkedHashMap<>();
         List<ValidationTarget> formulaCells = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        List<FailedCell> failures = new ArrayList<>();
         int evaluated = 0;
         int failed = 0;
 
@@ -164,7 +191,7 @@ public final class WorkbookRecalculator {
         }
 
         if (formulaCells.isEmpty()) {
-            return new Result(values, 0, 0, warnings);
+            return new Result(values, 0, 0, warnings, failures);
         }
         CreationHelper helper = workbook.getCreationHelper();
         FormulaEvaluator evaluator = helper.createFormulaEvaluator();
@@ -175,19 +202,31 @@ public final class WorkbookRecalculator {
                 String text = text(target.cell(), target.field(), computed);
                 if (text == null) {
                     failed++;
-                    warnings.add(locate(target, target.cell().getRowIndex() + 1)
-                            + " evaluated to " + errorText(computed));
+                    String error = errorText(computed);
+                    String message = locate(target, target.cell().getRowIndex() + 1)
+                            + " evaluated to " + error;
+                    warnings.add(message);
+                    failures.add(failure(target, error, message));
                     continue;
                 }
                 putIfNotEmpty(values.get(target.caseId()), target.fieldKey(), text);
                 evaluated++;
             } catch (RuntimeException e) {
                 failed++;
-                warnings.add(locate(target, target.cell().getRowIndex() + 1)
-                        + " is not supported: " + reason(e));
+                String message = locate(target, target.cell().getRowIndex() + 1)
+                        + " is not supported: " + reason(e);
+                warnings.add(message);
+                failures.add(failure(target, UNKNOWN_ERROR_TEXT, message));
             }
         }
-        return new Result(values, evaluated, failed, warnings);
+        return new Result(values, evaluated, failed, warnings, failures);
+    }
+
+    /** Failure entry of one formula cell, positioned the way the warning text reports it. */
+    private static FailedCell failure(ValidationTarget target, String error, String reason) {
+        return new FailedCell(target.caseId(), target.fieldKey(),
+                target.field() == null ? "" : target.field().header(),
+                target.cell().getColumnIndex() + 1, target.cell().getRowIndex() + 1, error, reason);
     }
 
     /** Excel error code of a computed error cell, for instance {@code #VALUE!}. */

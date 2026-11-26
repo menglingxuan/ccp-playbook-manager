@@ -5,12 +5,14 @@ import ac.core.persistence.BatchFilter;
 import ac.core.persistence.CaseFilter;
 import ac.core.persistence.ImportBatchRow;
 import ac.core.persistence.BaseProductRepository;
+import ac.core.persistence.MetaRepository;
 import ac.core.persistence.ProductRepository;
 import ac.core.service.batch.BatchCompareService;
 import ac.core.service.batch.BatchService;
 import ac.core.service.cases.BulkFieldUpdateRequest;
 import ac.core.service.cases.BulkFieldUpdateResult;
 import ac.core.service.cases.CaseService;
+import ac.core.service.meta.RequiredMeta;
 import ac.core.service.validation.ValidationService;
 import ac.domain.validation.ValidationOptions;
 import ac.web.config.TenantProvider;
@@ -40,25 +42,28 @@ public class BatchController {
     private final BatchCompareService compareService;
     private final ProductRepository productRepository;
     private final BaseProductRepository baseRepository;
+    private final MetaRepository metaRepository;
     private final ValidationService validationService;
     private final TenantProvider tenantProvider;
 
     public BatchController(BatchService batchService, CaseService caseService,
             BatchCompareService compareService, ProductRepository productRepository,
-            BaseProductRepository baseRepository, ValidationService validationService,
+            BaseProductRepository baseRepository, MetaRepository metaRepository,
+            ValidationService validationService,
             TenantProvider tenantProvider) {
         this.batchService = batchService;
         this.caseService = caseService;
         this.compareService = compareService;
         this.productRepository = productRepository;
         this.baseRepository = baseRepository;
+        this.metaRepository = metaRepository;
         this.validationService = validationService;
         this.tenantProvider = tenantProvider;
     }
 
     /**
-     * Batch view with the product display name and the name of its base product, so the console can
-     * show "Interest Rate Swap" next to "IRS Standard" without extra lookups.
+     * Batch view with the product display name, the name of its base product and the product group,
+     * so the console can show all three without extra lookups.
      */
     private Map<String, Object> view(ImportBatchRow row) {
         Map<String, Object> view = new LinkedHashMap<>(ViewMapper.batch(row));
@@ -66,9 +71,14 @@ public class BatchController {
         if (row.productName() != null) {
             view.put("productName", row.productName());
         }
-        productRepository.findById(tenantId, row.productId()).ifPresent(product ->
-                baseRepository.findById(tenantId, product.baseProductId())
-                        .ifPresent(base -> view.put("baseProductName", base.name())));
+        productRepository.findById(tenantId, row.productId()).flatMap(product ->
+                baseRepository.findById(tenantId, product.baseProductId())).ifPresent(base -> {
+                    view.put("baseProductName", base.name());
+                    if (base.groupId() != null && !base.groupId().isBlank()) {
+                        metaRepository.item(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, base.groupId())
+                                .ifPresent(group -> view.put("productGroupName", group.label()));
+                    }
+                });
         return view;
     }
 

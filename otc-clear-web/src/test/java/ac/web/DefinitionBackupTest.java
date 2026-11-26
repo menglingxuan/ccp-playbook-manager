@@ -34,7 +34,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
 
         byte[] productWorkbook = api.getBytes("/api/definitions/export?scope=PRODUCT");
         try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(productWorkbook))) {
-            assertThat(book.getSheet("PLATFORM")).isNotNull();
+            assertThat(book.getSheet("PRODUCT_GROUP")).isNotNull();
             assertThat(book.getSheet("BASE_PRODUCT").getLastRowNum()).isGreaterThan(0);
             assertThat(book.getSheet("BASE_FIELD").getLastRowNum()).isGreaterThan(0);
             assertThat(book.getSheet("PRODUCT").getLastRowNum()).isGreaterThan(0);
@@ -49,7 +49,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
 
         String productSql = new String(api.getBytes("/api/definitions/export?scope=PRODUCT&format=sql"),
                 StandardCharsets.UTF_8);
-        assertThat(productSql).contains("MERGE INTO platform")
+        assertThat(productSql).contains("MERGE INTO meta_item")
                 .contains("DELETE FROM product_field WHERE tenant_id = 'default'")
                 .contains("INSERT INTO base_product_field");
 
@@ -180,7 +180,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
             }
         });
         assertThat(conflicts).as(conflictPlan.toString())
-                .containsExactly("MW/" + baseId + "/tradeId", productId + "/tradeId");
+                .containsExactly(baseId + "/tradeId", productId + "/tradeId");
         JsonNode applied = api.post("/api/definitions/import/" + conflictPlan.get("planId").asString(),
                 api.toJson(Map.of("mode", "MERGE_OVERWRITE"))).json();
         assertThat(applied.get("updated").asInt()).isEqualTo(2);

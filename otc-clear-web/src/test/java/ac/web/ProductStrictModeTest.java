@@ -157,7 +157,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
     @Test
     void productInheritsEveryBaseFieldAndItsRequiredFlag() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        String baseId = baseIdOf("MW", "OIS");
+        String baseId = baseProductId("MW", "OIS");
         String productCode = "OIS_FULL_" + suffix;
         var created = api.post("/api/catalog/base-products/" + baseId + "/products",
                 api.toJson(Map.of("code", productCode, "name", "Full inheritance")));
@@ -187,7 +187,7 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
     @Test
     void fieldOrderMustBeUnique() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        String baseId = baseIdOf("CFETS", "NDS");
+        String baseId = baseProductId("CFETS", "NDS");
         var first = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
                 "header", "Order A", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"), "required", true,
                 "sortOrder", 1)));
@@ -296,20 +296,6 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
                 api.toJson(Map.of("sheetIndex", 0, "productId", productCode)));
         assertThat(response.ok()).as(response.body()).isTrue();
         return new Preview(uploadId, response.json(), response.body());
-    }
-
-    private String baseIdOf(String platformCode, String baseCode) {
-        for (JsonNode platform : api.get("/api/catalog").json()) {
-            if (!platformCode.equals(platform.get("code").asString())) {
-                continue;
-            }
-            for (JsonNode base : platform.get("baseProducts")) {
-                if (seedBaseName(baseCode).equals(base.get("name").asString())) {
-                    return base.get("id").asString();
-                }
-            }
-        }
-        throw new IllegalStateException("Base product " + platformCode + "/" + baseCode + " not found");
     }
 
     private static String fieldIdOf(JsonNode fields, String fieldKey) {
