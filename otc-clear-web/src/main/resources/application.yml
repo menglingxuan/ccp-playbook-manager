@@ -47,6 +47,12 @@ app:
     issue-inline-limit: 10
     issue-preview-rows: 5
 
+  seed:
+    # a new tenant database only receives the metadata (system sets with their required values and
+    # the built-in sets, empty); the sample dictionaries, product groups and starter products are
+    # created only when this is switched on. The integration tests enable it for their fixtures.
+    sample-catalogue: false
+
 spring:
   application:
     name: otc-clear-testdata

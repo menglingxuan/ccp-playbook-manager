@@ -65,7 +65,7 @@ java -Dapp.data-root=./data -jar otc-clear-web/build/libs/otc-clear-testdata.jar
 | `--no-tenant` | `app.mode=SINGLE`，租户固定 `default` |
 | 两者同时 | 启动失败 |
 | 都不传 | 默认 `SINGLE`，租户 `default` |
-| `--init-database` | 启动前**擦除**该租户的数据并重建为出厂状态（见下） |
+| `--init-database` | 启动前**擦除**该租户的数据并重建为空库（仅元数据，见下） |
 | `--help` / `-h` | 打印命令行帮助并退出，**不启动服务** |
 
 数据目录优先级：`-Dapp.data-root=...` > 环境变量 `APP_DATA_ROOT` > `./data`（启动时会打印 `Data root: <解析后的绝对路径>`）。
@@ -88,7 +88,7 @@ java -Dapp.data-root=./data -jar otc-clear-web/build/libs/otc-clear-testdata.jar
 
 ### 数据初始化 `--init-database`
 
-用于把某个租户重置为「出厂状态」（典型场景：交付前清空演示数据、环境重建）：
+用于把某个租户重置为「空库（仅元数据）」（典型场景：交付前清空演示数据、环境重建）：
 
 ```bash
 java -Dapp.data-root=./data -jar otc-clear-web/build/libs/otc-clear-testdata.jar --tenant --tenant-id=hkex-otc --init-database
@@ -102,12 +102,21 @@ run-tenant-prod.cmd hkex-otc 8080 --init-database
    五个目录（含文件数与字节数）；**只影响这一个租户目录**，其他租户与目录内的其他文件不动；
 2. 检查数据库是否被占用：`db/otc.mv.db` 存在独占文件锁（即还有实例在跑）时**直接拒绝**，不删除任何文件，退出码 1；
 3. 交互确认：必须输入 `YES`（大小写不敏感）才会删除；其他输入视为取消，**不删除任何文件**，退出码 2；
-4. 删除成功后**继续启动服务**：Flyway 在空库上重建表结构，`ProductDefinitionSeeder` 重新写入出厂数据——
-   内置的值类型 / 角色类型集合及其取值、示例字典（字段标签与示例枚举，标记为自定义而非内置）、
-   产品组（`_BASE_PRODUCT_GROUP` 的成员 `MW`、`CFETS`）与基产品模板（`MW/IRS`、`MW/OIS`、`MW/CCSIRS`、`CFETS/*`）以及示例产品（`IRS` / `IRS_SIMPLE` / `IRS_DUP_DRAFT` / `OIS`）；
-   业务数据（任务、批次、用例、导出记录、外部任务、审计、上传与基线文件）全部为空。
+4. 删除成功后**继续启动服务**：Flyway 在空库上重建表结构，`ProductDefinitionSeeder` 只写入**元数据**——
+   两个系统集合 `$FIELD_VALUE_TYPE`（TEXT / INTEGER / DECIMAL / DATE / TIME / DATETIME / BOOLEAN）
+   与 `$FIELD_ROLE_TYPE`（BUSINESS / MANAGED），以及两个内置集合 `_FIELD_VALUE_TYPE` / `_BASE_PRODUCT_GROUP`
+   （**只有集合本身，成员为空，由用户自行维护**）。**不创建**示例字典、产品组成员、基产品、产品与产品字段，
+   任务、批次、用例、导出记录、外部任务、审计记录、上传与基线文件同样为空。
 
-首次初始化（目录不存在或本就没有数据）同样可用该选项：提示「already empty」，随后照常建库并写入上述出厂数据。
+   因此新租户的首次使用顺序是：先在「元数据」为 `_BASE_PRODUCT_GROUP` 添加产品组取值（例如 `MW`），
+   再回到「产品定义」新增基产品 → 定义字段 → 加产品。产品页在产品组字典为空时会直接给出这条引导与跳转链接。
+
+   如需带示例目录的库（开发演示或集成测试），把 `app.seed.sample-catalogue` 置为 `true`
+   （`java -Dapp.seed.sample-catalogue=true …`）：此时额外写入示例字典（字段标签 / 示例枚举）、
+   产品组 `MW` / `CFETS`、基产品模板与示例产品。集成测试使用同一开关。
+
+首次初始化（目录不存在或本就没有数据）同样可用该选项：提示「already empty」，随后照常建库并写入上述元数据。
+**新建租户（首次以某个租户 ID 启动）走同一条播种逻辑，结果与 `--init-database` 完全一致**：只有元数据，没有产品与业务数据。
 
 退出码：`0` 正常启动（含初始化成功）、`1` 被占用或删除失败、`2` 用户取消初始化。
 
@@ -224,8 +233,8 @@ REST API 见 [docs/REST接口.md](./docs/REST接口.md)，CSV 细节见 [docs/CS
 产品定义完全由数据库驱动，页面上的改动立即对导入、导出、克隆生效。
 
 ```
-产品组（内置集合 _BASE_PRODUCT_GROUP 的成员，用户可增删改；出厂种子为 MW / CFETS）
-└── 基产品（只填名称 + 可选别名 + 字段来源，内部 ID 由系统生成；按产品组各自维护，数量不限；IRS / OIS 等仅为出厂种子）
+产品组（内置集合 _BASE_PRODUCT_GROUP 的成员，用户可增删改；默认初始化为空，示例种子为 MW / CFETS）
+└── 基产品（只填名称 + 可选别名 + 字段来源，内部 ID 由系统生成；按产品组各自维护，数量不限；IRS / OIS 等仅为示例种子）
     └── 产品（只填名称 + 可选别名，内部 ID 由系统生成）
 ```
 
@@ -327,7 +336,8 @@ REST API 见 [docs/REST接口.md](./docs/REST接口.md)，CSV 细节见 [docs/CS
 - **集合名称规则**：名称是标识符风格——**只能包含字母、数字、`_` 与 `$`，最长 64 字符**，首字符标记归属：
   **普通集合必须以字母开头**、**系统集合以 `$` 开头**、**内置集合以 `_` 开头**（`$` / `_` 不能作为普通集合的首字符，但可以出现在中间，例如 `FIELD$TAG`）
   （前端输入框实时校验并禁用保存，服务端返回 `400`，数据库 `ck_meta_set_name` 按 `set_type` / `built_in` 分别约束兜底；定义导入时不合规的行判为无效行）。
-  出厂集合因此命名为 `$FIELD_VALUE_TYPE`、`$FIELD_ROLE_TYPE`（系统集合）、`_FIELD_VALUE_TYPE`、`_BASE_PRODUCT_GROUP`（内置集合）、`FIELD_TAG`、`CONV_METHOD`（示例数据）；枚举值（名称）不受此限制，仍可写中文。
+  出厂集合因此命名为 `$FIELD_VALUE_TYPE`、`$FIELD_ROLE_TYPE`（系统集合）、`_FIELD_VALUE_TYPE`、`_BASE_PRODUCT_GROUP`（内置集合），
+  示例数据 `FIELD_TAG`、`CONV_METHOD` 只在 `app.seed.sample-catalogue=true` 时创建；枚举值（名称）不受此限制，仍可写中文。
 - **字段值校验**：字段可以绑定一个校验规则表达式（见下文「字段值校验规则」），派生产品继承并可覆盖；
   规则的**严重级别**决定它是否阻断导入（警告仅提示、错误拒绝该行）。
 - **角色类型**：`BUSINESS`（业务字段，参与交易块映射与必填校验）、`MANAGED`（管理字段，只有声明过的管理字段
@@ -545,7 +555,7 @@ REST API 见 [docs/REST接口.md](./docs/REST接口.md)，CSV 细节见 [docs/CS
 6. **管理列**：只有产品定义中声明为 `MANAGED` 的字段才算管理列，写入 `managed_json`
    （`_TestCaseId` 落到独立列）。没有声明的列（包括文件里的 `_TestCaseId` / `_Remarks`）都是**未映射列**，
    进入 `extras`；要保留它们，就在产品定义里声明为管理字段。
-   出厂种子中 `MW/IRS`（27 个字段）与 `MW/OIS`（22 个字段）都声明了 `_TestCaseId`、`_Remarks`，`MW/CCSIRS` 额外声明了
+   示例种子（`app.seed.sample-catalogue=true`）中 `MW/IRS`（27 个字段）与 `MW/OIS`（22 个字段）都声明了 `_TestCaseId`、`_Remarks`，`MW/CCSIRS` 额外声明了
    `Scenario Group`、`Priority`（合计 70 个字段）。`MW/IRS` 的 `Report Timestamp` 是业务字段（交易块首列、基产品定义为必填），
    Excel 中的时间单元格按原样保存为文本，例如 `2026-11-09T22:53:51.79`；样例 `IRS.Standard` 中
    `Report Timestamp` 与 `Trade Date` 使用 `=NOW()` / `=TODAY()`，用于验证公式保存与导出重算。
@@ -575,7 +585,8 @@ REST API 见 [docs/REST接口.md](./docs/REST接口.md)，CSV 细节见 [docs/CS
 ```bash
 gradle build            # 编译 + 单元 + 集成测试
 gradle test             # 仅测试
-gradle :otc-clear-web:generateSamples   # 重新生成 samples/
+gradle :otc-clear-web:generateSamples          # 重新生成 samples/ 的演示数据
+gradle :otc-clear-web:generatePositiveSamples  # 重新生成通用样例（all_positive.xlsx / positive_medium.csv）
 gradle :otc-clear-web:bootJar           # 产出 otc-clear-testdata.jar
 ```
 

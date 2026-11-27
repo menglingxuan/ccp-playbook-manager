@@ -1,7 +1,12 @@
 # 演示数据
 
-由 `gradle :otc-clear-web:generateSamples` 生成（源码：`otc-clear-web/src/test/java/ac/tools/SampleWorkbookGenerator.java`）。
-生成结果由 `ac.web.SampleDataTest` 校验，列数、行数或结构变化会导致测试失败。
+由 `gradle :otc-clear-web:generateSamples`（前四个文件）与
+`gradle :otc-clear-web:generatePositiveSamples`（`all_positive.xlsx` 与 `positive_medium.csv`）生成，
+源码分别是 `otc-clear-web/src/test/java/ac/tools/SampleWorkbookGenerator.java` 与
+`PositiveSampleGenerator.java`。生成结果由 `ac.web.SampleDataTest` 与 `ac.tools.PositiveSampleTest`
+（尺寸 / 类型格式覆盖 / 四种空值形态 / 公式种类 / 每个非空格子都能解析）以及
+`ac.tools.PositiveSampleImportTest`（真实 HTTP 导入：空值列建为非必填后预览零问题、导入
+`SUCCEEDED`、行数一致）校验，改动会直接导致测试失败。
 
 | 文件 | 产品 | 结构 | 用途 |
 | --- | --- | --- | --- |
@@ -9,6 +14,108 @@
 | `irs_cases.csv` | IRS | 28 列 × 3 行 | 含 `_TestCaseId` / `_Remarks` 管理列与必填业务列 `Report Timestamp`，覆盖 IRS 全部 25 个业务列，另加一个未映射列 `Extra Ref` |
 | `ois_cases.csv` | OIS | 20 列 × 2 行 | 无管理列，覆盖 OIS 全部 20 个业务列 |
 | `ccsirs_wide.csv` | CCSIRS | 70 列 × 100 行 | 宽表 CSV，左侧 4 个管理列 + 66 个交易列（覆盖 CCSIRS 全字段） |
+| `all_positive.xlsx` | 通用（按列名建产品） | 4 个 sheet | 七种类型多格式覆盖 + 四种空值形态（散布与成块）+ 19 种公式 + 五套不同的主键列名；文件名是历史遗留，内容已不再是纯 positive |
+| `positive_medium.csv` | 通用（按列名建产品） | 50 列 × 60 行 | 中等规模、无公式、**无空值**、主键列仍叫 `Trade Id`，是唯一仍「全 positive」的样例 |
+
+## all_positive.xlsx 的 4 个 sheet
+
+| # | Sheet | 结构 | 首列（主键） | 说明 |
+| --- | --- | --- | --- | --- |
+| 1 | `少量` | 30 列 × 8 行 | `Trade Id` | 固定的 27 列类型块（含 3 个公式列） |
+| 2 | `中等` | **48 列 × 60 行** | `Trade Id` | 类型块 + 6 个公式列 + 15 个填充列 |
+| 3 | `大量` | **120 列 × 150 行** | `Position Id` | 类型块 + 19 个公式列 + 74 个填充列 |
+| 4 | `多产品` | 4 个区块 | 每块不同 | 每个区块是另一套产品样例，表头行 / 起始列各不相同，无空值 |
+
+- 表头都在第 1 行（`多产品` 除外），数据从第 2 行开始，列名与字段一一对应，因此用「快速字段」或
+  「按列名建字段」即可生成匹配的产品；把含空值的列设为**非必填**后导入为零问题。
+- **主键列名逐 sheet 不同**：只用 `Trade Id`、`Position Id` 两种，`多产品` 的四个区块更是一块一个名字
+  （`Order Id` / `Swap Id` / `Deal Id` / `Contract Id`），用来验证「不同产品的主键字段名可以不一样」；
+  取值形状仍统一为 `IRS-2026-xxxx`（列名与取值格式解耦），`positive_medium.csv` 的首列仍是 `Trade Id`。
+
+### 空值：四种形态、两种分布
+
+| 形态 | 写入方式 | 导入看到的结果 |
+| --- | --- | --- |
+| 真空单元格 | 该格完全不写 | 空值 |
+| 空串 | 写入空字符串 | 空值 |
+| 仅空格 | 写入三个空格 | 去空格后为空值 |
+| 整列缺失 | 有表头，下方一格都没有 | 整列空值 |
+
+- **成块空缺**：每个 sheet 三块，分别是真空单元格、空串、仅空格（Excel 行号：`少量` 6-7 / 3-4 / 8-9；
+  `中等` 14-19 / 32-34 / 47-49；`大量` 42-51 / 92-97 / 122-127）。
+- **稀疏散布**：按固定取模规则（约百分之三的格子）散落在整表范围，**主键列（首列）永不空缺**
+  （查找类公式拿它当键）；散布的空值三种形态轮流出现。
+- **整列缺失**：`中等` 最后 2 列、`大量` 最后 5 列（都是填充列），表头齐全、数据全空。
+- **公式跟着空**：单元格引用类、拼接类、查找类、日期函数类的公式，只要它读的源列在当行为空，
+  该公式格也留空（`=A2` 复制空值、`=YEAR()` 遇到空日期都会出错），因此不会出现 `#VALUE!`。
+- 这三张 sheet 之外，`多产品` 与 `positive_medium.csv` 不含空值。
+
+### 类型块（前 27 列，每个 sheet 都有）
+
+首列是主键（`少量`/`中等` 为 `Trade Id`、`大量` 为 `Position Id`），其余为
+`Counterparty` / `Currency` / `Remark`（TEXT）、`Quantity`（INTEGER，原生数值）、
+`Quantity Signed`（`-2500` / `+2501`）、`Notional`（`1,250,000`）、
+`Notional Decimal`（DECIMAL，原生数值）、`Rate`（`-0.0325`）、`Amount`（`1,234,567.00`）、
+`Fee Amount`（DECIMAL）、`Trade Date`（`2026-01-15`）/ `Settlement Date`（`01/27/2026`）/
+`Booking Date`（`20260115`）/ `Value Date`（`2026/1/15`）/ `Fixing Date`（`2026.1.15`）/
+`Notice Date`（`27 Jan 2026`）（DATE）、`Cut Off Time`（`09:30:15`）/ `Fixing Time`（`09:30:15.100`）/
+`Window Start`（`9:30`）/ `Window End`（`9:30 AM`）（TIME）、
+`Timestamp`（`2026-01-15 09:30:15`）/ `Iso Timestamp`（`2026-01-15T09:30:15`）/
+`Precise Timestamp`（`…15.100`）/ `Local Timestamp`（`15/1/2026 9:30`）（DATETIME）、
+`Is Cleared`（`TRUE`）/ `Is Novated`（`1`）（BOOLEAN）。
+
+### 填充列与公式列
+
+- **填充列**：`Text 01…` / `Count 01…` / `Price 01…` / `Date 01…` / `Time 01…` / `Timestamp 01…` /
+  `Flag 01…`，七类型循环、每轮换一种写法，因此宽表范围内的格式覆盖更全：
+  `１２００`（全角整数）、`1.8E3`（科学计数）、`yes` / `no`、`Y` / `N`、`true` / `false` 等。
+- **公式列**（`多产品` 除外，`大量` 载 19 种、`中等` 载前 6 种、`少量` 载前 3 种）：
+
+| # | 列名 | 公式 | 读回类型 |
+| --- | --- | --- | --- |
+| 1 | `Notional Copy` | `=H2` 单元格引用 | DECIMAL |
+| 2 | `Quantity Doubled` | `=E2*2` | INTEGER |
+| 3 | `Total Fees` | `=SUM(H2,K2)` | DECIMAL |
+| 4 | `Rounded Fee` | `=ROUND(H2*1.05,2)` | DECIMAL |
+| 5 | `Quantity Band` | `=IF(E2>1000,"HIGH","LOW")` | TEXT |
+| 6 | `Trade Reference` | `=A2&"-"&B2` | TEXT |
+| 7 | `Key Value Upper` | `=UPPER(A2)` | TEXT |
+| 8 | `Key Value Length` | `=LEN(A2)` | INTEGER |
+| 9 | `Balanced` | `=AND(E2>0,H2>0)` | BOOLEAN |
+| 10 | `Report Date` | `=TODAY()`（`yyyy-mm-dd` 格式） | DATE |
+| 11 | `Remark Lookup` | `=VLOOKUP(A2,$A$2:$D$151,4,FALSE)` | TEXT |
+| 12 | `Notional By Trade` | `=INDEX($H$2:$H$151,MATCH(A2,$A$2:$A$151,0))` | DECIMAL |
+| 13 | `Trade Label` | `=CONCATENATE(A2," / ",B2)` | TEXT |
+| 14 | `Notional Text` | `=TEXT(H2,"#,##0.00")` | TEXT |
+| 15 | `Trade Year` | `=YEAR(DATEVALUE(L2))` | INTEGER |
+| 16 | `Month End` | `=EOMONTH(DATEVALUE(L2),0)`（`yyyy-mm-dd` 格式） | DATE |
+| 17 | `Quantity Grade` | `=IF(E2>1500,IF(H2>1234567,"HIGH NOTIONAL","LOW NOTIONAL"),"SMALL")` | TEXT |
+| 18 | `Small Sheet Quantity` | `='少量'!E2` 跨 sheet 引用 | INTEGER |
+| 19 | `Rows With Quantity` | `=COUNTIF($H$2:$H$151,">0")` | INTEGER |
+
+公式结果都能按所在列的类型解析（`TODAY` / `EOMONTH` 带日期样式，因此读回 ISO 日期），
+因此导入不受影响；导出时按批次基线重算，可验证「强制忽略公式重算错误」等场景。
+
+### 多产品 sheet 的 4 个区块
+
+| 区块 | 产品样例 | 表头行 | 起始列 | 数据行 |
+| --- | --- | --- | --- | --- |
+| 1 | IRS（Order Id / Trade Date / Notional / Fixed Rate / Direction / Is Cleared） | 1 | A | 5 |
+| 2 | OIS（Swap Id / Start Date / Maturity Date / Fixed Rate / Day Count / Compounding） | 9 | B | 4 |
+| 3 | FX Forward（Deal Id / Value Date / Currency Pair / Amount / Rate / Settled） | 17 | A | 5 |
+| 4 | CCSIRS 风格（Contract Id 起 10 列，含 Timestamp 与 Is Novated） | 25 | C | 6 |
+
+四个区块的主键列名互不相同（`Order Id` / `Swap Id` / `Deal Id` / `Contract Id`），
+因此分别建四个产品也不会撞字段名。
+区块 3 的表头上方有一行标题，区块之间空两行，因此可以演示「列名行号」「定义起始列」「结束列」三个设置：
+选哪个区块就调对应的三个值，其余区块的数据不会被读进来。
+
+## positive_medium.csv
+
+50 列 × 60 行，列结构与 `中等` sheet 的前 50 列相同（类型块 + 23 个填充列，无公式列），
+**不含空值**，因此列全部可以建成必填字段。
+含逗号与引号的取值按 RFC 4180 加引号（`"含逗号,1 与""引号""的备注"`、`"1,250,000"`），
+可以直接用 CSV 阅读器或本系统的导入向导读取。
 
 ## irs_workbook.xlsx 的 5 个 sheet
 
@@ -64,7 +171,10 @@
 ## 走一遍完整流程
 
 1. 启动服务（`run-single.cmd` 或 `java -jar ...`）。
-2. `/import` 上传 `irs_workbook.xlsx`：
+2. 先用 `all_positive.xlsx` / `positive_medium.csv` 建一套自己的产品：产品定义 → 新增基产品 → 快速字段（或导入列名），
+   文件里每个 sheet / CSV 的列名即字段名。快速字段会按空值自动把有空格子的列建议为**非必填**，直接采纳即可
+   **零问题**导入；手工建字段时记得把有空值的列设为非必填。`positive_medium.csv` 不含空值，全部列都可以设为必填。
+3. `/import` 上传 `irs_workbook.xlsx`：
    - 向导会自动跳到第一个可用 sheet（`说明` 无交易块，接着是 `IRS.Standard`），可手动切到 `IRS_Wide` 查看 70 列预览；
    - `说明` sheet 找不到交易块，导入时计入 `PARTIAL`，用于演示问题定位；
    - `IRS.Standard` 用 `IRS` 产品严格模式预览：27 个字段全部映射、`Extra Ref` 未映射；

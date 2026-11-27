@@ -1,5 +1,8 @@
+.project
+.classpath
 .vscode
 .gradle/
+.settings/
 build/
 out/
 bin/

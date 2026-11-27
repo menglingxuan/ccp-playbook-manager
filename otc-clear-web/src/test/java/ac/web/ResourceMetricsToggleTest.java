@@ -14,7 +14,8 @@ import tools.jackson.databind.JsonNode;
         "app.data-root=build/test-data-resources-off",
         "app.tenant.id=default",
         "app.resources.heap-metrics-enabled=false",
-        "app.resources.disk-metrics-enabled=false"
+        "app.resources.disk-metrics-enabled=false",
+        "app.seed.sample-catalogue=true"
 })
 class ResourceMetricsToggleTest {
 

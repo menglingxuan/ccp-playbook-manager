@@ -121,6 +121,12 @@ function renderBaseList() {
   if (!host) {
     return;
   }
+  if (!state.groups.some((entry) => entry.id)) {
+    // a freshly initialized tenant ships without any product group, so point at the dictionary
+    host.innerHTML = `<div class="item muted">${ui.escapeHtml(t('products.sidebar.noGroup'))}</div>
+      <div class="item"><a class="link-btn" href="/meta">${ui.escapeHtml(t('products.sidebar.openMeta'))}</a></div>`;
+    return;
+  }
   if (!group || !group.baseProducts.length) {
     host.innerHTML = `<div class="item muted">${ui.escapeHtml(t('products.sidebar.empty'))}</div>`;
     return;
@@ -185,6 +191,12 @@ function renderBasePanel() {
     description.classList.add('hidden');
     description.textContent = '';
     baseTable.setFields([]);
+    // with no product group at all the catalogue cannot start, so the hint names the first step
+    const step = ui.byId('basePlaceholderStep');
+    if (step) {
+      step.textContent = state.groups.some((entry) => entry.id)
+        ? '' : t('products.sidebar.noGroup');
+    }
     return;
   }
 

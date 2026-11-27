@@ -15,7 +15,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
         "spring.datasource.url=jdbc:h2:mem:ottest_audit_off;DB_CLOSE_DELAY=-1",
         "app.data-root=build/test-data-audit-off",
         "app.tenant.id=default",
-        "app.audit.enabled=false"
+        "app.audit.enabled=false",
+        "app.seed.sample-catalogue=true"
 })
 class AuditDisabledTest {
 

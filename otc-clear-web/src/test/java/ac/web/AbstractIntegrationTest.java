@@ -16,7 +16,9 @@ import tools.jackson.databind.JsonNode;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.datasource.url=jdbc:h2:mem:ottest;DB_CLOSE_DELAY=-1",
         "app.data-root=build/test-data",
-        "app.tenant.id=default"
+        "app.tenant.id=default",
+        // the fixtures import against the starter catalogue, so the tests seed it explicitly
+        "app.seed.sample-catalogue=true"
 })
 public abstract class AbstractIntegrationTest {
 

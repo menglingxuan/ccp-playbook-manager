@@ -32,8 +32,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Seeds the product groups, the field meta information and a starter product catalogue once per
- * tenant. The marker in {@code app_setting} prevents re-seeding after the user deletes entries.
+ * Prepares the definitions of one tenant.
+ *
+ * <p>A new database always receives the metadata the application depends on: the system sets with
+ * their required values and the built-in sets, which start empty. The sample catalogue — the two
+ * sample dictionaries, the product groups and the starter products with their fields — is only
+ * created when {@code app.seed.sample-catalogue} asks for it, so a freshly initialized tenant
+ * contains metadata only. The marker in {@code app_setting} prevents re-seeding after the user
+ * deletes entries.
  */
 @Slf4j
 @Component
@@ -260,14 +266,20 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     @Transactional
     public void run(ApplicationArguments args) {
         String tenantId = properties.getTenant().getId();
+        boolean sampleCatalogue = properties.getSeed().isSampleCatalogue();
         Optional<String> marker = settings.find(tenantId, MARKER_KEY);
         if (marker.isEmpty()) {
-            seedMeta(tenantId);
-            ensureBuiltInSets(tenantId);
-            seedGroups(tenantId);
-            seedCatalogue(tenantId);
+            // a new database only receives the metadata the application depends on; the sample
+            // catalogue is a deployment decision, so a fresh tenant starts without any product
+            seedRequiredMetadata(tenantId);
+            if (sampleCatalogue) {
+                seedSampleDictionaries(tenantId);
+                seedGroups(tenantId);
+                seedCatalogue(tenantId);
+            }
             settings.put(tenantId, MARKER_KEY, MARKER_VALUE, time.nowUtc());
-            log.info("Seeded product definitions for tenant {}", tenantId);
+            log.info("Seeded {} for tenant {}", sampleCatalogue
+                    ? "the metadata and the sample catalogue" : "the metadata", tenantId);
             return;
         }
         // an existing database keeps its catalogue, but the values the application needs are restored
@@ -276,8 +288,19 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         if (MARKER_VALUE.equals(marker.get())) {
             return;
         }
+        // an older database already carries the sample catalogue, so it is brought up to date even
+        // when a fresh database would no longer seed one
         upgradeToCurrentVersion(tenantId, marker.get());
         settings.put(tenantId, MARKER_KEY, MARKER_VALUE, time.nowUtc());
+    }
+
+    /**
+     * Creates what every tenant needs and nothing else: the system sets with their required values
+     * and the built-in sets, whose values belong to the user and start empty.
+     */
+    private void seedRequiredMetadata(String tenantId) {
+        ensureRequiredMeta(tenantId);
+        ensureBuiltInSets(tenantId);
     }
 
     /**
@@ -307,8 +330,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
     private void ensureRequiredMeta(String tenantId) {
         for (RequiredMeta.SetDef def : RequiredMeta.SETS) {
             if (metaRepository.set(tenantId, def.id()).isEmpty()) {
+                // a system set leads the sidebar, so it takes the next free position
+                int setOrder = metaRepository.sets(tenantId).stream()
+                        .mapToInt(MetaRepository.MetaSetRow::sortOrder).max().orElse(0) + 1;
                 metaRepository.insertSet(tenantId, new MetaRepository.MetaSetRow(def.id(), def.name(), null,
-                        def.description(), true, 0, MetaSetType.SYSTEM.name()), time.nowUtc());
+                        def.description(), true, setOrder, MetaSetType.SYSTEM.name()), time.nowUtc());
                 log.info("Created required meta set {} for tenant {}", def.name(), tenantId);
             }
             int order = metaRepository.items(tenantId, def.id()).size();
@@ -727,31 +753,28 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                 .flatMap(id -> baseRepository.findByName(tenantId, id, baseName));
     }
 
-    private void seedMeta(String tenantId) {
+    /**
+     * Creates the two sample dictionaries the templates refer to. They are ordinary values the user
+     * may rename, extend or delete, so they are only created together with the sample catalogue.
+     */
+    private void seedSampleDictionaries(String tenantId) {
         LocalDateTime now = time.nowUtc();
-        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.VALUE_TYPE_SET_ID, "$FIELD_VALUE_TYPE",
-                null, "系统集合：字段取值的类型，应用依赖，只读", true, 1, "SYSTEM"), now,
-                RequiredMeta.set(RequiredMeta.VALUE_TYPE_SET_ID).orElseThrow().items().stream()
-                        .map(def -> item(def.id(), def.label(), def.remark()))
-                        .toList());
-        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE",
-                null, "系统集合：字段在交易块中的角色，应用依赖，只读", true, 2, "SYSTEM"), now,
-                List.of(item(RequiredMeta.BUSINESS_ID, "BUSINESS"), item(RequiredMeta.MANAGED_ID, "MANAGED")));
-        // sample dictionaries the first seed created for the templates; they are ordinary data the user
-        // may rename, extend or delete, so they must not be flagged as built in
-        seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_TAG_SET_ID, FIELD_TAG_NAME, null,
-                "用于分类与检索的标签", false, 3, "VALUE"), now,
-                List.of(
-                        item(Ids.newId(), "清算"),
-                        item(Ids.newId(), "报文"),
-                        item(Ids.newId(), "风险"),
-                        item(Ids.newId(), "核对")));
-        seedSet(tenantId, new MetaRepository.MetaSetRow(Ids.newId(), CONV_METHOD_SET_NAME, null,
-                "业务日调整方式示例枚举", false, 4, "VALUE"), now, List.of(
-                item(Ids.newId(), "Modified Following"),
-                item(Ids.newId(), "Flowing"),
-                item(Ids.newId(), "Preceding")));
-        ensureBuiltInSets(tenantId);
+        if (metaRepository.set(tenantId, RequiredMeta.FIELD_TAG_SET_ID).isEmpty()) {
+            seedSet(tenantId, new MetaRepository.MetaSetRow(RequiredMeta.FIELD_TAG_SET_ID, FIELD_TAG_NAME, null,
+                    "用于分类与检索的标签", false, 3, "VALUE"), now,
+                    List.of(
+                            item(Ids.newId(), "清算"),
+                            item(Ids.newId(), "报文"),
+                            item(Ids.newId(), "风险"),
+                            item(Ids.newId(), "核对")));
+        }
+        if (metaRepository.setByName(tenantId, CONV_METHOD_SET_NAME).isEmpty()) {
+            seedSet(tenantId, new MetaRepository.MetaSetRow(Ids.newId(), CONV_METHOD_SET_NAME, null,
+                    "业务日调整方式示例枚举", false, 4, "VALUE"), now, List.of(
+                    item(Ids.newId(), "Modified Following"),
+                    item(Ids.newId(), "Flowing"),
+                    item(Ids.newId(), "Preceding")));
+        }
     }
 
     private MetaRepository.MetaItemRow item(String id, String label) {

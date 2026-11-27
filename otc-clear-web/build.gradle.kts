@@ -24,3 +24,11 @@ tasks.register<JavaExec>("generateSamples") {
     mainClass = "ac.tools.SampleWorkbookGenerator"
     args(rootProject.layout.projectDirectory.dir("samples").asFile.absolutePath)
 }
+
+tasks.register<JavaExec>("generatePositiveSamples") {
+    group = "documentation"
+    description = "Regenerates the generic sample files (all_positive.xlsx, positive_medium.csv)"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "ac.tools.PositiveSampleGenerator"
+    args(rootProject.layout.projectDirectory.dir("samples").asFile.absolutePath)
+}

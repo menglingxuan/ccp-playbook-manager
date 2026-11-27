@@ -12,7 +12,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
         "spring.datasource.url=jdbc:h2:mem:ottest_tenant_badge;DB_CLOSE_DELAY=-1",
         "app.data-root=build/test-data-tenant-badge",
         "app.tenant.id=default",
-        "app.ui.show-tenant=true"
+        "app.ui.show-tenant=true",
+        "app.seed.sample-catalogue=true"
 })
 class TenantBadgeTest {
 
