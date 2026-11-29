@@ -24,6 +24,9 @@ function kindLabel(type) {
   if (type === 'TAG') {
     return t('meta.kind.tag');
   }
+  if (type === 'FORMAT') {
+    return t('meta.kind.format');
+  }
   return type === 'VALIDATION' ? t('meta.kind.validation') : t('meta.kind.value');
 }
 
@@ -94,6 +97,9 @@ function renderSetPanel() {
   ui.byId('btnEditSet').disabled = !entry || system;
   ui.byId('btnDeleteSet').disabled = !entry || entry.set.builtIn || system;
   ui.byId('btnNewItem').disabled = !entry || system;
+  // the value formats come with the code, so the format dictionary explains how to extend them
+  ui.byId('btnFormatHelp').classList.toggle('hidden',
+    !entry || (entry.set.kind || entry.set.type) !== 'FORMAT');
   ui.byId('setPlaceholder').classList.toggle('hidden', Boolean(entry));
   ui.byId('setMeta').classList.toggle('hidden', !entry);
   ui.byId('setTableWrap').classList.toggle('hidden', !entry);
@@ -120,8 +126,9 @@ function renderSetPanel() {
       <span class="v">${ui.escapeHtml(set.description || '—')}</span>
     </div>`;
 
-  // only formulas and rule expressions carry a content; for the other kinds the name is the value
-  const showContent = set.type === 'FORMULA' || set.type === 'VALIDATION';
+  // formulas, rule expressions and format specs carry a content; for the other kinds the name is the value
+  const showContent = set.type === 'FORMULA' || set.type === 'VALIDATION'
+    || (set.kind || set.type) === 'FORMAT';
   const contentHead = ui.byId('thContent');
   if (contentHead) {
     contentHead.hidden = !showContent;
@@ -278,6 +285,27 @@ function setHelpDoc(editing, set) {
       sections,
       notesTitle: t('common.notes'),
       notes: notes.map((key) => t(key)),
+    }),
+  };
+}
+
+/**
+ * Help document of the value format dictionary: the formats and their parsers live in the code, so
+ * this explains the three places to touch when a new format has to be supported.
+ */
+function formatHelpDoc() {
+  const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
+  return {
+    title: t('meta.help.format.title'),
+    body: ui.helpDoc({
+      intro: t('meta.help.format.intro'),
+      sections: [
+        { title: t('meta.help.format.step.title'), bullets: bullets('meta.help.format.step', 3) },
+        { title: t('meta.help.format.spec.title'), bullets: bullets('meta.help.format.spec', 3) },
+        { title: t('meta.help.format.result.title'), bullets: bullets('meta.help.format.result', 3) },
+      ],
+      notesTitle: t('common.notes'),
+      notes: ['n1', 'n2', 'n3'].map((key) => t(`meta.help.format.notes.${key}`)),
     }),
   };
 }
@@ -539,7 +567,7 @@ function openItemEditor(item) {
         <button class="tool-btn" id="miTestRun" type="button">${ui.escapeHtml(t('meta.form.ruleTestRun'))}</button>
       </div>
       <div class="hint" id="miTestResult"></div></div>` : '';
-  // only a formula set carries a content, the name of a value or tag item is the value itself
+  // a formula set carries the expression; the name of a value or tag item is the value itself
   const contentForm = entry.set.type === 'FORMULA' ? `
     <div class="field"><label>${ui.escapeHtml(t('meta.form.content'))}</label>
       <textarea id="miContent" rows="2" placeholder="=D2*E2">${
@@ -805,6 +833,12 @@ async function init() {
   ui.on('btnEditSet', 'click', openSetMetaEditor);
   ui.on('btnDeleteSet', 'click', deleteSet);
   ui.on('btnNewItem', 'click', () => openItemEditor(null));
+  ui.on('btnFormatHelp', 'click', () => {
+    const doc = formatHelpDoc();
+    const modal = ui.openModal(doc.title, doc.body,
+      `<button class="tool-btn" id="fhClose">${ui.escapeHtml(t('common.close'))}</button>`);
+    modal.root.querySelector('#fhClose').addEventListener('click', modal.close);
+  });
   bindItemDrag();
   bindDefinitionBackup('META', {
     sql: 'btnExportSql',

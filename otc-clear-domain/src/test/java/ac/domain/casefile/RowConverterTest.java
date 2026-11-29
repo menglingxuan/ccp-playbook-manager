@@ -43,8 +43,11 @@ class RowConverterTest {
         CaseRow row = RowConverter.convert(context(table), table, 2, 1);
 
         assertThat(row.valid()).isTrue();
-        assertThat(row.testCaseId()).isEqualTo("TC-0001");
-        assertThat(row.testCaseIdSource()).isEqualTo(TestCaseIdSource.FILE);
+        // the file column stays a managed value; the test case id is derived from the business id
+        assertThat(row.testCaseId()).startsWith("TC-").hasSize(15)
+                .isNotEqualTo("TC-0001");
+        assertThat(row.testCaseIdSource()).isEqualTo(TestCaseIdSource.GENERATED);
+        assertThat(row.managed()).containsEntry("_TestCaseId", "TC-0001");
         assertThat(row.data()).containsEntry("notional", new BigDecimal("1500000.00"))
                 .containsEntry("tradeDate", LocalDate.of(2026, 1, 2))
                 .containsEntry("fixedRate", new BigDecimal("0.0325"))

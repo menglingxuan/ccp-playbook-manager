@@ -268,12 +268,14 @@ th.sortable:hover { color: var(--accent); }
 .drawer-body { padding: 8px 18px 24px; overflow: auto; flex: 1; }
 .vertical-section { margin-top: 14px; }
 .vertical-section h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.vrow { display: grid; grid-template-columns: 220px 1fr auto; gap: 10px; padding: 6px 8px; border-bottom: 1px dashed var(--border); align-items: start; }
+/* key | value | formula; the formula track is capped so a long unbreakable formula can never
+   squeeze the value column down to a single character per line */
+.vrow { display: grid; grid-template-columns: 220px minmax(0, 1fr) fit-content(42%); gap: 10px; padding: 6px 8px; border-bottom: 1px dashed var(--border); align-items: start; }
 .vrow:hover { background: var(--surface-2); }
 .vrow .vkey { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.vrow .vval { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.vrow .vval { min-width: 0; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .vrow .vval.blank { color: var(--num-muted); }
-.vrow .vformula { font-size: 11px; color: var(--accent); font-family: var(--mono); }
+.vrow .vformula { min-width: 0; font-size: 11px; color: var(--accent); font-family: var(--mono); overflow-wrap: anywhere; text-align: right; }
 .vrow .vformula:empty { display: none; }
 .vrow.is-key .vkey { color: var(--text); font-weight: 600; }
 
@@ -642,7 +644,7 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
 
 /* preview panels */
 .qf-panel {
-  position: relative; flex: 1 1 0; min-height: 74px; display: flex; padding: 6px;
+  position: relative; flex: 1 1 0; min-height: 74px; display: flex; flex-direction: column; padding: 6px;
   border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border);
   overflow: hidden;
 }
@@ -696,6 +698,20 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
   border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
 }
 .qf-type:disabled { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
+.qf-format {
+  padding: 3px 6px; border-radius: 7px; font-size: 11.5px;
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); max-width: 190px;
+}
+.qf-format:disabled { color: var(--muted); background: var(--surface-2); }
+.qf-bulk {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  padding: 6px 8px; margin-bottom: 2px; font-size: 12px; color: var(--muted);
+}
+.qf-bulk.hidden { display: none; }
+.qf-bulk-label { font-weight: 600; white-space: nowrap; }
+.qf-bulk select { max-width: 240px; }
+.qf-bulk .tool-btn { padding: 3px 10px; font-size: 12px; }
 .qf-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
   border-radius: 999px; font-size: 11.5px; font-weight: 600;
@@ -837,6 +853,58 @@ td.rid { font-family: var(--mono); font-size: 11px; line-height: 1.45; word-brea
 }
 .picker-chip-clear:hover { opacity: 1; }
 .picker-hint { font-size: 12px; color: var(--muted); margin-top: 6px; min-height: 16px; }
+
+/* ---------- configurable column headers of the case table ---------- */
+.pick-col { padding-top: 4px; padding-bottom: 4px; }
+.pick-btn {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 3px 6px; border: 1px dashed var(--border); border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; font-size: 12px;
+  font-weight: 600; cursor: pointer; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pick-btn::after { content: '▾'; color: var(--muted); font-weight: 400; }
+.pick-btn:hover { border-color: var(--accent); color: var(--accent); }
+.pick-menu {
+  position: fixed; z-index: 60;
+  /* the panel hugs the longest column name; a very long one is capped and ellipsized */
+  width: max-content; min-width: 190px; max-width: min(460px, 92vw);
+  padding: 8px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+}
+.pick-menu .picker-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.pick-menu .picker-list { margin-top: 6px; max-height: 240px; }
+.pick-menu-foot {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 8px; margin-top: 6px; font-size: 11.5px;
+}
+.pick-opt {
+  display: flex; align-items: baseline; gap: 8px; max-width: 100%;
+  padding: 6px 9px; border-radius: 8px; font-size: 12.5px; cursor: pointer;
+}
+.pick-opt .picker-option-label {
+  flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pick-opt:hover { background: var(--accent-bg); }
+.pick-opt.picked { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); font-weight: 600; }
+.pick-opt.disabled { opacity: .42; cursor: not-allowed; }
+.pick-mark { width: 12px; flex: 0 0 auto; text-align: center; }
+
+/* one line per selected preview field: a long value is ellipsized instead of wrapping */
+.preview-line {
+  display: flex; align-items: baseline; gap: 4px;
+  min-width: 0; white-space: nowrap; overflow: hidden;
+}
+.preview-line .preview-label {
+  flex: 0 0 auto; color: var(--muted); max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.preview-line .preview-value {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* ---------- batch comparison panel ---------- */
 .cmp-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }

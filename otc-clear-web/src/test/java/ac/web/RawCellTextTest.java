@@ -25,7 +25,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
         String suffix = UUID.randomUUID().toString().substring(0, 6);
         String batchId = importCsv(product, "raw_" + suffix, HEADER + "\n"
-                + "TC-1,padded row,  T-" + suffix + "  ,2026/01/05,2031/01/05,\"1,500,000.00\"\n");
+                + "TC-1,padded row,  T-" + suffix + "  ,2026-01-05,2031-01-05,\"1,500,000.00\"\n");
 
         JsonNode detail = firstCase(batchId);
         // the typed copy is still stored for display, filtering and sorting
@@ -36,7 +36,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         JsonNode batch = api.get("/api/batches/" + batchId).json();
         String csv = exportCsv(batchId);
         assertThat(csv).contains("\"1,500,000.00\"");
-        assertThat(csv).contains("2026/01/05");
+        assertThat(csv).contains("2026-01-05");
         assertThat(csv).contains("  T-" + suffix + "  ");
         assertThat(batch.get("productId").asString()).isEqualTo(product);
     }
@@ -56,7 +56,8 @@ class RawCellTextTest extends AbstractIntegrationTest {
         // the padded value fails, the plain one passes: the rule sees the cell text, spaces included
         JsonNode validation = api.get("/api/batches/" + batchId + "/validation").json();
         assertThat(validation.get("rowsFailed").asInt()).isEqualTo(1);
-        assertThat(validation.get("failures").get(0).get("testCaseId").asString()).isEqualTo("TC-1");
+        assertThat(validation.get("failures").get(0).get("testCaseId").asString())
+                .startsWith("TC-").hasSize(15);
         assertThat(validation.get("failures").get(0).get("failures").get(0).get("value").asString())
                 .isEqualTo("  T-" + suffix + "  ");
 
@@ -117,7 +118,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
         String suffix = UUID.randomUUID().toString().substring(0, 6);
         String batchId = importCsv(product, "textonly_" + suffix, HEADER + "\n"
-                + "TC-1,padded row,  T-" + suffix + "  ,2026/01/05,2031/01/05,\"1,500,000.00\"\n");
+                + "TC-1,padded row,  T-" + suffix + "  ,2026-01-05,2031-01-05,\"1,500,000.00\"\n");
 
         JsonNode detail = api.get("/api/cases/" + firstCaseId(batchId)).json();
         // text values get no normalized copy at all, only the original text
@@ -143,9 +144,14 @@ class RawCellTextTest extends AbstractIntegrationTest {
         assertThat(tradeIdSeen).isTrue();
         JsonNode vertical = api.get("/api/cases/" + firstCaseId(batchId) + "/vertical").json();
         String verticalTradeId = null;
-        for (JsonNode row : vertical.get("sections").get(1).get("rows")) {
-            if ("tradeId".equals(row.get("fieldKey").asString())) {
-                verticalTradeId = row.get("value").asString();
+        for (JsonNode section : vertical.get("sections")) {
+            if (!"trade".equals(section.get("code").asString())) {
+                continue;
+            }
+            for (JsonNode row : section.get("rows")) {
+                if ("tradeId".equals(row.get("fieldKey").asString())) {
+                    verticalTradeId = row.get("value").asString();
+                }
             }
         }
         assertThat(verticalTradeId).isEqualTo("  T-" + suffix + "  ");
@@ -155,8 +161,8 @@ class RawCellTextTest extends AbstractIntegrationTest {
     void timeAndDateTimeTypesAreNormalizedForSortingOnly() {
         String baseId = baseProductId("MW", "IRS");
         String suffix = UUID.randomUUID().toString().substring(0, 6);
-        String timeKey = addBaseField(baseId, "Booking Time", "TIME");
-        String stampKey = addBaseField(baseId, "Booking Stamp", "DATETIME");
+        String timeKey = addBaseField(baseId, "Booking Time", "TIME", "TIME|H:mm");
+        String stampKey = addBaseField(baseId, "Booking Stamp", "DATETIME", "DATETIME|yyyy/M/d H:mm");
         try {
             String product = productWithFields("MW", "IRS", List.of(timeKey, stampKey));
             String csv = "Booking Time,Booking Stamp\n9:05,2026/01/05 9:30\n";
@@ -193,7 +199,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
         String suffix = UUID.randomUUID().toString().substring(0, 6);
         String batchId = importCsv(product, "editboth_" + suffix, HEADER + "\n"
-                + "TC-1,,T-" + suffix + ",2026/01/02,2031/01/02,1000\n");
+                + "TC-1,,T-" + suffix + ",2026-01-02,2031-01-02,1000\n");
         JsonNode before = api.get("/api/cases/" + firstCaseId(batchId)).json();
         String caseId = before.get("id").asString();
 
@@ -202,14 +208,14 @@ class RawCellTextTest extends AbstractIntegrationTest {
                 "values", Map.of(
                         "tradeId", "  T-" + suffix + "-NEW  ",
                         "notional", "2,500,000.50",
-                        "tradeDate", "2031/12/31"))));
+                        "tradeDate", "2031-12-31"))));
         assertThat(patched.ok()).as(patched.body()).isTrue();
         JsonNode after = patched.json();
 
         // the submitted text is the new original text, spacing and separators included
         assertThat(after.get("values").get("tradeId").asString()).isEqualTo("  T-" + suffix + "-NEW  ");
         assertThat(after.get("values").get("notional").asString()).isEqualTo("2,500,000.50");
-        assertThat(after.get("values").get("tradeDate").asString()).isEqualTo("2031/12/31");
+        assertThat(after.get("values").get("tradeDate").asString()).isEqualTo("2031-12-31");
         // date and number fields also refresh their normalized copy
         assertThat(after.get("data").get("notional").decimalValue()).isEqualByComparingTo("2500000.50");
         assertThat(after.get("data").get("tradeDate").asString()).isEqualTo("2031-12-31");
@@ -284,14 +290,25 @@ class RawCellTextTest extends AbstractIntegrationTest {
 
     /** Adds a base field (skipping it when the same header already exists) and returns its field key. */
     private String addBaseField(String baseId, String header, String valueTypeCode) {
+        return addBaseField(baseId, header, valueTypeCode, null);
+    }
+
+    /** Adds a field of the given value type, with an explicit value format when one is needed. */
+    private String addBaseField(String baseId, String header, String valueTypeCode, String format) {
         for (JsonNode field : api.get("/api/catalog/base-products/" + baseId).json().get("fields")) {
             if (header.equals(field.get("header").asString())) {
                 return field.get("fieldKey").asString();
             }
         }
-        var created = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(Map.of(
-                "header", header, "valueTypeId", valueType(valueTypeCode), "roleId", role("BUSINESS"),
-                "required", false)));
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("header", header);
+        payload.put("valueTypeId", valueType(valueTypeCode));
+        payload.put("roleId", role("BUSINESS"));
+        payload.put("required", false);
+        if (format != null) {
+            payload.put("format", format);
+        }
+        var created = api.post("/api/catalog/base-products/" + baseId + "/fields", api.toJson(payload));
         assertThat(created.ok()).as(created.body()).isTrue();
         return created.json().get("fieldKey").asString();
     }

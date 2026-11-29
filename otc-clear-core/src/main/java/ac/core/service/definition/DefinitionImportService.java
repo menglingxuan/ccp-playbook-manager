@@ -14,6 +14,7 @@ import ac.core.service.meta.MetaSetNames;
 import ac.core.service.meta.MetaSetType;
 import ac.core.service.meta.RequiredMeta;
 import ac.core.service.product.ProductSchemaMapper;
+import ac.domain.product.FieldFormats;
 import ac.domain.validation.RuleSyntaxException;
 import ac.domain.validation.ValidationRule;
 import ac.domain.validation.ValidationRuleType;
@@ -734,6 +735,20 @@ public class DefinitionImportService {
                 || stored.sortOrder() != row.getInt("sort_order", 0);
     }
 
+    /**
+     * Format of a row of the file: the declared spec, or the default of its value type.
+     *
+     * <p>A definition file written before formats existed carries an empty column; the field it
+     * produces still parses with the default of its type, so the default is what gets stored and
+     * what a comparison has to expect.
+     */
+    private static String formatHint(DefinitionBundle.Row row) {
+        String stored = row.get("format_hint");
+        return RequiredMeta.valueTypeKind(row.get("value_type_id"))
+                .map(type -> FieldFormats.effective(type, stored))
+                .orElse(stored == null ? "" : stored);
+    }
+
     private static boolean baseFieldDiffers(BaseProductRepository.BaseFieldRow stored, DefinitionBundle.Row row) {
         return !sameText(stored.header(), row.get("header"))
                 || !sameText(stored.displayName(), row.get("display_name"))
@@ -746,7 +761,7 @@ public class DefinitionImportService {
                 || stored.keyFlag() != row.getBoolean("key_flag", false)
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || !sameText(stored.remark(), row.get("remark"))
-                || !sameText(stored.formatHint(), row.get("format_hint"))
+                || !sameText(stored.formatHint(), formatHint(row))
                 || !sameText(stored.clonePattern(), row.get("clone_pattern"))
                 || !sameText(stored.validationExpr(), row.get("validation_expr"));
     }
@@ -771,7 +786,7 @@ public class DefinitionImportService {
                 || stored.keyFlag() != row.getBoolean("key_flag", false)
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || !sameText(stored.remark(), row.get("remark"))
-                || !sameText(stored.formatHint(), row.get("format_hint"))
+                || !sameText(stored.formatHint(), formatHint(row))
                 || !sameText(stored.clonePattern(), row.get("clone_pattern"))
                 || !sameText(stored.validationExpr(), row.get("validation_expr"));
     }
@@ -1011,7 +1026,7 @@ public class DefinitionImportService {
                     row.get("value_type_id"), row.get("role_id"), row.getList("tags"),
                     row.getBoolean("required", false), row.getBoolean("business_key", true),
                     row.getBoolean("key_flag", false), row.getInt("sort_order", 0), row.get("remark"),
-                    row.get("format_hint"), row.get("clone_pattern"), row.get("validation_expr"));
+                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"));
         }
 
         private ProductRepository.ProductRow productRow(DefinitionBundle.Row row) {
@@ -1044,7 +1059,7 @@ public class DefinitionImportService {
                     row.getList("aliases"), row.get("value_type_id"), row.get("role_id"), row.getList("tags"),
                     row.getBoolean("required", false), row.getBoolean("business_key", true),
                     row.getBoolean("key_flag", false), row.getInt("sort_order", 0), row.get("remark"),
-                    row.get("format_hint"), row.get("clone_pattern"), row.get("validation_expr"));
+                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"));
         }
 
         /** Field row of an update: the base field of the same key may have been re-created. */

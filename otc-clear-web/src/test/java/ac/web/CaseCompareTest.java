@@ -33,8 +33,10 @@ class CaseCompareTest extends AbstractIntegrationTest {
         assertThat(caseIds).hasSize(2);
 
         JsonNode result = compare(caseIds.get(0), caseIds.get(1));
-        assertThat(result.get("left").get("testCaseId").asString()).isEqualTo("TC-1");
-        assertThat(result.get("right").get("testCaseId").asString()).isEqualTo("TC-2");
+        // the test case id is derived from the business identity, not from the _TestCaseId column
+        assertThat(result.get("left").get("testCaseId").asString()).startsWith("TC-").hasSize(15);
+        assertThat(result.get("right").get("testCaseId").asString()).startsWith("TC-").hasSize(15)
+                .isNotEqualTo(result.get("left").get("testCaseId").asString());
         assertThat(result.get("left").get("batchName").asString()).isNotBlank();
         // only the case id, the remarks and the trade id differ
         assertThat(result.get("summary").get("fieldsCompared").asInt()).isEqualTo(WIDE_FIELDS.size());

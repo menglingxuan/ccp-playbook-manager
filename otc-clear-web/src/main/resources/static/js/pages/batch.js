@@ -15,10 +15,18 @@ const state = {
   casesById: new Map(),
   duplicateBusiness: new Set(),
   duplicateCore: new Set(),
+  fields: [],
+  columns: { primary: '', secondary: '', preview: [] },
 };
 
 /** Shared debounce; the page keeps its own default delay. */
 const debounce = (fn, delay = 350) => ui.debounce(fn, delay);
+
+/** Column tokens of the case table: the derived test case id, or a product field. */
+const SYS_TEST_CASE_ID = 'sys:testCaseId';
+const FIELD_TOKEN = 'f:';
+const MAX_PREVIEW_FIELDS = 4;
+const COLUMN_STORAGE_PREFIX = 'otc:batch-columns:';
 
 async function loadBatch() {
   try {
@@ -33,10 +41,291 @@ async function loadBatch() {
   }
 }
 
+/** Product fields the column pickers offer, business and managed columns alike. */
+async function loadFields() {
+  const productId = state.batch && state.batch.productId;
+  if (!productId) {
+    return;
+  }
+  try {
+    const product = await get(`/api/products/${encodeURIComponent(productId)}`);
+    state.fields = (product.fields || []).slice()
+      .sort((left, right) => (left.order || 0) - (right.order || 0));
+  } catch (error) {
+    state.fields = [];
+    ui.showError(error);
+  }
+}
+
+/** Columns the table shows, in request order: the two single slots, then the preview fields. */
+function tableColumns() {
+  return [state.columns.primary, state.columns.secondary, ...state.columns.preview]
+    .filter((token) => Boolean(token));
+}
+
+/** Display name of one column token. */
+function tokenLabel(token) {
+  if (!token) {
+    return '';
+  }
+  if (token === SYS_TEST_CASE_ID) {
+    return '$internal_data_id';
+  }
+  const key = token.startsWith(FIELD_TOKEN) ? token.slice(FIELD_TOKEN.length) : '';
+  const field = state.fields.find((item) => item.key === key);
+  return field ? field.header : key;
+}
+
+/** Default layout: the derived test case id, the unique key, then the first four trade fields. */
+function defaultColumns() {
+  const fields = state.fields;
+  const unique = fields.find((field) => field.keyField) || null;
+  const secondary = unique ? `${FIELD_TOKEN}${unique.key}` : '';
+  const used = new Set([SYS_TEST_CASE_ID, secondary].filter(Boolean));
+  const preview = [];
+  for (const field of fields) {
+    if (preview.length >= MAX_PREVIEW_FIELDS) {
+      break;
+    }
+    if (field.role === 'MANAGED') {
+      continue;
+    }
+    const token = `${FIELD_TOKEN}${field.key}`;
+    if (used.has(token)) {
+      continue;
+    }
+    used.add(token);
+    preview.push(token);
+  }
+  return { primary: SYS_TEST_CASE_ID, secondary, preview };
+}
+
+/** Restores the remembered layout of this product, falling back to the default one. */
+function loadColumns() {
+  const fallback = defaultColumns();
+  const productId = state.batch && state.batch.productId;
+  if (!productId) {
+    state.columns = fallback;
+    return;
+  }
+  let stored = null;
+  try {
+    stored = JSON.parse(window.localStorage.getItem(COLUMN_STORAGE_PREFIX + productId) || 'null');
+  } catch (error) {
+    stored = null;
+  }
+  state.columns = stored && typeof stored === 'object'
+    ? {
+      primary: typeof stored.primary === 'string' ? stored.primary : fallback.primary,
+      secondary: typeof stored.secondary === 'string' ? stored.secondary : fallback.secondary,
+      preview: Array.isArray(stored.preview)
+        ? stored.preview.filter((token) => typeof token === 'string').slice(0, MAX_PREVIEW_FIELDS)
+        : fallback.preview,
+    }
+    : fallback;
+  // a remembered field may be gone after the product was edited
+  const known = new Set([SYS_TEST_CASE_ID, ...state.fields.map((field) => `${FIELD_TOKEN}${field.key}`)]);
+  if (!known.has(state.columns.primary)) {
+    state.columns.primary = fallback.primary;
+  }
+  if (state.columns.secondary && !known.has(state.columns.secondary)) {
+    state.columns.secondary = fallback.secondary;
+  }
+  state.columns.preview = state.columns.preview.filter((token) => known.has(token));
+}
+
+/** Remembers the layout per product, so the next visit opens with the same columns. */
+function saveColumns() {
+  const productId = state.batch && state.batch.productId;
+  if (!productId) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(COLUMN_STORAGE_PREFIX + productId, JSON.stringify(state.columns));
+  } catch (error) {
+    // private mode or a full quota: the table still works, it just forgets the choice
+  }
+}
+
+/** Writes the chosen field names into the three headers; the preview header keeps a fixed label. */
+function renderColumnHeaders() {
+  const previewLabels = state.columns.preview.map(tokenLabel).filter(Boolean);
+  const texts = {
+    pickPrimary: tokenLabel(state.columns.primary) || '选择字段',
+    pickSecondary: tokenLabel(state.columns.secondary) || '选择字段',
+    pickPreview: '字段预览',
+  };
+  Object.entries(texts).forEach(([id, label]) => {
+    const button = ui.byId(id);
+    if (button) {
+      button.textContent = label;
+      button.title = id === 'pickPreview'
+        ? `${previewLabels.length ? previewLabels.join(' / ') : '未选择字段'} · 最多 4 个字段，点击选择`
+        : `${label} · 点击选择该列显示的字段`;
+    }
+  });
+}
+
+/** Tokens already used by another column, so one field never shows twice. */
+function usedTokens(exceptKind) {
+  const used = new Set();
+  ['primary', 'secondary'].forEach((kind) => {
+    if (kind !== exceptKind && state.columns[kind]) {
+      used.add(state.columns[kind]);
+    }
+  });
+  if (exceptKind !== 'preview') {
+    state.columns.preview.forEach((token) => used.add(token));
+  }
+  return used;
+}
+
+let pickerHost = null;
+
+function closeColumnPicker() {
+  if (pickerHost) {
+    pickerHost.remove();
+    pickerHost = null;
+    document.removeEventListener('mousedown', closeOnOutside, true);
+  }
+}
+
+function closeOnOutside(event) {
+  if (pickerHost && !pickerHost.contains(event.target)
+      && !['pickPrimary', 'pickSecondary', 'pickPreview'].some((id) => ui.byId(id) === event.target)) {
+    closeColumnPicker();
+  }
+}
+
+/**
+ * Opens the field picker of one column.
+ *
+ * @param {string} kind   {@code primary}, {@code secondary} or {@code preview}
+ * @param {HTMLElement} button header button the panel hangs below
+ */
+function openColumnPicker(kind, button) {
+  closeColumnPicker();
+  const multi = kind === 'preview';
+  const used = usedTokens(kind);
+  pickerHost = document.createElement('div');
+  pickerHost.className = 'pick-menu';
+  pickerHost.innerHTML = `
+    <input class="picker-input" id="pickSearch" size="1" placeholder="搜索字段名"
+           autocomplete="off" spellcheck="false">
+    <div class="picker-list" id="pickList" role="listbox"></div>
+    <div class="pick-menu-foot">
+      <button type="button" class="tool-btn" id="pickClear">清空</button>
+    </div>`;
+  document.body.appendChild(pickerHost);
+
+  const list = pickerHost.querySelector('#pickList');
+  const search = pickerHost.querySelector('#pickSearch');
+
+  const render = () => {
+    const term = search.value.trim().toLowerCase();
+    const options = [{ token: SYS_TEST_CASE_ID, label: '$internal_data_id' }]
+      .concat(state.fields.map((field) => ({
+        token: `${FIELD_TOKEN}${field.key}`,
+        label: field.header,
+      })))
+      .filter((option) => !term || option.label.toLowerCase().includes(term));
+    const selected = multi ? state.columns.preview
+      : [state.columns[kind]].filter((token) => Boolean(token));
+    const full = multi && state.columns.preview.length >= MAX_PREVIEW_FIELDS;
+    const body = options.map((option) => {
+      const picked = selected.includes(option.token);
+      const blocked = !picked && (used.has(option.token) || full);
+      // the list shows the column name only; the check mark tells the current choice apart
+      return `<div class="pick-opt${picked ? ' picked' : ''}${blocked ? ' disabled' : ''}"
+        data-token="${ui.escapeHtml(option.token)}" role="option" aria-selected="${picked}">
+        <span class="pick-mark">${picked ? '✓' : ''}</span>
+        <span class="picker-option-label">${ui.escapeHtml(option.label)}</span>
+      </div>`;
+    }).join('');
+    list.innerHTML = body || '<div class="picker-empty">没有匹配的字段</div>';
+    placeColumnPicker(pickerHost, button);
+  };
+
+  list.addEventListener('click', (event) => {
+    const item = event.target.closest('.pick-opt');
+    if (!item || item.classList.contains('disabled')) {
+      return;
+    }
+    const token = item.dataset.token;
+    if (multi) {
+      const index = state.columns.preview.indexOf(token);
+      if (index >= 0) {
+        state.columns.preview.splice(index, 1);
+      } else if (state.columns.preview.length >= MAX_PREVIEW_FIELDS) {
+        return;
+      } else {
+        state.columns.preview.push(token);
+      }
+    } else {
+      // picking a field another column shows swaps the two, so nothing is lost or duplicated
+      const other = kind === 'primary' ? 'secondary' : 'primary';
+      if (state.columns[other] === token) {
+        state.columns[other] = state.columns[kind];
+      }
+      state.columns[kind] = token;
+      closeColumnPicker();
+    }
+    saveColumns();
+    renderColumnHeaders();
+    if (multi) {
+      render();
+      loadCases();
+    } else {
+      loadCases();
+    }
+  });
+  search.addEventListener('input', render);
+  pickerHost.querySelector('#pickClear').addEventListener('click', () => {
+    if (multi) {
+      state.columns.preview = [];
+    } else {
+      state.columns[kind] = '';
+    }
+    saveColumns();
+    renderColumnHeaders();
+    if (multi) {
+      render();
+    } else {
+      closeColumnPicker();
+    }
+    loadCases();
+  });
+  document.addEventListener('mousedown', closeOnOutside, true);
+  render();
+  search.focus();
+}
+
+/**
+ * Pins the panel under its header button; the width comes from the stylesheet, so the position has
+ * to be recomputed after every render that changes it.
+ *
+ * @param {HTMLElement} panel the picker panel, already in the document
+ * @param {HTMLElement} button header button the panel hangs below
+ */
+function placeColumnPicker(panel, button) {
+  const rect = button.getBoundingClientRect();
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const below = rect.bottom + 6;
+  // open upwards when the list would run past the bottom and there is room above the header
+  const top = below + height > window.innerHeight - 8 && rect.top - height - 6 > 8
+    ? rect.top - height - 6
+    : below;
+  panel.style.left = `${left}px`;
+  panel.style.top = `${Math.max(8, top)}px`;
+}
+
 async function loadCases() {
   try {
     const result = await get(`/api/batches/${encodeURIComponent(batchId)}/cases` + query({
       q: state.q, hasFormula: state.hasFormula ? true : null, page: state.page, size: state.size,
+      columns: tableColumns().join(',') || null,
     }));
     state.caseIds = result.items.map((item) => item.id);
     state.casesById = new Map(result.items.map((item) => [item.id, item]));
@@ -44,21 +333,27 @@ async function loadCases() {
     state.duplicateCore = new Set((result.duplicates && result.duplicates.core) || []);
     renderDuplicateInfo();
     const rows = result.items.map((item) => {
-      const preview = item.preview.map((field) => `
-        <div><span class="muted">${ui.escapeHtml(field.header)}</span>
-        <span class="mono" style="margin-left:4px">${field.value === '' ? '—' : ui.escapeHtml(field.value)}</span>
-        ${field.formula ? '<span class="formula-flag" title="含公式">ƒ</span>' : ''}</div>`).join('');
+      const cells = new Map((item.cells || []).map((cell) => [cell.key, cell]));
+      const cellOf = (token) => cells.get(token) || null;
+      const line = (token) => {
+        const cell = cellOf(token);
+        const value = cell && cell.value !== '' ? ui.escapeHtml(cell.value) : '—';
+        return `${value}${cell && cell.formula ? '<span class="formula-flag" title="含公式">ƒ</span>' : ''}`;
+      };
+      const preview = state.columns.preview.map((token) => `
+        <div class="preview-line"><span class="preview-label">${ui.escapeHtml(tokenLabel(token))}</span>
+        <span class="preview-value mono">${line(token)}</span></div>`).join('');
       return `
         <tr data-id="${ui.escapeHtml(item.id)}" class="${state.selected.has(item.id) ? 'selected' : ''}">
           <td class="checkbox-cell"><input type="checkbox" data-select="${ui.escapeHtml(item.id)}"
             ${state.selected.has(item.id) ? 'checked' : ''}></td>
           <td class="num">${item.rowNo}</td>
-          <td class="mono">${ui.escapeHtml(item.testCaseId || '—')}</td>
-          <td class="mono">${ui.escapeHtml(item.keyValue || '—')}</td>
+          <td class="mono">${line(state.columns.primary)}</td>
+          <td class="mono">${line(state.columns.secondary)}</td>
           <td class="mono rid" title="${ui.escapeHtml(item.originalRecordId || '')}">${ui.escapeHtml(item.originalRecordId || '—')}</td>
           <td class="mono rid" title="${ui.escapeHtml(item.businessRecordId || '')}">${ui.escapeHtml(item.businessRecordId || '—')}${dupMark('business', item.businessRecordId)}</td>
           <td class="mono rid" title="${ui.escapeHtml(item.coreBusinessRecordId || '')}">${ui.escapeHtml(item.coreBusinessRecordId || '—')}${dupMark('core', item.coreBusinessRecordId)}</td>
-          <td class="mono" style="font-size:11px">${preview}</td>
+          <td class="mono" style="font-size:11px">${preview || '<span class="muted">—</span>'}</td>
           <td class="num">${item.formulaCount}</td>
           <td><div class="row-actions">
             ${ui.iconButton('eye', '纵向查看该用例', 'sm', `data-open="${ui.escapeHtml(item.id)}"`)}
@@ -1200,9 +1495,15 @@ async function openBulkFieldPanel(options = {}) {
 async function init() {
   await ui.initShell();
   await loadBatch();
+  await loadFields();
+  loadColumns();
+  renderColumnHeaders();
   await loadCases();
   updateSelectionInfo();
   ui.enableColumnResize(ui.byId('caseTable'), 'batch-cases');
+  ui.on('pickPrimary', 'click', () => openColumnPicker('primary', ui.byId('pickPrimary')));
+  ui.on('pickSecondary', 'click', () => openColumnPicker('secondary', ui.byId('pickSecondary')));
+  ui.on('pickPreview', 'click', () => openColumnPicker('preview', ui.byId('pickPreview')));
 
   ui.on('caseSearch', 'input', debounce((event) => {
     state.q = event.target.value;

@@ -232,7 +232,6 @@ public class CloneService {
 
     private String buildSearchText(ProductSchema schema, PlannedRow row) {
         StringBuilder sb = new StringBuilder();
-        append(sb, row.testCaseId());
         append(sb, row.keyValue());
         row.texts().data().values().forEach(value -> append(sb, value));
         row.texts().managed().values().forEach(value -> append(sb, value));

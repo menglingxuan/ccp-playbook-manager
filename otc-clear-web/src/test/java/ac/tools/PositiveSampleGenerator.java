@@ -1,5 +1,6 @@
 package ac.tools;
 
+import ac.domain.product.FieldFormats;
 import ac.domain.product.FieldType;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -139,6 +140,40 @@ public final class PositiveSampleGenerator {
         public boolean numericCell() {
             return this == INT_PLAIN || this == DEC_PLAIN;
         }
+
+        /**
+         * Value format a column of this spelling declares, empty for text.
+         *
+         * <p>The samples are positive, so each kind of spelling names the format that reads it back;
+         * a formula column is read with the default format of its type, because the computed value
+         * carries no spelling of its own.
+         */
+        public String spec() {
+            return switch (this) {
+                case TEXT_PLAIN, TEXT_CJK, TEXT_QUOTED, TEXT_LEADING_ZERO -> "";
+                case INT_PLAIN, INT_SIGNED, INT_FULLWIDTH -> "INTEGER|0";
+                case INT_THOUSANDS -> "INTEGER|#,##0";
+                case DEC_PLAIN, DEC_SIGNED, DEC_THOUSANDS, DEC_SCIENTIFIC -> "DECIMAL|#,##0.*";
+                case DATE_ISO -> "DATE|yyyy-MM-dd";
+                case DATE_SLASH -> "DATE|MM/dd/yyyy";
+                case DATE_COMPACT -> "DATE|yyyyMMdd";
+                case DATE_SLASH_YMD -> "DATE|yyyy/M/d";
+                case DATE_DOTTED -> "DATE|yyyy.M.d";
+                case DATE_MONTH_NAME -> "DATE|dd MMM yyyy";
+                case TIME_HMS -> "TIME|HH:mm:ss";
+                case TIME_MILLIS -> "TIME|HH:mm:ss.SSS";
+                case TIME_SHORT -> "TIME|H:mm";
+                case TIME_AMPM -> "TIME|h:mm a";
+                case DT_SPACE -> "DATETIME|yyyy-MM-dd HH:mm:ss";
+                case DT_ISO_T -> "DATETIME|yyyy-MM-dd'T'HH:mm:ss";
+                case DT_MILLIS -> "DATETIME|yyyy-MM-dd HH:mm:ss.SSS";
+                case DT_SLASH -> "DATETIME|d/M/yyyy H:mm";
+                case BOOL_BIT -> "BOOLEAN|1;0";
+                case BOOL_UPPER, BOOL_LOWER -> "BOOLEAN|true;false";
+                case BOOL_YES_NO, BOOL_FLAG -> "BOOLEAN|true,yes,y;false,no,n";
+                default -> "";
+            };
+        }
     }
 
     /** One column of a sample block. */
@@ -146,6 +181,16 @@ public final class PositiveSampleGenerator {
 
         public FieldType type() {
             return format.type();
+        }
+
+        /**
+         * Value format the column declares.
+         *
+         * <p>A plain column names the format of its spelling; a formula column is read with the
+         * default format of its type, because the computed value has no spelling of its own.
+         */
+        public String formatSpec() {
+            return format.formula() ? FieldFormats.defaultSpec(format.type()) : format.spec();
         }
     }
 

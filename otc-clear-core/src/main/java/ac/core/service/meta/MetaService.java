@@ -9,6 +9,9 @@ import ac.core.persistence.MetaRepository;
 import ac.core.persistence.ProductRepository;
 import ac.core.service.audit.AuditModule;
 import ac.core.service.audit.AuditService;
+import ac.core.service.product.MetaLookup;
+import ac.domain.product.FieldFormats;
+import ac.domain.product.FieldType;
 import ac.domain.validation.RuleExpression;
 import ac.domain.validation.RuleSyntaxException;
 import ac.domain.validation.ValidationOutcome;
@@ -38,14 +41,16 @@ public class MetaService {
     private final MetaRepository meta;
     private final BaseProductRepository baseProducts;
     private final ProductRepository products;
+    private final MetaLookup lookup;
     private final TimeProvider time;
     private final AuditService audit;
 
     public MetaService(MetaRepository meta, BaseProductRepository baseProducts, ProductRepository products,
-            TimeProvider time, AuditService audit) {
+            MetaLookup lookup, TimeProvider time, AuditService audit) {
         this.meta = meta;
         this.baseProducts = baseProducts;
         this.products = products;
+        this.lookup = lookup;
         this.time = time;
         this.audit = audit;
     }
@@ -609,6 +614,68 @@ public class MetaService {
         return sets;
     }
 
+    /**
+     * One value format a field may declare.
+     *
+     * @param label display label of the dictionary entry
+     * @param spec  stored spec, {@code TYPE|pattern}; the field keeps it as its own property
+     * @param note  remark of the entry, shown after the label in the option
+     */
+    public record FormatOption(String label, String spec, String note) {
+    }
+
+    /**
+     * Formats that fit one value type.
+     *
+     * @param type        value type id, matched against the value type of a field
+     * @param label       value type label, shown as the option group
+     * @param defaultSpec format a field of this type is read with when it carries none
+     * @param formats     options in display order
+     */
+    public record FormatGroup(String type, String label, String defaultSpec, List<FormatOption> formats) {
+
+        public FormatGroup {
+            formats = List.copyOf(formats);
+        }
+    }
+
+    /**
+     * Value formats the field dialogs may offer, grouped by value type.
+     *
+     * <p>The options come from the read-only dictionary {@code $FIELD_VALUE_FORMAT}, which the seed
+     * fills with the formats the parsers of {@link FieldFormats} understand; adding a format is a code
+     * change there and in the parser, so the two can never disagree. Only the types that store a
+     * normalized copy are returned, because the others keep their raw text. A type whose dictionary is
+     * empty falls back to the formats compiled into the code, so the dialog works on a database that
+     * was trimmed by hand.
+     */
+    public List<FormatGroup> valueFormats(String tenantId) {
+        List<MetaRepository.MetaItemRow> items = meta.items(tenantId, RequiredMeta.VALUE_FORMAT_SET_ID);
+        MetaLookup.Lookup resolved = lookup.load(tenantId);
+        List<FormatGroup> groups = new ArrayList<>();
+        for (MetaLookup.ValueTypeSpec valueType : resolved.valueTypes().values()) {
+            FieldType type = valueType.fieldType();
+            if (!FieldFormats.supports(type)) {
+                continue;
+            }
+            List<FormatOption> formats = new ArrayList<>();
+            for (MetaRepository.MetaItemRow item : items) {
+                if (item.enabled() && item.content() != null
+                        && FieldFormats.typeOf(item.content()).filter(type::equals).isPresent()
+                        && FieldFormats.problemOf(type, item.content()).isEmpty()) {
+                    formats.add(new FormatOption(item.label(), item.content().trim(), item.remark()));
+                }
+            }
+            if (formats.isEmpty()) {
+                FieldFormats.of(type).forEach(definition -> formats
+                        .add(new FormatOption(definition.label(), definition.spec(), definition.note())));
+            }
+            groups.add(new FormatGroup(valueType.id(), valueType.label(), FieldFormats.defaultSpec(type),
+                    formats));
+        }
+        return groups;
+    }
+
     private long countFieldUsage(String tenantId, String itemId) {
         return usageOf(fieldUsage(tenantId), itemId, isRule(tenantId, itemId));
     }
@@ -712,9 +779,14 @@ public class MetaService {
 
     /**
      * Kind shown as the set type. A system set is marked {@link MetaSetType#SYSTEM} internally but
-     * still holds plain values, so the screens keep reporting {@code VALUE} for it.
+     * still holds plain values, so the screens keep reporting {@code VALUE} for it; the value format
+     * dictionary is reported as {@link MetaSetType#FORMAT}, because its items carry a spec instead of
+     * a value.
      */
     private static String displayKind(MetaRepository.MetaSetRow set) {
+        if (RequiredMeta.VALUE_FORMAT_SET_ID.equals(set.id())) {
+            return MetaSetType.FORMAT.name();
+        }
         return isSystemSet(set) ? MetaSetType.VALUE.name() : set.setType();
     }
 
@@ -759,8 +831,10 @@ public class MetaService {
     }
 
     /**
-     * Parses the requested set type, rejecting unknown codes with a 400. {@link MetaSetType#SYSTEM}
-     * is not a user selectable type: the system sets are created by the seed and the migrations.
+     * Parses the requested set type, rejecting unknown codes with a 400.
+     *
+     * <p>{@link MetaSetType#SYSTEM} and {@link MetaSetType#FORMAT} are not user selectable: the value
+     * formats come with the code and their dictionary is a system set created by the seed.
      */
     public static MetaSetType requireSetType(String value) {
         MetaSetType type;
@@ -769,7 +843,7 @@ public class MetaService {
         } catch (IllegalArgumentException e) {
             throw ApiException.invalid("Set type must be VALUE, FORMULA, TAG or VALIDATION");
         }
-        if (type.isSystem()) {
+        if (type.isSystem() || type == MetaSetType.FORMAT) {
             throw ApiException.invalid("Set type must be VALUE, FORMULA, TAG or VALIDATION");
         }
         return type;
@@ -836,6 +910,19 @@ public class MetaService {
             if (text.length() > CONTENT_LENGTH) {
                 throw ApiException.invalid("The formula exceeds " + CONTENT_LENGTH + " characters");
             }
+            return text;
+        }
+        if (MetaSetType.FORMAT.name().equals(type)) {
+            if (text.length() > CONTENT_LENGTH) {
+                throw ApiException.invalid("The format exceeds " + CONTENT_LENGTH + " characters");
+            }
+            var valueType = ac.domain.product.FieldFormats.typeOf(text)
+                    .orElseThrow(() -> ApiException.invalid("A format of set '" + set.name()
+                            + "' must look like 'TYPE|pattern', for example DATE|yyyy.MM.dd"));
+            ac.domain.product.FieldFormats.problemOf(valueType, text)
+                    .ifPresent(problem -> {
+                        throw ApiException.invalid(problem);
+                    });
             return text;
         }
         if (!MetaSetType.VALIDATION.name().equals(type)) {

@@ -79,7 +79,7 @@ public record CaseRow(
     /** Same text built from the texts and unmapped columns actually kept for storage. */
     public String searchText(CellTexts storedTexts, Map<String, String> storedExtras) {
         StringBuilder sb = new StringBuilder();
-        appendIfPresent(sb, testCaseId);
+        // the test case id is a derived code, not a field value, so free text search ignores it
         appendIfPresent(sb, keyValue);
         storedTexts.data().values().forEach(value -> appendIfPresent(sb, value));
         storedTexts.managed().values().forEach(value -> appendIfPresent(sb, value));

@@ -2,7 +2,6 @@ package ac.domain.casefile;
 
 import ac.domain.layout.ColumnAssignment;
 import ac.domain.layout.ColumnKind;
-import ac.domain.layout.ManagedKind;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldFormatException;
@@ -105,12 +104,10 @@ public final class RowConverter {
             coreBusinessRecordId = originalRecordId;
         }
 
-        String testCaseId = managed.get(testCaseIdKey(context.layout()));
-        TestCaseIdSource idSource = TestCaseIdSource.FILE;
-        if (testCaseId == null || testCaseId.isBlank()) {
-            testCaseId = RecordIdGenerator.generatedTestCaseId(businessRecordId);
-            idSource = TestCaseIdSource.GENERATED;
-        }
+        // The test case id is derived from the business identity only: a file column such as
+        // _TestCaseId stays an ordinary managed value and never becomes the id.
+        String testCaseId = RecordIdGenerator.generatedTestCaseId(businessRecordId);
+        TestCaseIdSource idSource = TestCaseIdSource.GENERATED;
 
         String keyValue = null;
         if (schema.uniqueField() != null) {
@@ -166,14 +163,6 @@ public final class RowConverter {
             return "Column" + (column + 1);
         }
         return header.trim();
-    }
-
-    private static String testCaseIdKey(ac.domain.layout.SheetLayout layout) {
-        return layout.assignments().stream()
-                .filter(item -> item.kind() == ColumnKind.MANAGED && item.managedKind() == ManagedKind.TESTCASE_ID)
-                .map(ColumnAssignment::managedKey)
-                .findFirst()
-                .orElse(ac.domain.layout.ManagedColumnClassifier.DEFAULT_TESTCASE_ID_KEY);
     }
 
     private static boolean hasBusinessValue(ProductSchema schema, CellTexts texts,

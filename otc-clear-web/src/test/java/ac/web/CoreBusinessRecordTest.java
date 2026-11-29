@@ -61,15 +61,15 @@ class CoreBusinessRecordTest extends AbstractIntegrationTest {
         assertThat(after.get("coreBusinessRecordId").asString())
                 .isNotEqualTo(before.get("coreBusinessRecordId").asString());
 
-        // the vertical view exposes the new identity row
-        JsonNode identity = api.get("/api/cases/" + caseId + "/vertical").json().get("sections").get(0);
-        String coreRow = null;
-        for (JsonNode row : identity.get("rows")) {
-            if ("coreBusinessRecordId".equals(row.get("fieldKey").asString())) {
-                coreRow = row.get("value").asString();
-            }
+        // the detail endpoint exposes the new id, and the vertical view no longer carries an
+        // identity section (identifiers moved to the table columns only)
+        JsonNode detail = api.get("/api/cases/" + caseId).json();
+        assertThat(detail.get("coreBusinessRecordId").asString())
+                .isEqualTo(after.get("coreBusinessRecordId").asString());
+        JsonNode sections = api.get("/api/cases/" + caseId + "/vertical").json().get("sections");
+        for (JsonNode section : sections) {
+            assertThat(section.get("code").asString()).isNotEqualTo("identity");
         }
-        assertThat(coreRow).isEqualTo(after.get("coreBusinessRecordId").asString());
     }
 
     @Test

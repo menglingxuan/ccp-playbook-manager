@@ -19,6 +19,7 @@ import java.util.List;
  * @param formulaCount      number of captured formulas
  * @param version           optimistic lock version
  * @param preview           a few leading trade fields for the table
+ * @param cells             values of the columns the table asked for, in the requested order
  */
 public record CaseSummary(
         String id,
@@ -34,10 +35,21 @@ public record CaseSummary(
         String keyValue,
         int formulaCount,
         int version,
-        List<PreviewField> preview) {
+        List<PreviewField> preview,
+        List<Cell> cells) {
 
     public CaseSummary {
         preview = List.copyOf(preview);
+        cells = List.copyOf(cells);
+    }
+
+    /** Summary without the requested table columns. */
+    public CaseSummary(String id, String batchId, String productId, String productName, String origin,
+            int rowNo, String testCaseId, String originalRecordId, String businessRecordId,
+            String coreBusinessRecordId, String keyValue, int formulaCount, int version,
+            List<PreviewField> preview) {
+        this(id, batchId, productId, productName, origin, rowNo, testCaseId, originalRecordId,
+                businessRecordId, coreBusinessRecordId, keyValue, formulaCount, version, preview, List.of());
     }
 
     /**
@@ -48,5 +60,15 @@ public record CaseSummary(
      * @param formula true when the source cell held a formula
      */
     public record PreviewField(String header, String value, boolean formula) {
+    }
+
+    /**
+     * One value of a column chosen in the case table.
+     *
+     * @param key     column token the value answers ({@code sys:testCaseId} or {@code f:<fieldKey>})
+     * @param value   original text of the field, empty when the row carries no value
+     * @param formula true when the source cell held a formula
+     */
+    public record Cell(String key, String value, boolean formula) {
     }
 }

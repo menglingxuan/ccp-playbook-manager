@@ -17,6 +17,7 @@ import java.util.List;
  * @param sortOrder     1-based order; appended when {@code null}
  * @param validationExpr rule ids combined with {@code AND}, {@code OR}, {@code NOT} and parentheses;
  *                       blank clears the binding
+ * @param format        value format spec ({@code TYPE|pattern}) or blank for automatic recognition
  */
 public record FieldRequest(
         String fieldKey,
@@ -29,7 +30,8 @@ public record FieldRequest(
         boolean required,
         String remark,
         Integer sortOrder,
-        String validationExpr) {
+        String validationExpr,
+        String format) {
 
     public FieldRequest {
         aliases = aliases == null ? List.of() : List.copyOf(aliases);

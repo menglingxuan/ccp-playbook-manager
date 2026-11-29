@@ -1,7 +1,9 @@
 package ac.core.service.meta;
 
+import ac.domain.ids.Hashing;
 import ac.domain.product.FieldType;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -30,6 +32,10 @@ public final class RequiredMeta {
     public record OwnedSetDef(String id, String name, String description) {
     }
 
+    /** One predefined value format: fixed id, display label, spec and explanation. */
+    public record FormatDef(String id, String label, String spec, String remark) {
+    }
+
     public static final String VALUE_TYPE_SET_ID = "10000000-0000-4000-8000-000000000001";
     public static final String FIELD_ROLE_SET_ID = "10000000-0000-4000-8000-000000000002";
     /** The tag dictionary the seed creates; it stays ordinary data the user may rename or delete. */
@@ -38,6 +44,8 @@ public final class RequiredMeta {
     public static final String FIELD_VALUE_TYPE_SET_ID = "10000000-0000-4000-8000-000000000004";
     /** Grouping values for base products, kept empty until the catalogue starts using them. */
     public static final String BASE_PRODUCT_GROUP_SET_ID = "10000000-0000-4000-8000-000000000005";
+    /** The value formats the application supports, read only. */
+    public static final String VALUE_FORMAT_SET_ID = "10000000-0000-4000-8000-000000000006";
 
     public static final String TEXT_ID = "20000000-0000-4000-8000-000000000001";
     public static final String INTEGER_ID = "20000000-0000-4000-8000-000000000002";
@@ -68,7 +76,9 @@ public final class RequiredMeta {
                             "存布尔归一化副本，统一 TRUE/FALSE 等写法"))),
             new SetDef(FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE", "系统集合：字段在交易块中的角色，应用依赖，只读", List.of(
                     new ItemDef(BUSINESS_ID, "BUSINESS", FieldType.TEXT, null, null),
-                    new ItemDef(MANAGED_ID, "MANAGED", FieldType.TEXT, null, null))));
+                    new ItemDef(MANAGED_ID, "MANAGED", FieldType.TEXT, null, null))),
+            new SetDef(VALUE_FORMAT_SET_ID, "$FIELD_VALUE_FORMAT",
+                    "系统集合：字段值格式，成员内容写 TYPE|pattern，应用依赖，只读", List.of()));
 
     /** Built-in sets the user fills; the seed creates them empty and never touches their values. */
     public static final List<OwnedSetDef> BUILT_IN_SETS = List.of(
@@ -76,6 +86,23 @@ public final class RequiredMeta {
                     "内置集合：自定义字段值类型，与 $FIELD_VALUE_TYPE 合并成产品字段的值类型总集"),
             new OwnedSetDef(BASE_PRODUCT_GROUP_SET_ID, "_BASE_PRODUCT_GROUP",
                     "内置集合：基产品分组，供产品定义归类使用"));
+
+    /**
+     * The value formats the application ships: display label, {@code TYPE|pattern} spec and note. The
+     * specs come from {@link ac.domain.product.FieldFormats}, so the parsers and the dictionary can
+     * never disagree; the id is derived from the spec, keeping it stable across releases.
+     */
+    public static final List<FormatDef> VALUE_FORMATS = ac.domain.product.FieldFormats.groups().stream()
+            .flatMap(group -> group.formats().stream())
+            .map(format -> new FormatDef(formatId(format.spec()), format.label(), format.spec(),
+                    format.note()))
+            .toList();
+
+    /** Fixed id of a predefined format, derived from its spec so it never moves. */
+    private static String formatId(String spec) {
+        return "40000000-0000-4000-8000-"
+                + Hashing.prefix(Hashing.sha256Hex(spec), 12).toUpperCase(Locale.ROOT);
+    }
 
     private RequiredMeta() {
     }

@@ -20,7 +20,8 @@
   </div>
 
   <div class="toolbar">
-    <input type="search" id="caseSearch" placeholder="搜索字段值 / Trade ID / 备注…" aria-label="搜索字段值 / Trade ID / 备注…">
+    <input type="search" id="caseSearch" placeholder="搜索字段值（业务列 / 管理列 / 未映射列）"
+           aria-label="搜索字段值">
     <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
       <input type="checkbox" id="onlyFormula"> 仅含公式
     </label>
@@ -45,12 +46,15 @@
         <tr>
           <th class="checkbox-cell" data-no-resize="true"><input type="checkbox" id="selectAll"></th>
           <th class="num">行号</th>
-          <th>Test Case Id</th>
-          <th>Trade ID</th>
-          <th title="原始记录 ID：sha256(文件名|Sheet 名|行号) 取前 32 位。只与出处有关——改数据不变，换文件 / Sheet / 行号会变；克隆行用 CLONE|源ID|序号 重新计算。">Original Record</th>
-          <th title="业务记录 ID：对产品定义的全部字段取值做 sha256 取前 32 位，含管理列 _TestCaseId、_Remarks。取值按原文本精确参与哈希（不做数值 / 日期归一）；有公式时用公式原文。">Business Record</th>
-          <th title="核心业务记录 ID：算法同 Business Record，但只取业务（交易）字段，不含 _TestCaseId、_Remarks 等管理列。用于判断「交易内容是否相同」。">Core Business Record</th>
-          <th>预览字段</th>
+          <th class="pick-col"><button type="button" class="pick-btn" id="pickPrimary"
+              title="选择要显示的字段（表头即字段名）"></button></th>
+          <th class="pick-col"><button type="button" class="pick-btn" id="pickSecondary"
+              title="选择要显示的字段（表头即字段名）"></button></th>
+          <th title="原始记录 ID：sha256(文件名|Sheet 名|行号) 取前 32 位。只与出处有关——改数据不变，换文件 / Sheet / 行号会变；克隆行用 CLONE|源ID|序号 重新计算。">Original Record Id</th>
+          <th title="业务记录 ID：对产品定义的全部字段取值做 sha256 取前 32 位，含管理列 _TestCaseId、_Remarks。取值按原文本精确参与哈希（不做数值 / 日期归一）；有公式时用公式原文。">Business Record Id</th>
+          <th title="核心业务记录 ID：算法同 Business Record，但只取业务（交易）字段，不含 _TestCaseId、_Remarks 等管理列。用于判断「交易内容是否相同」。">Core Business Record Id</th>
+          <th class="pick-col"><button type="button" class="pick-btn" id="pickPreview"
+              title="最多选择 4 个字段，逐行堆叠显示"></button></th>
           <th class="num">公式</th>
           <th data-no-resize="true">操作</th>
         </tr>

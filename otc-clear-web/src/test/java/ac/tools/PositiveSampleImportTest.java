@@ -131,6 +131,7 @@ class PositiveSampleImportTest extends AbstractIntegrationTest {
             field.put("header", column.header());
             field.put("required", required.test(index));
             field.put("valueTypeId", valueTypeOf(column.type()));
+            field.put("format", column.formatSpec());
             fields.add(field);
         }
         var createdFields = api.post("/api/catalog/base-products/" + baseId + "/fields/from-columns",

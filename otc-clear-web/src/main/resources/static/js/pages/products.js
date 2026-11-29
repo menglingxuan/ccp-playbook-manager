@@ -12,6 +12,7 @@ const state = {
   baseId: null,
   base: null,
   options: {},
+  fieldFormats: [],
   rules: [],
   productId: null,
   productFields: [],
@@ -66,6 +67,112 @@ const metaSetName = (setId) => {
   const entry = (state.metaSets || []).find((row) => row.set.id === setId);
   return entry ? entry.set.name : setId;
 };
+
+// ------------------------------------------------------------ value formats
+
+/** Formats offered for one value type, `null` when the type stores its raw text. */
+const formatGroup = (valueTypeId) => (state.fieldFormats || [])
+  .find((group) => group.type === valueTypeId) || null;
+
+/** All formats of all types, flattened, for lookups by spec. */
+const allFormats = () => (state.fieldFormats || []).flatMap((group) => group.formats || []);
+
+/** One option label: the dictionary label, followed by its explanation when it has one. */
+function optionText(item) {
+  return item.note ? `${item.label} (${item.note})` : item.label;
+}
+
+/**
+ * Label of a format spec: the dictionary label, or the pattern itself when the entry is gone.
+ *
+ * @param spec stored spec, may be blank
+ */
+function specLabel(spec) {
+  const text = String(spec || '').trim();
+  if (!text) {
+    return '';
+  }
+  const entry = allFormats().find((item) => item.spec === text);
+  if (entry) {
+    return entry.label;
+  }
+  const at = text.indexOf('|');
+  return at < 0 ? text : text.slice(at + 1);
+}
+
+/**
+ * Label of the format a field is read with.
+ *
+ * <p>A field of a normalized type always has one: its own spec, or the default of its type when the
+ * stored value is empty. Text and enumerated values have no format at all.
+ *
+ * @param field field view, carrying {@code valueTypeId} and {@code format}
+ */
+function fieldFormatLabel(field) {
+  const group = formatGroup(field.valueTypeId);
+  if (!group) {
+    return t('products.format.none');
+  }
+  return specLabel(field.format || group.defaultSpec);
+}
+
+/** Options of a format select: the formats of the type, the default one preselected. */
+function formatOptionsHtml(valueTypeId, selected) {
+  const group = formatGroup(valueTypeId);
+  if (!group) {
+    return '';
+  }
+  const formats = group.formats || [];
+  const current = String(selected || group.defaultSpec || '');
+  const options = formats.map((item) => `<option value="${ui.escapeHtml(item.spec)}"${
+    item.spec === current ? ' selected' : ''}>${ui.escapeHtml(optionText(item))}</option>`).join('');
+  // a spec the dictionary no longer offers stays selectable, so saving does not change it silently
+  const extra = current && !formats.some((item) => item.spec === current)
+    ? `<option value="${ui.escapeHtml(current)}" selected>${ui.escapeHtml(specLabel(current))}</option>`
+    : '';
+  return options + extra;
+}
+
+/**
+ * Wires the format select of a field dialog to its value type select.
+ *
+ * <p>Every type that stores a normalized copy has a fixed format list and no "automatic" entry, so the
+ * dialog always saves a concrete spec; switching the type preselects the default format of the new
+ * type. Text and enumerated values hide the whole row, because they have no format.
+ *
+ * @param root     dialog root
+ * @param idPrefix prefix of the dialog element ids
+ * @param field    stored field, {@code null} when a field is added
+ * @returns accessor of the chosen spec
+ */
+function bindFormatSelect(root, idPrefix, field) {
+  const typeSelect = root.querySelector(`#${idPrefix}Type`);
+  const select = root.querySelector(`#${idPrefix}Format`);
+  const hint = root.querySelector(`#${idPrefix}FormatHint`);
+  if (!typeSelect || !select) {
+    return { value: () => '' };
+  }
+  const row = select.closest('.field');
+  const sync = (keep) => {
+    const group = formatGroup(typeSelect.value);
+    if (row) {
+      row.classList.toggle('hidden', !group);
+    }
+    if (!group) {
+      select.innerHTML = '';
+      hint.textContent = '';
+      return;
+    }
+    select.innerHTML = formatOptionsHtml(typeSelect.value, keep);
+    const chosen = allFormats().find((item) => item.spec === select.value);
+    hint.textContent = chosen ? chosen.note || '' : '';
+  };
+  sync(field ? field.format : '');
+  select.addEventListener('change', () => sync(select.value));
+  // another type parses differently, so its default format is preselected instead
+  typeSelect.addEventListener('change', () => sync(''));
+  return { value: () => select.value };
+}
 
 // ------------------------------------------------------------------ rendering
 
@@ -134,13 +241,12 @@ function renderBaseList() {
   host.innerHTML = group.baseProducts
     .map((base) => {
       const active = base.id === state.baseId ? 'active' : '';
-      const alias = base.nickName ? ` · ${base.nickName}` : '';
       const mode = base.fieldMode === 'STANDALONE'
         ? ` · ${ui.escapeHtml(t('products.fieldMode.standalone'))}` : '';
+      // the entry carries the name and the counts only; the alias is shown where it belongs
       return `<div class="item ${active}" data-base="${base.id}">
         <div class="item-id">${ui.escapeHtml(base.name)}</div>
-        <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(t('common.fields'))} ${
-  base.fieldCount}${mode}
+        <div class="item-sub">${ui.escapeHtml(t('common.fields'))} ${base.fieldCount}${mode}
           · ${ui.escapeHtml(t('common.product'))} ${base.productCount}</div>
       </div>`;
     })
@@ -201,9 +307,8 @@ function renderBasePanel() {
   }
 
   const summary = base.baseProduct;
-  const alias = summary.nickName ? ` · ${summary.nickName}` : '';
-  const groupName = summary.groupName || t('products.group.ungrouped');
-  ui.byId('baseTitle').textContent = `${groupName} · ${summary.name}${alias}`;
+  // the heading names the base product only; the group and the alias stay in the sidebar entry
+  ui.byId('baseTitle').textContent = summary.name;
   const text = (summary.description || '').trim();
   description.textContent = text;
   description.title = text;
@@ -549,6 +654,10 @@ function openFieldEditor(field) {
             ${editing && field.valueTypeId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
         </select>
       </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.format'))}</label>
+        <select id="ffFormat"></select>
+        <div class="hint" id="ffFormatHint"></div>
+      </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.role'))}</label>
         <select id="ffRole">
           ${(state.options.roles.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
@@ -584,6 +693,7 @@ function openFieldEditor(field) {
 
   const typeSelect = modal.root.querySelector('#ffType');
   const hint = modal.root.querySelector('#ffHint');
+  const format = bindFormatSelect(modal.root, 'ff', editing ? field : null);
   const syncHint = async () => {
     const item = metaItem((state.options.valueTypes || {}).id, typeSelect.value);
     if (!item || !item.refSetId) {
@@ -617,6 +727,7 @@ function openFieldEditor(field) {
       aliases: modal.root.querySelector('#ffAliases').value.split(',')
         .map((alias) => alias.trim()).filter(Boolean),
       valueTypeId: typeSelect.value,
+      format: format.value(),
       roleId: modal.root.querySelector('#ffRole').value,
       tags: readSelectedTags(modal.root),
       required: modal.root.querySelector('#ffRequired').value === 'true',
@@ -968,6 +1079,7 @@ function renderDrawer(detail) {
     onReorder: (fieldIds) => reorderProductFields(product.id, fieldIds),
     onLockedAction: () => ui.toast(t('products.lock.actionHint'), 'error'),
     setName: metaSetName,
+  formatLabel: fieldFormatLabel,
   });
   drawerTable.setOptions(state.options);
   drawerTable.setFields(detail.fields);
@@ -1025,6 +1137,10 @@ function openOwnedFieldEditor(product, field) {
             ${editing && field.valueTypeId === item.id ? 'selected' : ''}>${ui.escapeHtml(item.label)}</option>`).join('')}
         </select>
       </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.format'))}</label>
+        <select id="ofFormat"></select>
+        <div class="hint" id="ofFormatHint"></div>
+      </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.role'))}</label>
         <select id="ofRole">
           ${(state.options.roles.items || []).map((item) => `<option value="${ui.escapeHtml(item.id)}"
@@ -1055,6 +1171,7 @@ function openOwnedFieldEditor(product, field) {
 
   const typeSelect = modal.root.querySelector('#ofType');
   const hint = modal.root.querySelector('#ofHint');
+  const format = bindFormatSelect(modal.root, 'of', editing ? field : null);
   const syncHint = async () => {
     const item = metaItem((state.options.valueTypes || {}).id, typeSelect.value);
     if (!item || !item.refSetId) {
@@ -1085,6 +1202,7 @@ function openOwnedFieldEditor(product, field) {
       aliases: modal.root.querySelector('#ofAliases').value.split(',')
         .map((alias) => alias.trim()).filter(Boolean),
       valueTypeId: typeSelect.value,
+      format: format.value(),
       roleId: modal.root.querySelector('#ofRole').value,
       tags: readSelectedTags(modal.root),
       required: modal.root.querySelector('#ofRequired').value === 'true',
@@ -1272,6 +1390,12 @@ function openQuickFields(target) {
           <span class="qf-empty-art">${ui.icon('layers', 30)}</span>
           <span>${ui.escapeHtml(t('products.quick.fields.empty'))}</span>
         </div>
+        <div class="qf-bulk hidden" id="qfBulk">
+          <span class="qf-bulk-label">${ui.escapeHtml(t('products.quick.bulk.label'))}</span>
+          <select id="qfBulkFormat" title="${ui.escapeHtml(t('products.quick.bulk.hint'))}"></select>
+          <button type="button" class="tool-btn" id="qfBulkApply">${
+  ui.escapeHtml(t('products.quick.bulk.apply'))}</button>
+        </div>
         <div class="qf-table-wrap hidden" id="qfFieldsWrap">
           <table class="qf-table" id="qfFields"></table>
         </div>
@@ -1299,6 +1423,9 @@ function openQuickFields(target) {
   const heroBadge = root.querySelector('#qfHeroBadge');
   const rowsSub = root.querySelector('#qfRowsSub');
   const rowsTable = root.querySelector('#qfRows');
+  const bulkBar = root.querySelector('#qfBulk');
+  const bulkSelect = root.querySelector('#qfBulkFormat');
+  const bulkApply = root.querySelector('#qfBulkApply');
   const fieldsTable = root.querySelector('#qfFields');
   const sheetField = root.querySelector('#qfSheetField');
   const sheetSelect = root.querySelector('#qfSheet');
@@ -1326,6 +1453,8 @@ function openQuickFields(target) {
 
   // chosen value types survive a re-read, they are keyed by the column name
   const chosenTypes = new Map();
+  // chosen formats survive a re-read as well, empty means the automatic recognition
+  const chosenFormats = new Map();
   const pages = new Map();
   // the last row and column of the sheet, resolved on demand and kept per sheet
   const bounds = new Map();
@@ -1409,20 +1538,64 @@ function openQuickFields(target) {
       : t('products.quick.rows.empty');
   };
 
+  /** Options of the bulk format select: every format, grouped by the value type it parses. */
+  const renderBulkOptions = () => {
+    const current = bulkSelect.value;
+    const groups = (state.fieldFormats || []).filter((group) => (group.formats || []).length);
+    bulkSelect.innerHTML = `<option value="">${
+      ui.escapeHtml(t('products.quick.bulk.placeholder'))}</option>${groups
+      .map((group) => `<optgroup label="${ui.escapeHtml(group.label)}">${group.formats
+        .map((item) => `<option value="${ui.escapeHtml(item.spec)}">${
+          ui.escapeHtml(item.label)}</option>`).join('')}</optgroup>`).join('')}`;
+    bulkSelect.value = current;
+    bulkApply.disabled = !bulkSelect.value;
+  };
+
+  /** Applies the chosen format to every new column whose value type it parses. */
+  const applyBulkFormat = () => {
+    const spec = bulkSelect.value;
+    if (!spec || !analysis) {
+      return;
+    }
+    let applied = 0;
+    (analysis.columns || []).forEach((column) => {
+      if (column.exists) {
+        return;
+      }
+      const key = column.header.toLowerCase();
+      const group = formatGroup(chosenTypes.get(key) || analysis.defaultValueTypeId);
+      if (!group || !(group.formats || []).some((item) => item.spec === spec)) {
+        return;
+      }
+      chosenFormats.set(key, spec);
+      applied += 1;
+    });
+    renderFields();
+    if (applied) {
+      ui.toast(t('products.quick.bulk.applied', applied), 'ok');
+    } else {
+      ui.toast(t('products.quick.bulk.none'), 'warn');
+    }
+  };
+
   const renderFields = () => {
     const columns = (analysis && analysis.columns) || [];
     if (!columns.length) {
       fieldsTable.innerHTML = '';
       showPanel(fieldsEmpty, fieldsWrap, false);
+      bulkBar.classList.add('hidden');
       summary.textContent = t('products.quick.fields.pending');
       setCreateLabel(t('products.quick.create'));
       createButton.disabled = true;
       return;
     }
     showPanel(fieldsEmpty, fieldsWrap, true);
+    bulkBar.classList.remove('hidden');
+    renderBulkOptions();
     const valueTypes = analysis.valueTypes || [];
     const head = `<tr><th class="qf-col-index">#</th><th>${ui.escapeHtml(t('products.quick.col.header'))}</th>
       <th>${ui.escapeHtml(t('products.quick.col.type'))}</th>
+      <th>${ui.escapeHtml(t('products.quick.col.format'))}</th>
       <th>${ui.escapeHtml(t('products.quick.col.required'))}</th>
       <th class="qf-col-index">${ui.escapeHtml(t('products.quick.col.empty'))}</th>
       <th>${ui.escapeHtml(t('products.quick.col.status'))}</th>
@@ -1431,11 +1604,18 @@ function openQuickFields(target) {
       const key = column.header.toLowerCase();
       const selectedId = chosenTypes.get(key) || analysis.defaultValueTypeId;
       const required = quickFieldRequired(column, mode());
+      const group = formatGroup(selectedId);
+      const formatCell = group
+        ? `<select class="qf-format" data-key="${ui.escapeHtml(key)}"${
+          column.exists ? ' disabled' : ''}>${formatOptionsHtml(selectedId,
+          chosenFormats.get(key) || '')}</select>`
+        : `<span class="muted">${ui.escapeHtml(t('products.format.none'))}</span>`;
       return `<tr${column.exists ? ' class="qf-existing"' : ''}>
         <td class="qf-col-index">${column.number}</td>
         <td class="qf-name">${ui.escapeHtml(column.header)}</td>
         <td><select class="qf-type" data-key="${ui.escapeHtml(key)}"${
   column.exists ? ' disabled' : ''}>${quickFieldTypeOptions(valueTypes, selectedId)}</select></td>
+        <td>${formatCell}</td>
         <td><span class="qf-pill ${required ? 'is-on' : 'is-off'}">${ui.escapeHtml(required
     ? t('products.quick.required') : t('products.quick.optional'))}</span></td>
         <td class="qf-col-index${column.emptyCount ? ' qf-col-warn' : ''}">${column.emptyCount || '—'}</td>
@@ -1446,7 +1626,18 @@ function openQuickFields(target) {
     }).join('');
     fieldsTable.innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
     fieldsTable.querySelectorAll('.qf-type').forEach((select) => {
-      select.addEventListener('change', () => chosenTypes.set(select.dataset.key, select.value));
+      select.addEventListener('change', () => {
+        chosenTypes.set(select.dataset.key, select.value);
+        // a pattern parses one type only, so the format of the previous type is dropped
+        chosenFormats.delete(select.dataset.key);
+        renderFields();
+      });
+    });
+    fieldsTable.querySelectorAll('.qf-format').forEach((select) => {
+      select.addEventListener('change', () => {
+        chosenFormats.set(select.dataset.key, select.value);
+        renderFields();
+      });
     });
     const fresh = columns.filter((column) => !column.exists).length;
     const empties = columns.filter((column) => column.emptyCount > 0).length;
@@ -1612,6 +1803,10 @@ function openQuickFields(target) {
   });
   prevButton.addEventListener('click', () => showPage(page - 1));
   nextButton.addEventListener('click', () => showPage(page + 1));
+  bulkSelect.addEventListener('change', () => {
+    bulkApply.disabled = !bulkSelect.value;
+  });
+  bulkApply.addEventListener('click', applyBulkFormat);
 
   root.querySelector('#qfCancel').addEventListener('click', modal.close);
   createButton.addEventListener('click', async () => {
@@ -1625,6 +1820,9 @@ function openQuickFields(target) {
         header: column.header,
         required: quickFieldRequired(column, mode()),
         valueTypeId: chosenTypes.get(column.header.toLowerCase()) || analysis.defaultValueTypeId,
+        format: chosenFormats.get(column.header.toLowerCase())
+          || (formatGroup(chosenTypes.get(column.header.toLowerCase()) || analysis.defaultValueTypeId)
+            || {}).defaultSpec || null,
       }));
     if (!fields.length) {
       ui.toast(t('products.toast.quickFieldsNothing', analysis.columns.length), 'warn');
@@ -1678,6 +1876,9 @@ function openProductFieldEditor(product, field) {
           <option value="true" ${field.required ? 'selected' : ''}>${ui.escapeHtml(t('common.required'))}</option>
         </select>
         ${requiredLocked ? `<div class="hint">${ui.escapeHtml(requiredHint)}</div>` : ''}
+      </div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.format'))}</label>
+        <div class="hint" id="pfFormat">${ui.escapeHtml(fieldFormatLabel(field))}</div>
       </div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
         <input id="pfOrder" type="number" min="1" value="${field.sortOrder}"></div>
@@ -2267,6 +2468,7 @@ async function init() {
   try {
     state.options = await api.get('/api/meta/options');
     state.metaSets = await api.get('/api/meta/sets');
+    state.fieldFormats = await api.get('/api/meta/field-formats');
   } catch (error) {
     ui.showError(error);
   }
@@ -2285,6 +2487,7 @@ async function init() {
     onReorder: (fieldIds) => reorderBaseFields(fieldIds),
     onLockedAction: () => ui.toast(t('products.lock.actionHint'), 'error'),
   setName: metaSetName,
+  formatLabel: fieldFormatLabel,
   });
   baseTable.setOptions(state.options);
 

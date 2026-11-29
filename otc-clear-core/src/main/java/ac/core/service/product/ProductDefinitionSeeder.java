@@ -16,6 +16,7 @@ import ac.core.service.meta.MetaSetType;
 import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.BaseProductCode;
 import ac.domain.product.ColumnNames;
+import ac.domain.product.FieldFormats;
 import ac.domain.product.ProductSchema;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -349,6 +350,33 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
                 log.info("Restored required meta value {} for tenant {}", item.label(), tenantId);
             }
         }
+        ensureValueFormats(tenantId);
+    }
+
+    /**
+     * Restores the predefined value formats ({@link RequiredMeta#VALUE_FORMATS}) in the read-only
+     * format set, so a restored backup or a trimmed database always ends up with the formats the
+     * parsers of {@code FieldFormats} understand.
+     *
+     * <p>The order is rewritten on every start: the list is a property of the code, and the first
+     * format of a value type is the one its fields are read with, so the default has to lead.
+     */
+    private void ensureValueFormats(String tenantId) {
+        int order = 0;
+        for (RequiredMeta.FormatDef format : RequiredMeta.VALUE_FORMATS) {
+            order++;
+            var existing = metaRepository.item(tenantId, RequiredMeta.VALUE_FORMAT_SET_ID, format.id());
+            if (existing.isEmpty()) {
+                metaRepository.insertItem(tenantId, new MetaRepository.MetaItemRow(
+                        RequiredMeta.VALUE_FORMAT_SET_ID, format.id(), format.label(), null, null, order, true,
+                        format.remark(), format.spec(), null, null), time.nowUtc());
+                continue;
+            }
+            if (existing.get().sortOrder() != order) {
+                metaRepository.updateItemOrder(tenantId, RequiredMeta.VALUE_FORMAT_SET_ID, format.id(), order,
+                        time.nowUtc());
+            }
+        }
     }
 
     /**
@@ -481,10 +509,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
 
     /** Writes one seed field of a base product at the given position. */
     private BaseFieldRow writeSingleField(String tenantId, String baseProductId, SeedField field, int order) {
+        String valueTypeId = seedValueTypeId(field.valueTypeCode());
         BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(), field.header(),
-                field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                field.header(), field.aliases(), valueTypeId,
                 seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()),
-                field.required(), true, field.keyFlag(), order, null, "", "", null);
+                field.required(), true, field.keyFlag(), order, null, seedFormat(valueTypeId), "", null);
         baseRepository.insertField(row);
         return row;
     }
@@ -549,10 +578,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         List<BaseFieldRow> inserted = new ArrayList<>();
         for (SeedField field : SYSTEM_MANAGED_FIELDS) {
             order++;
+            String valueTypeId = seedValueTypeId(field.valueTypeCode());
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(), field.header(),
-                    field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    field.header(), field.aliases(), valueTypeId,
                     seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()),
-                    field.required(), true, field.keyFlag(), order, null, "", "", null);
+                    field.required(), true, field.keyFlag(), order, null, seedFormat(valueTypeId), "", null);
             baseRepository.insertField(row);
             inserted.add(row);
         }
@@ -698,10 +728,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         int order = 0;
         for (SeedField field : fields) {
             order++;
+            String valueTypeId = seedValueTypeId(field.valueTypeCode());
             baseRepository.insertField(new BaseFieldRow(Ids.newId(), tenantId, baseProductId, field.key(),
-                    field.header(), field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    field.header(), field.header(), field.aliases(), valueTypeId,
                     seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()), field.required(), true,
-                    field.keyFlag(), order, null, "", "", null));
+                    field.keyFlag(), order, null, seedFormat(valueTypeId), "", null));
         }
         log.debug("Wrote {} fields for base product {}", order, baseProductId);
     }
@@ -814,6 +845,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         };
     }
 
+    /** Format a seeded field starts with: the default of its value type, none for text. */
+    private static String seedFormat(String valueTypeId) {
+        return RequiredMeta.valueTypeKind(valueTypeId).map(FieldFormats::defaultSpec).orElse("");
+    }
+
     private String requireGroupId(String tenantId, String name) {
         return groupId(tenantId, name)
                 .orElseThrow(() -> new IllegalStateException("Product group " + name + " is missing"));
@@ -894,10 +930,11 @@ public class ProductDefinitionSeeder implements ApplicationRunner {
         int order = 0;
         for (SeedField field : fields) {
             order++;
+            String valueTypeId = seedValueTypeId(field.valueTypeCode());
             baseRepository.insertField(new BaseFieldRow(Ids.newId(), tenantId, row.id(), field.key(),
-                    field.header(), field.header(), field.aliases(), seedValueTypeId(field.valueTypeCode()),
+                    field.header(), field.header(), field.aliases(), valueTypeId,
                     seedRoleId(field.roleCode()), tagIds(tenantId, field.tags()), field.required(), true,
-                    field.keyFlag(), order, null, "", "", null));
+                    field.keyFlag(), order, null, seedFormat(valueTypeId), "", null));
         }
         ProductSchema schema = schemaMapper.toBaseSchema(row,
                 baseRepository.listFields(tenantId, row.id()), metaLookup.load(tenantId));

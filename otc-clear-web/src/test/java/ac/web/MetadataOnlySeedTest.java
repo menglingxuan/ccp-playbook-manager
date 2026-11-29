@@ -44,7 +44,7 @@ class MetadataOnlySeedTest {
             types.add(entry.get("set").get("type").asString());
         }
         assertThat(names).containsExactlyInAnyOrder("$FIELD_VALUE_TYPE", "$FIELD_ROLE_TYPE",
-                "_FIELD_VALUE_TYPE", "_BASE_PRODUCT_GROUP");
+                "_FIELD_VALUE_TYPE", "_BASE_PRODUCT_GROUP", "$FIELD_VALUE_FORMAT");
         assertThat(types).containsExactlyInAnyOrder("SYSTEM", "VALUE");
         // the sample dictionaries of the starter catalogue are not created
         assertThat(names).doesNotContain("FIELD_TAG", "CONV_METHOD");
@@ -59,6 +59,8 @@ class MetadataOnlySeedTest {
             switch (name) {
                 case "$FIELD_VALUE_TYPE" -> assertThat(items).as(name).isEqualTo(7);
                 case "$FIELD_ROLE_TYPE" -> assertThat(items).as(name).isEqualTo(2);
+                // the value formats are metadata: the fields that may use them are missing
+                case "$FIELD_VALUE_FORMAT" -> assertThat(items).as(name).isEqualTo(25);
                 default -> assertThat(items).as(name).isZero();
             }
         }

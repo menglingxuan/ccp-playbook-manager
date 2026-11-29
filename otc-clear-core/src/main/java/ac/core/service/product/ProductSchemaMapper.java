@@ -4,6 +4,7 @@ import ac.core.persistence.BaseProductRepository;
 import ac.core.persistence.ProductRepository;
 import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.FieldDef;
+import ac.domain.product.FieldFormats;
 import ac.domain.product.FieldRole;
 import ac.domain.product.ProductSchema;
 import java.util.ArrayList;
@@ -53,7 +54,7 @@ public class ProductSchemaMapper {
         List<String> tagLabels = tagIds == null ? List.of()
                 : tagIds.stream().map(lookup::tagLabel).toList();
         return new FieldDef(key, sortOrder, header, aliases, spec.fieldType(), role, required, businessKey,
-                keyFlag, formatHint == null ? "" : formatHint, clonePattern == null ? "" : clonePattern, 1,
-                tagLabels, spec.enumValues());
+                keyFlag, FieldFormats.effective(spec.fieldType(), formatHint),
+                clonePattern == null ? "" : clonePattern, 1, tagLabels, spec.enumValues());
     }
 }

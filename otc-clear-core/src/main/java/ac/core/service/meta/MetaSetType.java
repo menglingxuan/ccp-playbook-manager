@@ -7,15 +7,20 @@ import java.util.Locale;
  *
  * <p>{@link #VALUE} sets hold plain values (an item's content is the value text), {@link #FORMULA}
  * sets hold formula templates used to fill a field in bulk, {@link #TAG} sets hold predefined tags
- * offered when a batch is edited and {@link #VALIDATION} sets hold field value validation rules.
- * {@link #SYSTEM} sets (the value types and the field roles) are maintained by the application:
- * they cannot be created, edited or deleted, hold no nickname and never reference another set.
+ * offered when a batch is edited, {@link #VALIDATION} sets hold field value validation rules and
+ * {@link #FORMAT} sets hold the value formats a field may declare (the item content is the
+ * {@code TYPE|pattern} spec parsed by {@code FieldFormats}); the format dictionary is fixed in code,
+ * so no set of that kind can be created by the user.
+ * {@link #SYSTEM} sets (the value types, the field roles and the value formats) are maintained by the
+ * application: they cannot be created, edited or deleted, hold no nickname and never reference
+ * another set.
  */
 public enum MetaSetType {
     VALUE,
     FORMULA,
     TAG,
     VALIDATION,
+    FORMAT,
     SYSTEM;
 
     /** Tells whether the type belongs to the dictionaries the application maintains itself. */

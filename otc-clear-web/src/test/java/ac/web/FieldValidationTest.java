@@ -81,7 +81,8 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(batchResult.get("rowsChecked").asInt()).isEqualTo(2);
         assertThat(batchResult.get("rowsFailed").asInt()).isEqualTo(1);
         JsonNode failure = batchResult.get("failures").get(0);
-        assertThat(failure.get("testCaseId").asString()).isEqualTo("TC-2");
+        // the derived test case id identifies the failing row; the file column is only a field
+        assertThat(failure.get("testCaseId").asString()).startsWith("TC-").hasSize(15);
         assertThat(failure.get("failures").get(0).get("fieldKey").asString()).isEqualTo("tradeId");
         assertThat(failure.get("failures").get(0).get("failedRules").get(0).asString())
                 .isEqualTo(tradeRule);

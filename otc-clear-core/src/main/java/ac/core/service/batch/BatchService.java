@@ -86,8 +86,18 @@ public class BatchService {
     }
 
     public PageResult<CaseSummary> cases(String tenantId, String batchId, CaseFilter filter) {
+        return cases(tenantId, batchId, filter, List.of());
+    }
+
+    /**
+     * Cases of one batch plus the values of the columns the case table asked for.
+     *
+     * @param columns column tokens in display order, see {@link CaseService#search}
+     */
+    public PageResult<CaseSummary> cases(String tenantId, String batchId, CaseFilter filter,
+            List<String> columns) {
         require(tenantId, batchId);
-        return caseService.search(tenantId, filter);
+        return caseService.search(tenantId, filter, columns);
     }
 
     /**

@@ -37,6 +37,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/batches")
 public class BatchController {
 
+    /** Two single value columns plus the four preview fields of the case table. */
+    private static final int MAX_TABLE_COLUMNS = 6;
+
     private final BatchService batchService;
     private final CaseService caseService;
     private final BatchCompareService compareService;
@@ -217,12 +220,14 @@ public class BatchController {
             @RequestParam(required = false, name = "q") String query,
             @RequestParam(required = false) Boolean hasFormula,
             @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String columns,
             @RequestParam(required = false, defaultValue = "true") boolean withSummary,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         String tenantId = tenantProvider.tenantId();
-        var result = batchService.cases(tenantId, id, new CaseFilter(id, query, hasFormula, sort, pageQuery));
+        var result = batchService.cases(tenantId, id, new CaseFilter(id, query, hasFormula, sort, pageQuery),
+                columnTokens(columns));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("items", result.items());
         body.put("page", result.page());
@@ -256,6 +261,24 @@ public class BatchController {
             return Boolean.valueOf(text.trim());
         }
         return null;
+    }
+
+    /**
+     * Column tokens of the configurable case table, comma separated and capped.
+     *
+     * <p>The table shows two single columns plus up to four preview fields, so six tokens are the
+     * whole surface; a longer list is truncated rather than rejected.
+     */
+    private static List<String> columnTokens(String columns) {
+        if (columns == null || columns.isBlank()) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(columns.split(","))
+                .map(String::trim)
+                .filter(token -> !token.isEmpty())
+                .distinct()
+                .limit(MAX_TABLE_COLUMNS)
+                .toList();
     }
 
     private static List<String> stringList(Object value) {

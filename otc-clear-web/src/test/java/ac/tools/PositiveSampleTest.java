@@ -373,7 +373,7 @@ class PositiveSampleTest {
 
     private static FieldDef fieldOf(PositiveSampleGenerator.Column spec, String where) {
         return FieldDef.of("f" + where.hashCode(), 1, spec.header(), List.of(), spec.type(),
-                FieldRole.BUSINESS, true, false, null, null, 1);
+                FieldRole.BUSINESS, true, false, spec.formatSpec(), null, 1);
     }
 
     private static List<String> sheetNames() throws IOException {

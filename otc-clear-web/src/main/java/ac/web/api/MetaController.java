@@ -46,6 +46,12 @@ public class MetaController {
         return meta.options(tenantProvider.tenantId());
     }
 
+    /** Value formats offered for each normalized value type, grouped by value type id. */
+    @GetMapping("/field-formats")
+    public List<MetaService.FormatGroup> fieldFormats() {
+        return meta.valueFormats(tenantProvider.tenantId());
+    }
+
     /**
      * Predefined tags gathered from every {@code TAG} set, used as batch tag suggestions.
      *

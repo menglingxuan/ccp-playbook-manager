@@ -28,17 +28,20 @@ class FieldCodecTest {
     }
 
     @Test
-    void parsesDatesInSeveralFormats() {
+    void parsesDatesInTheDefaultFormatOnly() {
         assertThat(FieldCodec.parse(field(FieldType.DATE), "2026-11-03")).isEqualTo(LocalDate.of(2026, 11, 3));
-        assertThat(FieldCodec.parse(field(FieldType.DATE), "03/11/2026")).isEqualTo(LocalDate.of(2026, 11, 3));
-        assertThat(FieldCodec.parse(field(FieldType.DATE), "20261103")).isEqualTo(LocalDate.of(2026, 11, 3));
+        // another spelling needs its own format, which is what the field dialog offers
+        assertThatThrownBy(() -> FieldCodec.parse(field(FieldType.DATE), "03/11/2026"))
+                .isInstanceOf(FieldFormatException.class);
+        assertThatThrownBy(() -> FieldCodec.parse(field(FieldType.DATE), "20261103"))
+                .isInstanceOf(FieldFormatException.class);
     }
 
     @Test
     void rejectsInvalidValues() {
         assertThatThrownBy(() -> FieldCodec.parse(field(FieldType.DECIMAL), "abc"))
                 .isInstanceOf(FieldFormatException.class)
-                .hasMessageContaining("not a number");
+                .hasMessageContaining("does not match the format");
         assertThatThrownBy(() -> FieldCodec.parse(field(FieldType.INTEGER), "1.5"))
                 .isInstanceOf(FieldFormatException.class);
         assertThatThrownBy(() -> FieldCodec.parse(field(FieldType.DATE), "31/31/2026"))
@@ -54,9 +57,17 @@ class FieldCodecTest {
     }
 
     @Test
-    void booleanAcceptsCommonSpellings() {
+    void booleanAcceptsTheDefaultSpellings() {
+        // the default of a boolean field accepts the common spellings, including the Y / N flags
+        assertThat(FieldCodec.parse(field(FieldType.BOOLEAN), "TRUE")).isEqualTo(Boolean.TRUE);
+        assertThat(FieldCodec.parse(field(FieldType.BOOLEAN), "false")).isEqualTo(Boolean.FALSE);
         assertThat(FieldCodec.parse(field(FieldType.BOOLEAN), "Y")).isEqualTo(Boolean.TRUE);
         assertThat(FieldCodec.parse(field(FieldType.BOOLEAN), "no")).isEqualTo(Boolean.FALSE);
+        assertThat(FieldCodec.parse(field(FieldType.BOOLEAN), "1")).isEqualTo(Boolean.TRUE);
+        // a narrow format rejects what it does not list
+        FieldDef strict = FieldDef.of("flag", 1, "Flag", java.util.List.of(), FieldType.BOOLEAN,
+                FieldRole.BUSINESS, false, true, "BOOLEAN|true;false", "", 1);
+        assertThatThrownBy(() -> FieldCodec.parse(strict, "Y")).isInstanceOf(FieldFormatException.class);
     }
 
     @Test

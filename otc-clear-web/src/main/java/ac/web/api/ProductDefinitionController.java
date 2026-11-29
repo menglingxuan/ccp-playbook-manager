@@ -439,7 +439,7 @@ public class ProductDefinitionController {
                     continue;
                 }
                 mapped.add(new ProductDefinitionService.QuickField(item.header(), item.required(),
-                        item.valueTypeId()));
+                        item.valueTypeId(), item.format()));
             }
             return mapped;
         }
@@ -451,8 +451,9 @@ public class ProductDefinitionController {
      * @param header      column name
      * @param required    required flag chosen in the dialog
      * @param valueTypeId value type chosen in the dialog, {@code null} keeps text
+     * @param format      value format spec chosen in the dialog, {@code null} keeps automatic recognition
      */
-    public record QuickFieldItem(String header, boolean required, String valueTypeId) {
+    public record QuickFieldItem(String header, boolean required, String valueTypeId, String format) {
     }
 
     public record HeaderImportRequest(List<String> headers) {
@@ -514,14 +515,15 @@ public class ProductDefinitionController {
      * @param aliases     alternative headers, only for a field the product defines itself
      * @param valueTypeId value type id, only for a field the product defines itself
      * @param roleId      role type id, only for a field the product defines itself
+     * @param format      value format spec, only for a field the product defines itself
      */
     public record ProductFieldUpdateRequest(boolean required, int sortOrder, List<String> tags,
             String remark, String validationExpr, String fieldKey, String header, List<String> aliases,
-            String valueTypeId, String roleId) {
+            String valueTypeId, String roleId, String format) {
 
         ProductFieldUpdate toUpdate() {
             return new ProductFieldUpdate(required, sortOrder, tags, remark, validationExpr, fieldKey,
-                    header, aliases, valueTypeId, roleId);
+                    header, aliases, valueTypeId, roleId, format);
         }
     }
 

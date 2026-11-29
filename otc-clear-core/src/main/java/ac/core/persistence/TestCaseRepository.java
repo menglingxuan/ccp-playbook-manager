@@ -414,7 +414,6 @@ public class TestCaseRepository {
         // the natural row order stays ascending unless a direction is asked for
         String direction = ascending || (!descending && "row".equals(field)) ? " ASC" : " DESC";
         String order = switch (field) {
-            case "testcase" -> "c.test_case_id";
             case "key" -> "c.key_value";
             case "formulas" -> "c.formula_count";
             case "updated" -> "c.updated_at";

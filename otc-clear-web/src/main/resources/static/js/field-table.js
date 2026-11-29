@@ -28,6 +28,7 @@ export function createFieldTable(config) {
     onReorder,
     onLockedAction,
     setName = () => '',
+    formatLabel = () => '',
   } = config;
 
   const node = (role) => root.querySelector(`[data-ft="${role}"]`);
@@ -178,6 +179,7 @@ export function createFieldTable(config) {
     defs.push(
       { key: 'header', label: t('products.column.header') },
       { key: 'valueType', label: t('products.column.valueType') },
+      { key: null, label: t('products.column.format') },
       { key: 'role', label: t('products.column.role') },
       { key: null, label: t('products.column.tags') },
       { key: 'required', label: t('products.column.required') },
@@ -348,6 +350,7 @@ export function createFieldTable(config) {
           ${baseOrderCell}
           <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}</td>
           <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeId))}</span></td>
+          <td><span class="chip muted">${ui.escapeHtml(formatLabel(field))}</span></td>
           <td><span class="chip ${roleTone(field.roleId)}">${
           ui.escapeHtml(label('FIELD_ROLE', field.roleId))}</span></td>
           <td>${tagChips(field.tags)}</td>

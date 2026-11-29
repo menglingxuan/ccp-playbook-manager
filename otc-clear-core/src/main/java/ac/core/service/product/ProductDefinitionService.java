@@ -27,6 +27,8 @@ import ac.core.service.product.ProductViews.ProductSummary;
 import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.BaseProductCode;
 import ac.domain.product.ColumnNames;
+import ac.domain.product.FieldFormats;
+import ac.domain.product.FieldType;
 import ac.domain.product.ProductSchema;
 import ac.domain.table.CsvTableReader;
 import ac.domain.table.RawTable;
@@ -45,6 +47,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -82,8 +85,10 @@ public class ProductDefinitionService {
      * @param header      column name, which also becomes the display name
      * @param required    whether the field starts out required
      * @param valueTypeId value type chosen in the dialog, {@code null} or blank means text
+     * @param format      value format spec ({@code TYPE|pattern}), {@code null} or blank means the
+     *                    automatic recognition of every supported spelling
      */
-    public record QuickField(String header, boolean required, String valueTypeId) {
+    public record QuickField(String header, boolean required, String valueTypeId, String format) {
     }
 
     private final BaseProductRepository baseRepository;
@@ -299,9 +304,11 @@ public class ProductDefinitionService {
             order++;
             String fieldKey = suggestFieldKey(header, null,
                     candidate -> baseRepository.fieldKeyExists(baseProductId, candidate));
+            String valueTypeId = requireValueType(lookup, field);
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, fieldKey, header,
-                    header, List.of(), requireValueType(lookup, field), RequiredMeta.BUSINESS_ID, List.of(),
-                    field.required(), true, false, order, null, "", "", null);
+                    header, List.of(), valueTypeId, RequiredMeta.BUSINESS_ID, List.of(),
+                    field.required(), true, false, order, null,
+                    requireFormat(lookup, valueTypeId, field.format(), ""), "", null);
             baseRepository.insertField(row);
             created.add(fieldKey);
         }
@@ -318,7 +325,7 @@ public class ProductDefinitionService {
         }
         List<QuickField> fields = new ArrayList<>(headers.size());
         for (String header : headers) {
-            fields.add(new QuickField(header, true, null));
+            fields.add(new QuickField(header, true, null, null));
         }
         return fields;
     }
@@ -418,7 +425,8 @@ public class ProductDefinitionService {
         String normalizedExpr = requireValidationExpr(tenantId, request.validationExpr());
         BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, spec.fieldKey(),
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
-                spec.tags(), request.required(), true, false, order, request.remark(), "", "",
+                spec.tags(), request.required(), true, false, order, request.remark(),
+                requireFormat(lookup, spec.valueTypeId(), request.format(), ""), "",
                 normalizedExpr);
         baseRepository.insertField(row);
         refreshBaseHash(tenantId, baseProductId);
@@ -445,7 +453,8 @@ public class ProductDefinitionService {
         BaseFieldRow updated = new BaseFieldRow(existing.id(), tenantId, baseProductId, spec.fieldKey(),
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), existing.businessKey(), existing.keyFlag(), order,
-                request.remark(), existing.formatHint(), existing.clonePattern(), normalizedExpr);
+                request.remark(), requireFormat(lookup, spec.valueTypeId(), request.format(),
+                        existing.formatHint()), existing.clonePattern(), normalizedExpr);
         baseRepository.updateField(updated, time.nowUtc());
         propagateBaseField(tenantId, updated, existing.validationExpr());
         refreshBaseHash(tenantId, baseProductId);
@@ -567,8 +576,8 @@ public class ProductDefinitionService {
         String normalizedExpr = requireValidationExpr(tenantId, request.validationExpr());
         ProductFieldRow row = new ProductFieldRow(Ids.newId(), tenantId, productId, null, spec.fieldKey(),
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
-                spec.tags(), request.required(), true, false, order, request.remark(), "", "",
-                normalizedExpr);
+                spec.tags(), request.required(), true, false, order, request.remark(),
+                requireFormat(lookup, spec.valueTypeId(), request.format(), ""), "", normalizedExpr);
         productRepository.insertField(row, time.nowUtc());
         renumberProductFields(tenantId, productId);
         refreshProductHash(tenantId, productId);
@@ -618,7 +627,8 @@ public class ProductDefinitionService {
                     candidate -> productRepository.fieldKeyExists(productId, candidate));
             productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, null,
                     fieldKey, header, header, List.of(), requireValueType(lookup, field),
-                    RequiredMeta.BUSINESS_ID, List.of(), field.required(), true, false, order, null, "", "",
+                    RequiredMeta.BUSINESS_ID, List.of(), field.required(), true, false, order, null,
+                    requireFormat(lookup, requireValueType(lookup, field), field.format(), ""), "",
                     null), now);
             created.add(fieldKey);
         }
@@ -711,8 +721,9 @@ public class ProductDefinitionService {
         ProductFieldRow updated = new ProductFieldRow(existing.id(), tenantId, productId,
                 existing.baseFieldId(), fieldKey, header, displayName, aliases, valueTypeId, roleId,
                 update.tags(), update.required(), existing.businessKey(),
-                existing.keyFlag(), order, update.remark(), existing.formatHint(), existing.clonePattern(),
-                validationExpr);
+                existing.keyFlag(), order, update.remark(),
+                requireFormat(lookup, valueTypeId, update.format(), existing.formatHint()),
+                existing.clonePattern(), validationExpr);
         productRepository.updateField(updated, time.nowUtc());
         renumberProductFields(tenantId, productId);
         refreshProductHash(tenantId, productId);
@@ -805,6 +816,41 @@ public class ProductDefinitionService {
 
     private record FieldSpec(String fieldKey, String header, List<String> aliases, String valueTypeId,
             String roleId, List<String> tags) {
+    }
+
+    /**
+     * Normalizes the value format of a field.
+     *
+     * <p>Every type that stores a normalized copy carries a format, so a request without one, or with
+     * a blank one, gets the default format of the type instead of falling back to guessing the
+     * spelling. A spec that does not fit the type is rejected; the spec already stored is kept when the
+     * request carries none and it still fits, and dropped when a value type change made it unusable.
+     *
+     * @param lookup      meta lookup of the tenant, for the value type of the field
+     * @param valueTypeId value type the field carries
+     * @param format      requested spec, {@code null} keeps {@code stored}
+     * @param stored      spec already on the field
+     * @return spec to store, empty only for a type without formats
+     */
+    private static String requireFormat(MetaLookup.Lookup lookup, String valueTypeId, String format,
+            String stored) {
+        FieldType type = lookup.valueType(valueTypeId).fieldType();
+        String requested = format == null ? (stored == null ? "" : stored.trim()) : format.trim();
+        if (!FieldFormats.supports(type)) {
+            return "";
+        }
+        if (requested.isEmpty()) {
+            return FieldFormats.defaultSpec(type);
+        }
+        Optional<String> problem = FieldFormats.problemOf(type, requested);
+        if (problem.isEmpty()) {
+            return requested;
+        }
+        if (format == null) {
+            // the value type was changed and the stored format no longer fits, so the default is used
+            return FieldFormats.defaultSpec(type);
+        }
+        throw ApiException.invalid(problem.get());
     }
 
     /**
@@ -1176,7 +1222,8 @@ public class ProductDefinitionService {
         return new BaseFieldView(field.id(), field.fieldKey(), field.header(), field.displayName(),
                 field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
                 lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
-                field.required(), field.sortOrder(), field.remark(), field.validationExpr());
+                field.required(), field.sortOrder(), field.remark(), field.validationExpr(),
+                field.formatHint());
     }
 
     private ProductFieldView toProductFieldView(ProductFieldRow field, BaseFieldRow baseField,
@@ -1187,7 +1234,7 @@ public class ProductDefinitionService {
                 field.displayName(), field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
                 lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
                 field.required(), baseField != null && baseField.required(), field.sortOrder(), baseSortOrder,
-                field.remark(), field.validationExpr());
+                field.remark(), field.validationExpr(), field.formatHint());
     }
 
     /** Raw meta items, exposed for the definition screens. */

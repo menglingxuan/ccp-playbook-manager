@@ -36,6 +36,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class CaseService {
 
     private static final int PREVIEW_FIELDS = 4;
+    /** Column token of the derived test case id inside the configurable case table. */
+    public static final String SYS_TEST_CASE_ID = "sys:testCaseId";
+    /** Prefix of a product field column token. */
+    public static final String FIELD_TOKEN = "f:";
     /** System columns that never take part in a bulk update. */
     private static final java.util.Set<String> BULK_READ_ONLY_FIELDS = java.util.Set.of("testCaseId",
             "originalRecordId", "businessRecordId", "sourceRow");
@@ -64,6 +68,16 @@ public class CaseService {
     }
 
     public PageResult<CaseSummary> search(String tenantId, CaseFilter filter) {
+        return search(tenantId, filter, List.of());
+    }
+
+    /**
+     * Same page of cases, plus the values of the columns the case table asked for.
+     *
+     * @param columns column tokens in display order: {@code sys:testCaseId} for the derived test
+     *                case id, {@code f:<fieldKey>} for a product field; unknown tokens are ignored
+     */
+    public PageResult<CaseSummary> search(String tenantId, CaseFilter filter, List<String> columns) {
         List<TestCaseRecord> records = repository.page(tenantId, filter);
         long total = repository.count(tenantId, filter);
         List<CaseSummary> items = new ArrayList<>(records.size());
@@ -71,7 +85,7 @@ public class CaseService {
         for (TestCaseRecord record : records) {
             ProductSchema schema = schemas.computeIfAbsent(record.productId(),
                     productId -> products.require(tenantId, productId));
-            items.add(toSummary(record, schema));
+            items.add(toSummary(record, schema, columns));
         }
         return new PageResult<>(items, filter.page().page(), filter.page().size(), total);
     }
@@ -117,18 +131,6 @@ public class CaseService {
         Map<String, String> formulas = codec.tradeFormulas(record.formulaJson());
         Map<String, String> managedFormulas = codec.managedFormulas(record.formulaJson());
 
-        List<VerticalView.VerticalRow> identity = new ArrayList<>();
-        identity.add(new VerticalView.VerticalRow("testCaseId", "Test Case Id", nullToEmpty(record.testCaseId()),
-                null, "TEXT", false));
-        identity.add(new VerticalView.VerticalRow("originalRecordId", "Original Record Id",
-                nullToEmpty(record.originalRecordId()), null, "TEXT", false));
-        identity.add(new VerticalView.VerticalRow("businessRecordId", "Business Record Id",
-                nullToEmpty(record.businessRecordId()), null, "TEXT", false));
-        identity.add(new VerticalView.VerticalRow("coreBusinessRecordId", "Core Business Record Id",
-                nullToEmpty(record.coreBusinessRecordId()), null, "TEXT", false));
-        identity.add(new VerticalView.VerticalRow("sourceRow", "Source Row",
-                record.sourceRow() == null ? "" : record.sourceRow().toString(), null, "INTEGER", false));
-
         List<VerticalView.VerticalRow> trade = new ArrayList<>();
         for (FieldDef field : schema.tradeFields()) {
             trade.add(new VerticalView.VerticalRow(field.key(), field.displayHeader(),
@@ -149,7 +151,6 @@ public class CaseService {
                 "TEXT", false)));
 
         List<VerticalView.VerticalSection> sections = new ArrayList<>();
-        sections.add(new VerticalView.VerticalSection("identity", "标识", identity));
         sections.add(new VerticalView.VerticalSection("trade", "交易字段", trade));
         if (!managedRows.isEmpty()) {
             sections.add(new VerticalView.VerticalSection("managed", "管理字段", managedRows));
@@ -206,7 +207,7 @@ public class CaseService {
             keyValue = keyValue(schema, texts);
         }
 
-        String searchText = buildSearchText(record.testCaseId(), keyValue, texts,
+        String searchText = buildSearchText(keyValue, texts,
                 toStringMap(json.toMapOrEmpty(record.extrasJson())));
         LocalDateTime now = time.nowUtc();
         int updated = repository.updateCase(tenantId, caseId, request.version(),
@@ -367,7 +368,7 @@ public class CaseService {
             String coreBusinessRecordId = RecordIdGenerator.coreBusinessId(schema, texts, hashFormulas(formulas),
                     properties.getIds().getHashLength());
             String keyValue = uniqueField == null ? null : keyValue(schema, texts);
-            String searchText = buildSearchText(record.testCaseId(), keyValue, texts,
+            String searchText = buildSearchText(keyValue, texts,
                     toStringMap(json.toMapOrEmpty(record.extrasJson())));
             int changed = repository.updateCase(tenantId, record.id(), null,
                     codec.dataJson(schema, data),
@@ -617,6 +618,10 @@ public class CaseService {
     }
 
     private CaseSummary toSummary(TestCaseRecord record, ProductSchema schema) {
+        return toSummary(record, schema, List.of());
+    }
+
+    private CaseSummary toSummary(TestCaseRecord record, ProductSchema schema, List<String> columns) {
         CellTexts texts = codec.texts(record);
         Map<String, String> formulas = codec.tradeFormulas(record.formulaJson());
         List<CaseSummary.PreviewField> preview = new ArrayList<>();
@@ -632,7 +637,50 @@ public class CaseService {
                 record.origin(),
                 record.rowNo(), record.testCaseId(), record.originalRecordId(), record.businessRecordId(),
                 record.coreBusinessRecordId(), record.keyValue(), record.formulaCount(), record.version(),
-                preview);
+                preview, cells(record, schema, texts, columns));
+    }
+
+    /**
+     * Values of the requested table columns, in the requested order.
+     *
+     * <p>Every value is the original text of the cell, so a column shows exactly what the file held.
+     * A managed field is read under its {@code managed_json} storage key. Unknown or duplicated tokens
+     * are skipped, which also keeps a malformed bookmark harmless.
+     */
+    private List<CaseSummary.Cell> cells(TestCaseRecord record, ProductSchema schema, CellTexts texts,
+            List<String> columns) {
+        if (columns == null || columns.isEmpty()) {
+            return List.of();
+        }
+        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        Map<String, String> managedFormulas = codec.managedFormulas(record.formulaJson());
+        Map<String, String> tradeFormulas = codec.tradeFormulas(record.formulaJson());
+        List<CaseSummary.Cell> cells = new ArrayList<>(columns.size());
+        for (String token : columns) {
+            if (token == null || token.isBlank() || cells.stream()
+                    .anyMatch(cell -> cell.key().equals(token.trim()))) {
+                continue;
+            }
+            String key = token.trim();
+            if (SYS_TEST_CASE_ID.equals(key)) {
+                cells.add(new CaseSummary.Cell(key, nullToEmpty(record.testCaseId()), false));
+                continue;
+            }
+            String fieldKey = key.startsWith(FIELD_TOKEN) ? key.substring(FIELD_TOKEN.length()) : "";
+            FieldDef field = schema.byKey().get(fieldKey);
+            if (field == null) {
+                continue;
+            }
+            if (field.role() == FieldRole.MANAGED) {
+                String storageKey = managedKeys.getOrDefault(field.key(), field.key());
+                cells.add(new CaseSummary.Cell(key, nullToEmpty(texts.managedValue(storageKey)),
+                        managedFormulas.containsKey(storageKey)));
+            } else {
+                cells.add(new CaseSummary.Cell(key, nullToEmpty(texts.trade(field.key())),
+                        tradeFormulas.containsKey(field.key())));
+            }
+        }
+        return cells;
     }
 
     /** Normalizes formula references only when the configured identity policy asks for it. */
@@ -640,10 +688,8 @@ public class CaseService {
         return properties.getIds().isNormalizeFormulaRefs() ? Formulas.normalized(formulas) : formulas;
     }
 
-    private String buildSearchText(String testCaseId, String keyValue, CellTexts texts,
-            Map<String, String> extras) {
+    private String buildSearchText(String keyValue, CellTexts texts, Map<String, String> extras) {
         StringBuilder sb = new StringBuilder();
-        append(sb, testCaseId);
         append(sb, keyValue);
         texts.data().values().forEach(value -> append(sb, value));
         texts.managed().values().forEach(value -> append(sb, value));

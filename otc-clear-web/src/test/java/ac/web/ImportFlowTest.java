@@ -70,7 +70,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         JsonNode caseItems = cases.json().get("items");
         assertThat(caseItems).hasSize(2);
         JsonNode firstCase = caseItems.get(0);
-        assertThat(firstCase.get("testCaseId").asString()).isEqualTo("TC-1");
+        assertThat(firstCase.get("testCaseId").asString()).startsWith("TC-").hasSize(15);
         assertThat(firstCase.get("keyValue").asString()).isEqualTo(tradeId);
         String caseId = firstCase.get("id").asString();
 
@@ -292,7 +292,8 @@ class ImportFlowTest extends AbstractIntegrationTest {
         JsonNode withoutManaged = importCase(csv, "opt3_" + suffix + ".csv", productCode,
                 Map.of("includeManagedColumns", false));
         assertThat(withoutManaged.get("managed").size()).isZero();
-        assertThat(withoutManaged.get("testCaseId").asString()).isEqualTo("OPT-" + suffix);
+        // dropping the managed columns does not change the derived test case id contract
+        assertThat(withoutManaged.get("testCaseId").asString()).startsWith("TC-").hasSize(15);
     }
 
     /** Imports the CSV with the given extra request flags and returns the first case detail. */

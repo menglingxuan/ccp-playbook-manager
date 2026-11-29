@@ -36,6 +36,14 @@
         <div class="panel-head">
           <h3 id="setTitle" th:text="#{meta.panel.placeholder.title}">请选择集合</h3>
           <div class="row-actions">
+            <button class="icon-btn hidden" id="btnFormatHelp" th:title="#{meta.btn.formatHelp}">
+              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.2"></circle>
+                <path d="M6.3 6.2a1.8 1.8 0 113 1.4c-.6.5-1.1.8-1.1 1.6"></path>
+                <path d="M8 11.4v.1"></path>
+              </svg>
+            </button>
             <button class="icon-btn" id="btnEditSet" disabled th:title="#{meta.btn.editSet}">
               <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
