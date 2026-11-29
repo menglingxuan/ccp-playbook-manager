@@ -54,6 +54,8 @@ public final class RequiredMeta {
     public static final String TIME_ID = "20000000-0000-4000-8000-000000000005";
     public static final String DATETIME_ID = "20000000-0000-4000-8000-000000000006";
     public static final String BOOLEAN_ID = "20000000-0000-4000-8000-000000000007";
+    /** Epoch timestamps: the text is a number of seconds or milliseconds since 1970-01-01T00:00:00Z. */
+    public static final String TIMESTAMP_ID = "20000000-0000-4000-8000-000000000008";
 
     public static final String BUSINESS_ID = "30000000-0000-4000-8000-000000000001";
     public static final String MANAGED_ID = "30000000-0000-4000-8000-000000000002";
@@ -72,6 +74,8 @@ public final class RequiredMeta {
                             "存 ISO 时间归一化副本，用于按时间排序与比较"),
                     new ItemDef(DATETIME_ID, "DATETIME", FieldType.DATETIME, null,
                             "存 ISO 日期时间归一化副本，用于排序与范围筛选"),
+                    new ItemDef(TIMESTAMP_ID, "TIMESTAMP", FieldType.TIMESTAMP, null,
+                            "纪元时间：文本是秒数或毫秒数，归一化副本换算成 UTC 日期时间，用于排序与范围筛选"),
                     new ItemDef(BOOLEAN_ID, "BOOLEAN", FieldType.BOOLEAN, null,
                             "存布尔归一化副本，统一 TRUE/FALSE 等写法"))),
             new SetDef(FIELD_ROLE_SET_ID, "$FIELD_ROLE_TYPE", "系统集合：字段在交易块中的角色，应用依赖，只读", List.of(

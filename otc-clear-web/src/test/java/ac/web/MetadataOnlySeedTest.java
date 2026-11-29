@@ -57,10 +57,10 @@ class MetadataOnlySeedTest {
             int items = api.get("/api/meta/sets/" + entry.get("set").get("id").asString() + "/items")
                     .json().size();
             switch (name) {
-                case "$FIELD_VALUE_TYPE" -> assertThat(items).as(name).isEqualTo(7);
+                case "$FIELD_VALUE_TYPE" -> assertThat(items).as(name).isEqualTo(8);
                 case "$FIELD_ROLE_TYPE" -> assertThat(items).as(name).isEqualTo(2);
                 // the value formats are metadata: the fields that may use them are missing
-                case "$FIELD_VALUE_FORMAT" -> assertThat(items).as(name).isEqualTo(25);
+                case "$FIELD_VALUE_FORMAT" -> assertThat(items).as(name).isEqualTo(48);
                 default -> assertThat(items).as(name).isZero();
             }
         }

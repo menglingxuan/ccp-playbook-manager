@@ -54,6 +54,7 @@ public abstract class AbstractIntegrationTest {
             Map.entry("DATE", RequiredMeta.DATE_ID),
             Map.entry("TIME", RequiredMeta.TIME_ID),
             Map.entry("DATETIME", RequiredMeta.DATETIME_ID),
+            Map.entry("TIMESTAMP", RequiredMeta.TIMESTAMP_ID),
             Map.entry("BOOLEAN", RequiredMeta.BOOLEAN_ID),
             Map.entry("BUSINESS", RequiredMeta.BUSINESS_ID),
             Map.entry("MANAGED", RequiredMeta.MANAGED_ID));

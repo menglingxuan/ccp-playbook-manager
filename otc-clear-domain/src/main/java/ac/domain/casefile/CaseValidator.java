@@ -86,7 +86,7 @@ public final class CaseValidator {
             case INTEGER -> value instanceof Long || value instanceof Integer;
             case DATE -> value instanceof LocalDate || value instanceof String;
             case TIME -> value instanceof LocalTime || value instanceof String;
-            case DATETIME -> value instanceof LocalDateTime || value instanceof String;
+            case DATETIME, TIMESTAMP -> value instanceof LocalDateTime || value instanceof String;
             case BOOLEAN -> value instanceof Boolean;
         };
     }

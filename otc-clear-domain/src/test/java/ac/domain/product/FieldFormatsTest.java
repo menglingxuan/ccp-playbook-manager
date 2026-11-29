@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -151,6 +153,98 @@ class FieldFormatsTest {
         // a declared precision stays a maximum
         assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.DECIMAL, "DECIMAL|#,##0.00"), "1.234"))
                 .isInstanceOf(FieldFormatException.class);
+    }
+
+    @Test
+    void parsesTheAdditionalClockSpellings() {
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HHmmss"), "093015"))
+                .isEqualTo(LocalTime.of(9, 30, 15));
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HH.mm.ss"), "09.30.15"))
+                .isEqualTo(LocalTime.of(9, 30, 15));
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.TIME, "TIME|HHmmss"), "09:30:15"))
+                .isInstanceOf(FieldFormatException.class);
+        // the sample values keep day and month apart, so the two slash orders cannot be confused
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|MM/dd/yyyy HH:mm:ss"),
+                "11/09/2026 20:34:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|dd/MM/yyyy HH:mm:ss"),
+                "09/11/2026 20:34:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|dd/MM/yyyy HH:mm:ss"),
+                "2026-11-09 20:34:00")).isInstanceOf(FieldFormatException.class);
+    }
+
+    @Test
+    void parsesTheWiderSetOfDateAndTimeSpellings() {
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|MMM d, yyyy"), "Nov 9, 2026"))
+                .isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|dd.MM.yyyy"), "09.11.2026"))
+                .isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|yyyy年M月d日"), "2026年11月9日"))
+                .isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.DATE, "DATE|dd.MM.yyyy"), "2026-11-09"))
+                .isInstanceOf(FieldFormatException.class);
+
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HH:mm"), "20:34"))
+                .isEqualTo(LocalTime.of(20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HHmm"), "2034"))
+                .isEqualTo(LocalTime.of(20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|hh:mm:ss a"), "08:34:00 PM"))
+                .isEqualTo(LocalTime.of(20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HH时mm分ss秒"), "20时34分00秒"))
+                .isEqualTo(LocalTime.of(20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HH:mm:ss.SSSSSS"), "20:34:00.123456"))
+                .isEqualTo(LocalTime.of(20, 34, 0, 123_456_000));
+
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy-MM-dd HH:mm"),
+                "2026-11-09 20:34")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy/MM/dd HH:mm:ss"),
+                "2026/11/09 20:34:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|dd.MM.yyyy HH:mm:ss"),
+                "09.11.2026 20:34:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy年M月d日 HH:mm:ss"),
+                "2026年11月9日 20:34:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyyMMddHHmmss"),
+                "20261109203400")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|MM/dd/yyyy h:mm a"),
+                "11/09/2026 8:34 PM")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+
+        // both ISO variants with an offset keep their fraction and land in UTC
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy-MM-dd'T'HH:mm:ss.SSSZ"),
+                "2026-11-09T20:34:00.970+0800"))
+                .isEqualTo(LocalDateTime.of(2026, 11, 9, 12, 34, 0, 970_000_000));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy-MM-dd'T'HH:mm:ssXXX"),
+                "2026-11-09T20:34:00+08:00")).isEqualTo(LocalDateTime.of(2026, 11, 9, 12, 34));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyyy-MM-dd'T'HH:mm:ssXXX"),
+                "2026-11-09T20:34:00Z")).isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+    }
+
+    @Test
+    void aZoneOffsetIsNormalizedToUtc() {
+        FieldDef offset = field(FieldType.DATETIME, "DATETIME|yyyy-MM-dd'T'HH:mm:ssZ");
+        assertThat(FieldFormats.parse(offset, "2026-11-09T20:34:00+0800"))
+                .isEqualTo(LocalDateTime.of(2026, 11, 9, 12, 34));
+        assertThat(FieldFormats.parse(offset, "2026-11-09T20:34:00+0000"))
+                .isEqualTo(LocalDateTime.of(2026, 11, 9, 20, 34));
+        // the offset is part of the pattern, so a text without it does not fit
+        assertThatThrownBy(() -> FieldFormats.parse(offset, "2026-11-09T20:34:00"))
+                .isInstanceOf(FieldFormatException.class);
+        assertThat(FieldFormats.problemOf(FieldType.DATETIME, "DATETIME|yyyy-MM-dd'T'HH:mm:ssZ")).isEmpty();
+    }
+
+    @Test
+    void epochTimestampsAreSecondsOrMilliseconds() {
+        assertThat(FieldFormats.defaultSpec(FieldType.TIMESTAMP)).isEqualTo("TIMESTAMP|s");
+        long seconds = 1_794_268_440L;
+        assertThat(FieldFormats.parse(field(FieldType.TIMESTAMP, "TIMESTAMP|s"), String.valueOf(seconds)))
+                .isEqualTo(LocalDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneOffset.UTC));
+        assertThat(FieldFormats.parse(field(FieldType.TIMESTAMP, "TIMESTAMP|ms"),
+                String.valueOf(seconds * 1000)))
+                .isEqualTo(LocalDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneOffset.UTC));
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.TIMESTAMP, "TIMESTAMP|s"), "17.5"))
+                .isInstanceOf(FieldFormatException.class);
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.TIMESTAMP, "TIMESTAMP|ms"), "soon"))
+                .isInstanceOf(FieldFormatException.class);
+        assertThat(FieldFormats.problemOf(FieldType.TIMESTAMP, "TIMESTAMP|h")).isPresent();
+        assertThat(FieldFormats.problemOf(FieldType.TIMESTAMP, "TIMESTAMP|ms")).isEmpty();
     }
 
     @Test

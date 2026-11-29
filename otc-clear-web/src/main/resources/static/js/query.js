@@ -25,7 +25,8 @@ export const QUERY_HELP = [
   ['decimal:', '按小数比较（忽略千分位），如 decimal:>1000.5、decimal:=0.0325'],
   ['date: / time: / datetime:', '按 ISO 比较，可只写到需要的精度：date:2026-11（该月）、'
     + 'date:>=2026-01-01、time:>=12:00、datetime:>=2026-11-09 22:00'],
-  ['timestamp:', '按时间戳比较：秒 / 毫秒数字或 ISO 文本，如 timestamp:>2026-11-09T22:00'],
+  ['timestamp:', '按纪元数字比较：秒数或毫秒数（13 位起按毫秒），如 timestamp:>1794256440、' +
+    'timestamp:>=1794256440000；不接受日期文本'],
   ['not: / !', '对后面的条件取反，如 not:contains:test、!decimal:>0'],
   ['"..."', '含空格的取值用双引号包起来，如 contains:"new trade"'],
   ['空格', '多个条件并列即「同时满足」'],
@@ -116,8 +117,8 @@ function splitSymbol(text) {
 
 const pad2 = (text) => String(text).padStart(2, '0');
 
-/** Text that may be read as a date time; anything else must not be parsed loosely. */
-const ISO_LIKE = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** A timestamp literal is an epoch number: the TIMESTAMP value type offers seconds or milliseconds. */
+const EPOCH_TEXT = /^-?\d+$/;
 
 /**
  * Canonical form of a typed value: numbers for {@code decimal} and {@code timestamp}, an ISO string
@@ -139,15 +140,13 @@ function typedKey(kind, text) {
     return Number.isFinite(value) ? value : Number.NaN;
   }
   if (kind === 'timestamp') {
-    if (/^\d{10}(\d{3})?$/.test(raw)) {
-      return raw.length === 13 ? Number(raw) : Number(raw) * 1000;
-    }
-    if (!ISO_LIKE.test(raw)) {
-      // Date.parse is far too forgiving: "ACC-10001" would otherwise look like a date
+    // the value type spells an epoch, never a date: seconds, or milliseconds from 13 digits on, so
+    // both sides of the comparison end up in milliseconds
+    if (!EPOCH_TEXT.test(raw)) {
       return Number.NaN;
     }
-    const parsed = Date.parse(raw.replace(' ', 'T'));
-    return Number.isFinite(parsed) ? parsed : Number.NaN;
+    const digits = raw.startsWith('-') ? raw.length - 1 : raw.length;
+    return digits >= 13 ? Number(raw) : Number(raw) * 1000;
   }
   if (kind === 'time') {
     const time = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);

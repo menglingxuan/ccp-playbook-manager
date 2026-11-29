@@ -98,7 +98,7 @@
 `10000000-0000-4000-8000-000000000003`）中已启用的取值，未知 ID 返回 400。
 
 `format` 是可选的**值格式** `TYPE|pattern`（取自 `GET /api/meta/field-formats`），只有归一化类型
-（`INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `BOOLEAN`）可用：类型不匹配、或模式无法编译时返回 400；
+（`INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `TIMESTAMP` / `BOOLEAN`）可用：类型不匹配、或模式无法编译时返回 400；
 省略或空串时服务端补该类型的**默认格式**（例如 `DATE|yyyy-MM-dd`、`DECIMAL|#,##0.*`），`TEXT` 与枚举类型存储为空串。
 没有「自动识别」：导入时只按该格式解析，不匹配即 `TYPE_MISMATCH`。PATCH 时 `format` 为 `null` 表示保持原值；
 若改值类型导致已存格式不再适用，服务端改用新类型的默认格式。
@@ -130,10 +130,10 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `description` / `builtIn`（系统集合与内置集合为 `true`）/ `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION` / `FORMAT` / `SYSTEM`）/ `kind`（界面「内容类型」：系统集合一般仍返回 `VALUE`，值格式字典 `$FIELD_VALUE_FORMAT` 返回 `FORMAT`）/ `valueTypeLinked`（是否已通过「作为字段值类型」开关链接为字段值类型）/ `valueTypeUsage`（该值类型被多少条字段定义使用，界面据此锁定开关）；返回顺序固定为「系统集合 → 内置集合 → 自定义集合」，组内按 `sortOrder`、`name`；内置集合 `_FIELD_VALUE_TYPE`（`10000000-0000-4000-8000-000000000004`）与 `_BASE_PRODUCT_GROUP`（`…0005`）由种子创建、默认为空；系统集合 `$FIELD_VALUE_FORMAT`（`…0006`）由种子写入 25 个预置格式（每次启动按代码顺序重排，默认格式在最前），`content` 即 `TYPE|pattern`，成员只读；枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
+| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `description` / `builtIn`（系统集合与内置集合为 `true`）/ `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION` / `FORMAT` / `SYSTEM`）/ `kind`（界面「内容类型」：系统集合一般仍返回 `VALUE`，值格式字典 `$FIELD_VALUE_FORMAT` 返回 `FORMAT`）/ `valueTypeLinked`（是否已通过「作为字段值类型」开关链接为字段值类型）/ `valueTypeUsage`（该值类型被多少条字段定义使用，界面据此锁定开关）；返回顺序固定为「系统集合 → 内置集合 → 自定义集合」，组内按 `sortOrder`、`name`；内置集合 `_FIELD_VALUE_TYPE`（`10000000-0000-4000-8000-000000000004`）与 `_BASE_PRODUCT_GROUP`（`…0005`）由种子创建、默认为空；系统集合 `$FIELD_VALUE_FORMAT`（`…0006`）由种子写入 48 个预置格式（每次启动按代码顺序重排，默认格式在最前；`TIMESTAMP` 的成员内容为 `s` / `ms`），`content` 即 `TYPE|pattern`，成员只读；枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
 | GET | `/api/meta/tags` | 可作批次标签的文本：内置标签字典（`FIELD_TAG`）与所有 `TAG` 集合中已启用的取值，取**名称**（`V26__meta_item_name_is_value` 之后标签集合不再存 `content`），忽略集合名 |
-| GET | `/api/meta/options` | 字段编辑器使用的字典：`{valueTypes: {id, name, type, items:[…]}, roles: {…}, tags: [{id, label, …}]}`；`valueTypes.items` 是系统 `$FIELD_VALUE_TYPE` 与内置 `_FIELD_VALUE_TYPE` 的**并集**（系统 7 个在前，自定义值类型按 `TEXT` 解析），`roles` 是角色系统集合，`tags` 是标签取值数组 |
-| GET | `/api/meta/field-formats` | 字段值格式总集，按值类型分组：`[{type, label, defaultSpec, formats: [{label, spec, note}]}]`；`type` 是**值类型 id**（与字段的 `valueTypeId` 对应），`spec` 是可以直接写进字段 `format` 的 `TYPE|pattern`，`defaultSpec` 是该类型的默认格式（字段没带格式时服务端补它），`note` 是字典成员的备注（界面显示为「名称 (备注)」）；只返回归一化类型（`INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `BOOLEAN`），`TEXT` 与枚举类型不出现。字典只有系统集合 `$FIELD_VALUE_FORMAT`（只读、由代码生成），新增格式是代码改动 |
+| GET | `/api/meta/options` | 字段编辑器使用的字典：`{valueTypes: {id, name, type, items:[…]}, roles: {…}, tags: [{id, label, …}]}`；`valueTypes.items` 是系统 `$FIELD_VALUE_TYPE` 与内置 `_FIELD_VALUE_TYPE` 的**并集**（系统 8 个在前：`TEXT` / `INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `TIMESTAMP` / `BOOLEAN`，自定义值类型按 `TEXT` 解析），`roles` 是角色系统集合，`tags` 是标签取值数组 |
+| GET | `/api/meta/field-formats` | 字段值格式总集，按值类型分组：`[{type, label, defaultSpec, formats: [{label, spec, note}]}]`；`type` 是**值类型 id**（与字段的 `valueTypeId` 对应），`spec` 是可以直接写进字段 `format` 的 `TYPE|pattern`，`defaultSpec` 是该类型的默认格式（字段没带格式时服务端补它），`note` 是字典成员的备注（界面显示为「名称 (备注)」）；只返回归一化类型（`INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `TIMESTAMP` / `BOOLEAN`），`TEXT` 与枚举类型不出现。字典只有系统集合 `$FIELD_VALUE_FORMAT`（只读、由代码生成），新增格式是代码改动 |
 | GET | `/api/meta/rules` | 所有 `VALIDATION` 集合的启用规则（`id` / `label` / `content` / `ruleType` / `severity`），字段编辑器用作规则提示（插入的是 `id`） |
 | POST | `/api/meta/rules/test` | `{expression, text}` → `{valid, matched, message, problems}`；编译并求值字段表达式（`AND` / `OR` / `NOT` / 括号，叶子是规则 `id`） |
 | POST | `/api/meta/rules/match` | `{ruleType, expression, text}` → `{valid, matched, message}`；编译单条规则并与文本做全匹配，供规则编辑器即时测试。表达式长度上限 300 字符、样本文本上限 4000 字符（超出时 `valid=true, matched=false` 并在 `message` 说明），且拒绝「在已含 `*`/`+`/`{m,}` 的分组上再加重词」的写法（如 `(.*a){14}`、`(a+)+`），这类嵌套量词会指数级回溯 |

@@ -250,6 +250,40 @@ class FieldValueFormatTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void anEpochTimestampIsNormalizedToUtc() {
+        String baseName = "Format base " + suffix();
+        String baseId = createBaseProduct("CFETS", Map.of("name", baseName)).get("id").asString();
+        String path = "/api/catalog/base-products/" + baseId + "/fields";
+        assertThat(api.post(path, api.toJson(field("Trade Ref", "TEXT", null))).ok()).isTrue();
+        assertThat(api.post(path, api.toJson(field("Booked At", "TIMESTAMP", null))).ok()).isTrue();
+        // the type is new, so its default format is the first one it offers
+        assertThat(fieldByKey(baseId, "bookedAt").get("format").asString()).isEqualTo("TIMESTAMP|s");
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", "FP " + baseName))).json().get("id").asString();
+
+        String csv = """
+                Trade Ref,Booked At
+                TS-%s,1794256440
+                """.formatted(suffix());
+        var upload = api.upload("/api/uploads", "epoch_" + suffix() + ".csv",
+                csv.getBytes(StandardCharsets.UTF_8));
+        String uploadId = upload.json().get("uploadId").asString();
+        var imported = api.post("/api/imports", api.toJson(Map.of(
+                "uploadId", uploadId,
+                "force", false,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productId)))));
+        assertThat(imported.ok()).as(imported.body()).isTrue();
+        assertThat(imported.json().get("issues").toString()).as(imported.body()).isEqualTo("[]");
+
+        String batchId = imported.json().get("batches").get(0).get("batchId").asString();
+        JsonNode cases = api.get("/api/batches/" + batchId + "/cases?page=1&size=10").json().get("items");
+        JsonNode detail = api.get("/api/cases/" + cases.get(0).get("id").asString()).json();
+        // the text stays an epoch, the normalized copy is the UTC date time it names
+        assertThat(detail.get("values").get("bookedAt").asString()).isEqualTo("1794256440");
+        assertThat(detail.get("data").get("bookedAt").asString()).isEqualTo("2026-11-09T20:34:00");
+    }
+
+    @Test
     void theCatalogueGroupsTheFormatsByValueType() {
         JsonNode groups = api.get("/api/meta/field-formats").json();
         assertThat(groups).isNotEmpty();

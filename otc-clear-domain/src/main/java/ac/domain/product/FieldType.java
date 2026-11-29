@@ -8,6 +8,7 @@ public enum FieldType {
     DATE,
     TIME,
     DATETIME,
+    TIMESTAMP,
     BOOLEAN,
     ENUM;
 

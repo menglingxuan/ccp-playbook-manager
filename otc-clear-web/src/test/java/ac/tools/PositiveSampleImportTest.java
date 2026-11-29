@@ -153,6 +153,7 @@ class PositiveSampleImportTest extends AbstractIntegrationTest {
             case DATE -> RequiredMeta.DATE_ID;
             case TIME -> RequiredMeta.TIME_ID;
             case DATETIME -> RequiredMeta.DATETIME_ID;
+            case TIMESTAMP -> RequiredMeta.TIMESTAMP_ID;
             case BOOLEAN -> RequiredMeta.BOOLEAN_ID;
             case ENUM -> throw new IllegalArgumentException("The samples carry no enum column");
         };

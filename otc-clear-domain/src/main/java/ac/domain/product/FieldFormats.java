@@ -1,9 +1,13 @@
 package ac.domain.product;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
@@ -74,12 +78,22 @@ public final class FieldFormats {
                     new Definition("yyyy/M/d", "DATE|yyyy/M/d", "斜杠日期，月日不补零"),
                     new Definition("yyyy.M.d", "DATE|yyyy.M.d", "点分日期，月日不补零"),
                     new Definition("yyyyMMdd", "DATE|yyyyMMdd", "紧凑八位日期"),
-                    new Definition("dd MMM yyyy", "DATE|dd MMM yyyy", "英文月份缩写"))),
+                    new Definition("dd MMM yyyy", "DATE|dd MMM yyyy", "英文月份缩写"),
+                    new Definition("MMM d, yyyy", "DATE|MMM d, yyyy", "英文月份缩写在前，逗号分隔"),
+                    new Definition("dd.MM.yyyy", "DATE|dd.MM.yyyy", "欧式点分日期，日在前"),
+                    new Definition("yyyy年M月d日", "DATE|yyyy年M月d日", "中文年月日"))),
             new Group(FieldType.TIME, List.of(
                     new Definition("HH:mm:ss", "TIME|HH:mm:ss", "24 小时制到秒"),
                     new Definition("HH:mm:ss.SSS", "TIME|HH:mm:ss.SSS", "24 小时制到毫秒"),
                     new Definition("H:mm", "TIME|H:mm", "24 小时制到分，小时不补零"),
-                    new Definition("h:mm a", "TIME|h:mm a", "12 小时制带 AM / PM"))),
+                    new Definition("h:mm a", "TIME|h:mm a", "12 小时制带 AM / PM"),
+                    new Definition("HHmmss", "TIME|HHmmss", "紧凑六位时间"),
+                    new Definition("HH.mm.ss", "TIME|HH.mm.ss", "点分时间"),
+                    new Definition("HH:mm", "TIME|HH:mm", "24 小时制到分"),
+                    new Definition("HHmm", "TIME|HHmm", "紧凑四位时间"),
+                    new Definition("hh:mm:ss a", "TIME|hh:mm:ss a", "12 小时制补零到秒"),
+                    new Definition("HH:mm:ss.SSSSSS", "TIME|HH:mm:ss.SSSSSS", "24 小时制到微秒"),
+                    new Definition("HH时mm分ss秒", "TIME|HH时mm分ss秒", "中文时间"))),
             new Group(FieldType.DATETIME, List.of(
                     new Definition("yyyy-MM-dd HH:mm:ss", "DATETIME|yyyy-MM-dd HH:mm:ss",
                             "日期与时间，空格分隔"),
@@ -87,7 +101,25 @@ public final class FieldFormats {
                             "到毫秒"),
                     new Definition("yyyy-MM-dd'T'HH:mm:ss", "DATETIME|yyyy-MM-dd'T'HH:mm:ss",
                             "ISO 8601，T 分隔"),
-                    new Definition("d/M/yyyy H:mm", "DATETIME|d/M/yyyy H:mm", "日/月/年 时:分"))),
+                    new Definition("yyyy-MM-dd'T'HH:mm:ssZ", "DATETIME|yyyy-MM-dd'T'HH:mm:ssZ",
+                            "带时区偏移（+0800），归一化副本换算成 UTC"),
+                    new Definition("MM/dd/yyyy HH:mm:ss", "DATETIME|MM/dd/yyyy HH:mm:ss", "月/日/年 时:分:秒"),
+                    new Definition("dd/MM/yyyy HH:mm:ss", "DATETIME|dd/MM/yyyy HH:mm:ss", "日/月/年 时:分:秒"),
+                    new Definition("d/M/yyyy H:mm", "DATETIME|d/M/yyyy H:mm", "日/月/年 时:分"),
+                    new Definition("yyyy-MM-dd HH:mm", "DATETIME|yyyy-MM-dd HH:mm", "日期与时间，到分钟"),
+                    new Definition("yyyy/MM/dd HH:mm:ss", "DATETIME|yyyy/MM/dd HH:mm:ss", "斜杠日期 时:分:秒"),
+                    new Definition("dd.MM.yyyy HH:mm:ss", "DATETIME|dd.MM.yyyy HH:mm:ss", "欧式点分日期 时:分:秒"),
+                    new Definition("yyyy年M月d日 HH:mm:ss", "DATETIME|yyyy年M月d日 HH:mm:ss", "中文日期 时:分:秒"),
+                    new Definition("yyyyMMddHHmmss", "DATETIME|yyyyMMddHHmmss", "紧凑十四位日期时间"),
+                    new Definition("MM/dd/yyyy h:mm a", "DATETIME|MM/dd/yyyy h:mm a",
+                            "月/日/年 + 12 小时制（AM / PM）"),
+                    new Definition("yyyy-MM-dd'T'HH:mm:ss.SSSZ", "DATETIME|yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                            "ISO 8601 到毫秒，带偏移（+0800），归一化副本换算成 UTC"),
+                    new Definition("yyyy-MM-dd'T'HH:mm:ssXXX", "DATETIME|yyyy-MM-dd'T'HH:mm:ssXXX",
+                            "ISO 8601 带冒号偏移（+08:00 或 Z），归一化副本换算成 UTC"))),
+            new Group(FieldType.TIMESTAMP, List.of(
+                    new Definition("秒数", "TIMESTAMP|s", "1970-01-01T00:00:00Z 起的秒数"),
+                    new Definition("毫秒数", "TIMESTAMP|ms", "1970-01-01T00:00:00Z 起的毫秒数"))),
             new Group(FieldType.BOOLEAN, List.of(
                     new Definition("常见写法", "BOOLEAN|true,yes,y,1;false,no,n,0",
                             "TRUE / FALSE、Y / N、1 / 0 均可，忽略大小写"),
@@ -246,7 +278,8 @@ public final class FieldFormats {
                 case DECIMAL -> number(field, pattern, text);
                 case DATE -> LocalDate.parse(text, temporal(type, pattern));
                 case TIME -> LocalTime.parse(text, temporal(type, pattern));
-                case DATETIME -> LocalDateTime.parse(text, temporal(type, pattern));
+                case DATETIME -> dateTime(field, pattern, text);
+                case TIMESTAMP -> timestamp(field, pattern, text);
                 case BOOLEAN -> bool(field, pattern, text);
                 case TEXT, ENUM -> throw new IllegalArgumentException("Type " + type + " has no format");
             };
@@ -263,6 +296,7 @@ public final class FieldFormats {
         switch (type) {
             case DATE, TIME, DATETIME -> temporal(type, pattern);
             case INTEGER, DECIMAL -> numberPattern(pattern);
+            case TIMESTAMP -> timestampUnit(pattern);
             case BOOLEAN -> booleanPattern(pattern);
             default -> throw new IllegalArgumentException("type " + type + " has no format");
         }
@@ -273,11 +307,12 @@ public final class FieldFormats {
      *
      * <p>A clock pattern accepts a fraction of a second even when it does not spell one, because the
      * cells of one column are written by the same tool with the same style and only the precision
-     * differs; a pattern that spells {@code S} keeps its own precision.
+     * differs; a pattern that spells {@code S} or carries a zone offset keeps its own precision.
      */
     private static DateTimeFormatter temporal(FieldType type, String pattern) {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(pattern, Locale.ROOT);
-        if ((type == FieldType.TIME || type == FieldType.DATETIME) && !pattern.contains("S")) {
+        boolean clock = type == FieldType.TIME || type == FieldType.DATETIME;
+        if (clock && !pattern.contains("S") && !hasOffset(pattern)) {
             formatter = new DateTimeFormatterBuilder().append(formatter)
                     .optionalStart()
                     .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
@@ -288,9 +323,65 @@ public final class FieldFormats {
         switch (type) {
             case DATE -> LocalDate.now().format(formatter);
             case TIME -> LocalTime.now().format(formatter);
-            default -> LocalDateTime.now().format(formatter);
+            case DATETIME -> {
+                if (hasOffset(pattern)) {
+                    OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC).format(formatter);
+                } else {
+                    LocalDateTime.now().format(formatter);
+                }
+            }
+            default -> throw new IllegalArgumentException("type " + type + " has no temporal pattern");
         }
         return formatter;
+    }
+
+    /** True when the pattern carries a zone offset, which a local date time cannot be formatted with. */
+    private static boolean hasOffset(String pattern) {
+        return pattern.indexOf('Z') >= 0 || pattern.indexOf('X') >= 0 || pattern.indexOf('x') >= 0;
+    }
+
+    /**
+     * Parses a date with a clock time. A pattern with an offset is normalized to UTC, so values that
+     * spell different offsets still sort as one timeline.
+     */
+    private static LocalDateTime dateTime(FieldDef field, String pattern, String text) {
+        DateTimeFormatter formatter = temporal(FieldType.DATETIME, pattern);
+        if (!hasOffset(pattern)) {
+            return LocalDateTime.parse(text, formatter);
+        }
+        return OffsetDateTime.parse(text, formatter).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+    }
+
+    /**
+     * Parses an epoch timestamp: seconds or milliseconds since 1970-01-01T00:00:00Z.
+     *
+     * @param pattern {@code s} or {@code ms}
+     */
+    private static LocalDateTime timestamp(FieldDef field, String pattern, String text) {
+        boolean millis = timestampUnit(pattern);
+        try {
+            long value = Long.parseLong(text.trim());
+            Instant instant = millis ? Instant.ofEpochMilli(value) : Instant.ofEpochSecond(value);
+            return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+        } catch (NumberFormatException | DateTimeException e) {
+            throw mismatch(field, text, pattern);
+        }
+    }
+
+    /**
+     * Validates the unit of an epoch timestamp pattern.
+     *
+     * @return true for milliseconds, false for seconds
+     */
+    private static boolean timestampUnit(String pattern) {
+        String unit = pattern.trim().toLowerCase(Locale.ROOT);
+        if ("ms".equals(unit)) {
+            return true;
+        }
+        if ("s".equals(unit)) {
+            return false;
+        }
+        throw new IllegalArgumentException("a timestamp pattern is 's' (seconds) or 'ms' (milliseconds)");
     }
 
     /**

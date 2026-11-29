@@ -291,6 +291,14 @@ export function createFieldTable(config) {
       .join('')}</span>`;
   }
 
+  /* A field without a format (text, enumerated) shows the dash an empty remark shows. */
+  function formatCellHtml(field) {
+    const label = formatLabel(field);
+    return label
+      ? `<span class="chip muted">${ui.escapeHtml(label)}</span>`
+      : '<span class="muted">—</span>';
+  }
+
   function actionButtons() {
     const disabled = state.locked ? 'disabled' : '';
     const editTitle = state.locked ? t('products.lock.actionHint') : t('common.edit');
@@ -350,7 +358,7 @@ export function createFieldTable(config) {
           ${baseOrderCell}
           <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}</td>
           <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeId))}</span></td>
-          <td><span class="chip muted">${ui.escapeHtml(formatLabel(field))}</span></td>
+          <td>${formatCellHtml(field)}</td>
           <td><span class="chip ${roleTone(field.roleId)}">${
           ui.escapeHtml(label('FIELD_ROLE', field.roleId))}</span></td>
           <td>${tagChips(field.tags)}</td>

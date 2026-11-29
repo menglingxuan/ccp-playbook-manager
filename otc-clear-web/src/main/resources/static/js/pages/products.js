@@ -104,16 +104,14 @@ function specLabel(spec) {
  * Label of the format a field is read with.
  *
  * <p>A field of a normalized type always has one: its own spec, or the default of its type when the
- * stored value is empty. Text and enumerated values have no format at all.
+ * stored value is empty. Text and enumerated values have no format at all, which the tables render
+ * as an empty cell (the same dash an empty remark shows).
  *
  * @param field field view, carrying {@code valueTypeId} and {@code format}
  */
 function fieldFormatLabel(field) {
   const group = formatGroup(field.valueTypeId);
-  if (!group) {
-    return t('products.format.none');
-  }
-  return specLabel(field.format || group.defaultSpec);
+  return group ? specLabel(field.format || group.defaultSpec) : '';
 }
 
 /** Options of a format select: the formats of the type, the default one preselected. */
@@ -1609,7 +1607,7 @@ function openQuickFields(target) {
         ? `<select class="qf-format" data-key="${ui.escapeHtml(key)}"${
           column.exists ? ' disabled' : ''}>${formatOptionsHtml(selectedId,
           chosenFormats.get(key) || '')}</select>`
-        : `<span class="muted">${ui.escapeHtml(t('products.format.none'))}</span>`;
+        : '<span class="muted">—</span>';
       return `<tr${column.exists ? ' class="qf-existing"' : ''}>
         <td class="qf-col-index">${column.number}</td>
         <td class="qf-name">${ui.escapeHtml(column.header)}</td>
