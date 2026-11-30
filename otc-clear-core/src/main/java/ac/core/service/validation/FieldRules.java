@@ -61,6 +61,65 @@ public class FieldRules {
     }
 
     /**
+     * One stored value its value type no longer accepts.
+     *
+     * <p>A retired or renamed member of a set does not make the field's rule fail: the value was valid
+     * when it was written. It is reported on its own so the run keeps its pass / block meaning while the
+     * drift is still visible.
+     *
+     * @param fieldKey internal field key
+     * @param header   display header
+     * @param value    stored text of the cell
+     * @param setName  name of the set the value type references
+     * @param allowed  values the set holds now
+     */
+    public record EnumMismatch(String fieldKey, String header, String value, String setName,
+            List<String> allowed) {
+        public EnumMismatch {
+            allowed = List.copyOf(allowed);
+        }
+    }
+
+    /**
+     * Compares the values of the enumerated fields with the values their set holds now.
+     *
+     * <p>Only fields whose value type references a meta set are checked, and only against the original
+     * text: a blank cell is left to the required rule. The check is read-only, it never contributes to
+     * the failures of the run.
+     *
+     * @param plan   rule bindings of the product
+     * @param schema product schema, the source of the allowed values
+     * @param texts  original texts of one row
+     * @return the offending fields, in field order
+     */
+    public List<EnumMismatch> enumMismatches(Plan plan, ProductSchema schema, CellTexts texts) {
+        List<EnumMismatch> mismatches = new ArrayList<>();
+        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        for (Binding binding : plan.bindings()) {
+            if (!binding.implicit()) {
+                continue;
+            }
+            FieldDef field = schema.byKey().get(binding.fieldKey());
+            if (field == null || field.enumValues().isEmpty()) {
+                continue;
+            }
+            String value = field.role() == FieldRole.MANAGED
+                    ? texts.managedValue(managedKeys.getOrDefault(binding.fieldKey(), binding.fieldKey()))
+                    : texts.trade(binding.fieldKey());
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            boolean accepted = field.enumValues().stream()
+                    .anyMatch(allowed -> allowed.equalsIgnoreCase(value.trim()));
+            if (!accepted) {
+                mismatches.add(new EnumMismatch(binding.fieldKey(), binding.header(), value,
+                        binding.ruleSet(), field.enumValues()));
+            }
+        }
+        return mismatches;
+    }
+
+    /**
      * Rule bindings of one product, in field order.
      *
      * @param bindings fields that declare a rule

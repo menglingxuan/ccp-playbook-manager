@@ -3,6 +3,7 @@ package ac.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -215,6 +216,105 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         assertThat(again.ok()).as(again.body()).isTrue();
         assertThat(again.json().get("created")).hasSize(1);
 
+        assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
+    }
+
+    @Test
+    void headersWithSymbolsOrNonAsciiLettersStillDeriveAUsableKey() {
+        String suffix = suffix();
+        String baseId = createBaseProduct("CFETS", Map.of("name", "Symbols " + suffix)).get("id").asString();
+        String path = "/api/catalog/base-products/" + baseId + "/fields";
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("Amount (USD)", "amountUsd");
+        expected.put("Rate [%]", "rate");
+        expected.put("$Notional", "notional");
+        expected.put("Code []", "code");
+        expected.put("交易对手方", "交易对手方");
+        expected.put("金额 (USD)", "金额Usd");
+        expected.put("2026 Amount", "field2026Amount");
+        expected.put("100%", "field100");
+
+        for (String header : expected.keySet()) {
+            var created = api.post(path, api.toJson(Map.of(
+                    "header", header, "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"),
+                    "required", false)));
+            assertThat(created.ok()).as(header + " -> " + created.body()).isTrue();
+            assertThat(created.json().get("header").asString()).isEqualTo(header);
+            assertThat(created.json().get("fieldKey").asString()).as(header)
+                    .isEqualTo(expected.get(header));
+        }
+
+        // the quick field path derives the same keys, and the column names stay verbatim
+        String quickBase = createBaseProduct("CFETS", Map.of("name", "Quick " + suffix)).get("id").asString();
+        var quick = api.post("/api/catalog/base-products/" + quickBase + "/fields/from-columns",
+                api.toJson(Map.of("fields", List.of(
+                        Map.of("header", "利率 %"), Map.of("header", "Price ($/unit)"),
+                        Map.of("header", "2026 Amount")))));
+        assertThat(quick.ok()).as(quick.body()).isTrue();
+        assertThat(quick.json().get("created")).hasSize(3);
+        JsonNode quickFields = api.get("/api/catalog/base-products/" + quickBase).json().get("fields");
+        assertThat(quickFields.get(0).get("fieldKey").asString()).isEqualTo("利率");
+        assertThat(quickFields.get(1).get("fieldKey").asString()).isEqualTo("priceUnit");
+        assertThat(quickFields.get(2).get("fieldKey").asString()).isEqualTo("field2026Amount");
+        assertThat(quickFields.get(0).get("header").asString()).isEqualTo("利率 %");
+
+        assertThat(api.delete("/api/catalog/base-products/" + quickBase).ok()).isTrue();
+        assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
+    }
+
+    @Test
+    void renamingAHeaderKeepsTheStoredKeySoImportedValuesSurvive() {
+        String suffix = suffix();
+        String baseId = createBaseProduct("CFETS", Map.of("name", "Rename " + suffix)).get("id").asString();
+        String path = "/api/catalog/base-products/" + baseId + "/fields";
+        String fieldId = api.post(path, api.toJson(Map.of(
+                "header", "金额", "valueTypeId", valueType("TEXT"), "roleId", role("BUSINESS"),
+                "required", false))).json().get("id").asString();
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", "Rename product " + suffix))).json().get("id").asString();
+
+        String csv = """
+                金额,备注
+                1000,keep me
+                """;
+        var upload = api.upload("/api/uploads", "rename_" + suffix + ".csv",
+                csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var imported = api.post("/api/imports", api.toJson(Map.of(
+                "uploadId", upload.json().get("uploadId").asString(), "force", false,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productId)))));
+        assertThat(imported.ok()).as(imported.body()).isTrue();
+        String batchId = imported.json().get("batches").get(0).get("batchId").asString();
+        String caseId = api.get("/api/batches/" + batchId + "/cases?page=1&size=5").json()
+                .get("items").get(0).get("id").asString();
+
+        // a rename without an explicit key keeps the stored key, so the imported row still resolves
+        var renamed = api.patch(path + "/" + fieldId, api.toJson(Map.of(
+                "header", "金额（人民币）", "valueTypeId", valueType("TEXT"),
+                "roleId", role("BUSINESS"), "required", false)));
+        assertThat(renamed.ok()).as(renamed.body()).isTrue();
+        assertThat(renamed.json().get("fieldKey").asString()).isEqualTo("金额");
+        assertThat(renamed.json().get("header").asString()).isEqualTo("金额（人民币）");
+
+        JsonNode detail = api.get("/api/cases/" + caseId).json();
+        assertThat(detail.get("values").get("金额").asString()).isEqualTo("1000");
+        JsonNode vertical = api.get("/api/cases/" + caseId + "/vertical").json();
+        JsonNode first = vertical.get("sections").get(0).get("rows").get(0);
+        assertThat(first.get("fieldKey").asString()).isEqualTo("金额");
+        assertThat(first.get("header").asString()).isEqualTo("金额（人民币）");
+        assertThat(first.get("value").asString()).isEqualTo("1000");
+        // the product copy keeps the same key, so base and product definitions stay aligned
+        JsonNode productFields = api.get("/api/catalog/products/" + productId).json().get("fields");
+        assertThat(productFields.get(0).get("fieldKey").asString()).isEqualTo("金额");
+
+        // an explicit key is still honoured and is the caller's responsibility
+        var rekeyed = api.patch(path + "/" + fieldId, api.toJson(Map.of(
+                "fieldKey", "amountCny", "header", "金额（人民币）", "valueTypeId", valueType("TEXT"),
+                "roleId", role("BUSINESS"), "required", false)));
+        assertThat(rekeyed.ok()).as(rekeyed.body()).isTrue();
+        assertThat(rekeyed.json().get("fieldKey").asString()).isEqualTo("amountCny");
+
+        assertThat(api.delete("/api/tasks/" + imported.json().get("taskId").asString()).ok()).isTrue();
+        assertThat(api.delete("/api/catalog/products/" + productId).ok()).isTrue();
         assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
     }
 

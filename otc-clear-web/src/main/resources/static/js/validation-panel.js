@@ -22,6 +22,18 @@ function failureRows(rows) {
     </tr>`).join('')).join('');
 }
 
+/** Rows whose stored value left the value set of its type; reported apart from the rule failures. */
+function enumRows(mismatches) {
+  return mismatches.map((row) => `<tr class="v-warn">
+      <td class="num">${row.rowNo}</td>
+      <td class="mono">${ui.escapeHtml(row.testCaseId || '—')}</td>
+      <td>${ui.escapeHtml(row.header)}</td>
+      <td class="mono val">${ui.escapeHtml(row.value)}</td>
+      <td class="mono">${ui.escapeHtml(row.setName || '—')}</td>
+      <td class="mono">${ui.escapeHtml((row.allowed || []).join(' / ') || '—')}</td>
+    </tr>`).join('');
+}
+
 function fieldRows(fields) {
   if (!fields.length) {
     return `<tr><td colspan="7" class="empty">${ui.escapeHtml(t('validation.panel.noField'))}</td></tr>`;
@@ -58,6 +70,8 @@ function panelHtml(result, options, settings) {
   const clean = result.rowsFailed === 0;
   const stat = result.fields.filter((field) => field.ruled).length;
   const unruledFree = !result.unruledFields.length;
+  // the dictionary may have moved after the rows were written; that is not a rule failure
+  const enumMismatches = result.enumMismatches || [];
   return `
         <div class="cmp-summary">
           <span class="chip ${clean ? 'pass' : 'fail'}">${clean
@@ -77,6 +91,9 @@ function panelHtml(result, options, settings) {
     ? `<span class="chip info">${ui.escapeHtml(t('validation.panel.skipBlank'))}</span>` : ''}
           ${result.truncated
     ? `<span class="chip warn">${ui.escapeHtml(t('validation.panel.truncated'))}</span>` : ''}
+          ${enumMismatches.length
+    ? `<span class="chip warn" title="${ui.escapeHtml(t('validation.panel.enumHint'))}">${
+      ui.escapeHtml(t('validation.panel.enumCount', enumMismatches.length))}</span>` : ''}
         </div>
         <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.failures'))}</h4>
         <div class="table-wrap"><table class="cmp-table" id="vFailures"><thead><tr>
@@ -103,6 +120,17 @@ function panelHtml(result, options, settings) {
           <div class="v-unruled-list">${result.unruledFields
     .map((header) => `<span class="chip muted">${ui.escapeHtml(header)}</span>`).join('')}</div>
           <div class="hint">${ui.escapeHtml(t('validation.panel.unruledHint'))}</div>` : ''}
+        ${enumMismatches.length ? `
+          <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.enumTitle'))}</h4>
+          <div class="table-wrap"><table class="cmp-table" id="vEnum"><thead><tr>
+            <th>${ui.escapeHtml(t('validation.panel.col.row'))}</th>
+            <th>${ui.escapeHtml(t('validation.panel.col.caseId'))}</th>
+            <th>${ui.escapeHtml(t('validation.panel.col.field'))}</th>
+            <th>${ui.escapeHtml(t('validation.panel.col.value'))}</th>
+            <th>${ui.escapeHtml(t('validation.panel.col.set'))}</th>
+            <th>${ui.escapeHtml(t('validation.panel.col.allowed'))}</th>
+          </tr></thead><tbody>${enumRows(enumMismatches)}</tbody></table></div>
+          <div class="hint">${ui.escapeHtml(t('validation.panel.enumHint'))}</div>` : ''}
         <div class="hint">${ui.escapeHtml(t('validation.panel.hint'))}</div>`;
 }
 

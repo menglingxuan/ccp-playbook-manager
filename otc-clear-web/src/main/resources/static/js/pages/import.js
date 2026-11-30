@@ -524,14 +524,26 @@ function renderPreview() {
   const body = samples.map((row) => {
     const cells = assignments.map((assignment) => {
       const text = valueOf(row, assignment);
+      const key = assignment.fieldKey || assignment.managedKey;
       const cellIssues = (row.issues || []).filter((issue) => issue.fieldKey
-        && issue.fieldKey === (assignment.fieldKey || assignment.managedKey));
+        && issue.fieldKey === key);
       const blocking = cellIssues.some((issue) => issue.level === 'ERROR');
-      const title = cellIssues.length
-        ? ` title="${ui.escapeHtml(cellIssues.map((issue) => issue.message).join(' / '))}"`
-        : '';
-      return `<td class="mono ${columnClass(assignment)} ${
-        cellIssues.length ? (blocking ? 'num-fail' : 'num-warn') : ''}"${title}>${
+      // the preview shows the text as the file holds it, so a stray space needs an explicit hint
+      const padded = (row.padded || []).includes(key)
+        || (row.padded || []).includes(assignment.header);
+      const hints = cellIssues.map((issue) => issue.message);
+      if (padded) {
+        hints.push(`首尾有空格："${text}"`);
+      }
+      const title = hints.length ? ` title="${ui.escapeHtml(hints.join(' / '))}"` : '';
+      const classes = ['mono', columnClass(assignment)];
+      if (cellIssues.length) {
+        classes.push(blocking ? 'num-fail' : 'num-warn');
+      }
+      if (padded) {
+        classes.push('num-space');
+      }
+      return `<td class="${classes.join(' ')}"${title}>${
         ui.escapeHtml(text)}${formulaFlag(formulaOf(row, assignment))}</td>`;
     });
     return `<tr><td class="num">${row.row}</td>${cells.join('')}</tr>`;

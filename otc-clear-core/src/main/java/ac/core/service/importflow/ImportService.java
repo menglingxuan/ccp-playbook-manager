@@ -228,8 +228,13 @@ public class ImportService {
             // reconciled because the append may have left the task in RUNNING
             taskRepository.addCounts(tenantId, taskId, request.sheets().size(), batches.size(), totalValid,
                     totalInvalid);
-            taskRepository.reconcileStatus(tenantId, taskId,
-                    joinedStatus(existingTask.get(), status, batches.size()), message, time.nowUtc());
+            String reconciled = joinedStatus(existingTask.get(), status, batches.size());
+            // a task that is clean again also drops the issues of the attempt that failed before, so the
+            // problem list never contradicts the status
+            String taskIssues = "SUCCEEDED".equals(reconciled)
+                    ? issuesJson(capped)
+                    : appendIssues(existingTask.get().issuesJson(), capped);
+            taskRepository.reconcileStatus(tenantId, taskId, reconciled, message, taskIssues, time.nowUtc());
         } else {
             taskRepository.finish(tenantId, taskId, status, request.sheets().size(), batches.size(), totalValid,
                     totalInvalid, issuesJson(capped), message, time.nowUtc());
@@ -244,6 +249,26 @@ public class ImportService {
         String taskName = existingTask.map(ImportTaskRow::name).orElse(requestedTaskName);
         return new ImportResult(taskId, taskName, joined, status, totalValid, totalInvalid, batches.size(),
                 batches, capped);
+    }
+
+    /**
+     * Issue list of a task that several imports appended to: the stored history plus this append,
+     * trimmed to the newest entries of the configured limit so it cannot grow without bound.
+     */
+    private String appendIssues(String previousJson, List<ValidationIssue> capped) {
+        List<Object> merged = new ArrayList<>();
+        try {
+            merged.addAll(json.toList(previousJson == null ? "[]" : previousJson));
+        } catch (RuntimeException e) {
+            // a stored list that no longer parses must not block the append
+            log.warn("Stored task issues could not be read: {}", e.getMessage());
+        }
+        merged.addAll(json.toList(issuesJson(capped)));
+        int limit = properties.getLimits().getMaxIssueDetails();
+        if (merged.size() > limit) {
+            merged = new ArrayList<>(merged.subList(merged.size() - limit, merged.size()));
+        }
+        return json.toJson(merged);
     }
 
     private String issuesJson(List<ValidationIssue> issues) {

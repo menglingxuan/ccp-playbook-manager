@@ -100,7 +100,78 @@ public final class SheetAnalyzer {
                 : countNonEmptyRows(table, layout.dataStartRow(), lastRow);
         PreviewStats stats = new PreviewStats(dataRows, layout.mappedTradeColumnCount(),
                 layout.managedColumnCount(), sampleInvalid);
-        return new SheetPreview(schema.id(), resolution.valid(), resolution.issues(), layout, samples, stats);
+        List<ValidationIssue> issues = new ArrayList<>(resolution.issues());
+        List<SampleRow> marked = markSurroundingSpaces(samples, layout, issues);
+        return new SheetPreview(schema.id(), resolution.valid(), issues, layout, marked, stats);
+    }
+
+    /**
+     * Flags the cells whose original text carries leading or trailing spaces.
+     *
+     * <p>The preview shows the text the file holds, so a stray space is invisible while it still takes
+     * part in record ids, comparisons and exports. Each affected row lists its keys (the wizard marks
+     * those cells) and the sheet reports one warning naming the columns, which keeps the issue list
+     * short no matter how many cells are affected.
+     *
+     * @param rows   converted sample rows
+     * @param layout resolved layout, used to name the columns in the warning
+     * @param issues list the warning is appended to
+     * @return the rows carrying their padded keys
+     */
+    public static List<SampleRow> markSurroundingSpaces(List<SampleRow> rows, SheetLayout layout,
+            List<ValidationIssue> issues) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        for (ColumnAssignment assignment : layout.assignments()) {
+            String key = assignment.fieldKey() != null ? assignment.fieldKey() : assignment.managedKey();
+            if (key != null) {
+                headers.put(key, assignment.header() == null ? key : assignment.header());
+            }
+        }
+        List<SampleRow> marked = new ArrayList<>(rows.size());
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        int total = 0;
+        for (SampleRow row : rows) {
+            List<String> padded = paddedKeys(row);
+            if (padded.isEmpty()) {
+                marked.add(row);
+                continue;
+            }
+            total += padded.size();
+            for (String key : padded) {
+                counts.merge(headers.getOrDefault(key, key), 1, Integer::sum);
+            }
+            marked.add(new SampleRow(row.row(), row.values(), row.formulas(), row.managed(),
+                    row.extras(), row.rawTexts(), row.issues(), row.valid(), padded));
+        }
+        if (total > 0) {
+            StringBuilder message = new StringBuilder(64)
+                    .append(total)
+                    .append(" cell(s) have leading or trailing spaces: ");
+            List<String> parts = new ArrayList<>();
+            counts.forEach((header, count) -> parts.add(header + " ×" + count));
+            message.append(String.join("、", parts));
+            issues.add(ValidationIssue.warn("SURROUNDING_SPACE", message.toString()));
+        }
+        return marked;
+    }
+
+    /** Keys of the cells of one row whose original text has surrounding spaces. */
+    private static List<String> paddedKeys(SampleRow row) {
+        List<String> padded = new ArrayList<>();
+        collectPadded(row.rawTexts().data(), padded);
+        collectPadded(row.rawTexts().managed(), padded);
+        collectPadded(row.extras(), padded);
+        return padded;
+    }
+
+    private static void collectPadded(Map<String, String> texts, List<String> into) {
+        for (Map.Entry<String, String> entry : texts.entrySet()) {
+            String text = entry.getValue();
+            // a cell that only holds spaces stays an empty value, it is not reported as padded
+            if (text != null && !text.isBlank() && !text.equals(text.strip())) {
+                into.add(entry.getKey());
+            }
+        }
     }
 
     public static SheetAnalysis analyze(ProductSchema schema, RawTable table, PreviewOptions options,

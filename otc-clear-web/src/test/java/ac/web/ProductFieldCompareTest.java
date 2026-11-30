@@ -183,6 +183,46 @@ class ProductFieldCompareTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void aDifferentValueFormatCountsAsADifference() {
+        String suffix = suffix();
+        String leftBase = createBaseProduct("MW", Map.of("name", "CMPF_" + suffix)).get("id").asString();
+        Map<String, Object> leftField = field("Amount", "DECIMAL", false, 1);
+        leftField.put("format", "DECIMAL|0.00");
+        api.post("/api/catalog/base-products/" + leftBase + "/fields", api.toJson(leftField));
+
+        String rightBase = createBaseProduct("MW", Map.of("name", "CMPG_" + suffix)).get("id").asString();
+        Map<String, Object> rightField = field("Amount", "DECIMAL", false, 1);
+        rightField.put("format", "DECIMAL|#,##0.00");
+        api.post("/api/catalog/base-products/" + rightBase + "/fields", api.toJson(rightField));
+
+        // the format decides how a cell is parsed, so a different one is a definition difference
+        JsonNode different = compare("BASE", leftBase, "BASE", rightBase, Map.of());
+        assertThat(different.get("summary").get("fieldsDifferent").asInt()).isEqualTo(1);
+        JsonNode amount = row(different, "Amount");
+        assertThat(amount.get("status").asString()).isEqualTo("DIFFERENT");
+        assertThat(amount.get("attributes")).hasSize(1);
+        assertThat(amount.get("attributes").get(0).get("attribute").asString()).isEqualTo("format");
+        assertThat(amount.get("attributes").get(0).get("leftValue").asString()).isEqualTo("1000.00");
+        assertThat(amount.get("attributes").get(0).get("rightValue").asString()).isEqualTo("1,000.00");
+
+        // a field without a spec is read with the default of its type, so it equals the explicit default
+        String defaultBase = createBaseProduct("MW", Map.of("name", "CMPH_" + suffix)).get("id").asString();
+        api.post("/api/catalog/base-products/" + defaultBase + "/fields",
+                api.toJson(field("Amount", "DECIMAL", false, 1)));
+        String explicitBase = createBaseProduct("MW", Map.of("name", "CMPI_" + suffix)).get("id").asString();
+        Map<String, Object> explicitDefault = field("Amount", "DECIMAL", false, 1);
+        explicitDefault.put("format", "DECIMAL|#,##0.*");
+        api.post("/api/catalog/base-products/" + explicitBase + "/fields", api.toJson(explicitDefault));
+
+        JsonNode same = compare("BASE", defaultBase, "BASE", explicitBase, Map.of());
+        assertThat(same.get("summary").get("fieldsDifferent").asInt()).as(same.toString()).isZero();
+
+        for (String baseId : List.of(leftBase, rightBase, defaultBase, explicitBase)) {
+            assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
+        }
+    }
+
+    @Test
     void productsOfDifferentBaseProductsCanBeCompared() {
         String suffix = suffix();
         String leftBase = createBaseProduct("MW", Map.of("name", "CMPL_" + suffix)).get("id").asString();

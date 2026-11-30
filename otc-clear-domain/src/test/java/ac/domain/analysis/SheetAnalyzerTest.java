@@ -109,4 +109,39 @@ class SheetAnalyzerTest {
         assertThat(preview.issues()).filteredOn(issue -> issue.level() == IssueLevel.ERROR)
                 .extracting(ValidationIssue::fieldKey).contains("tradeId");
     }
+
+    @Test
+    void flagsCellsWhoseTextHasSurroundingSpaces() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"_Note", "Trade ID", "Trade Date", "Notional"},
+                new String[] {"x", " T-1 ", "2026-01-01", "100"},
+                new String[] {"   ", "T-2", "2026-01-02", "200 "});
+
+        SheetPreview preview = SheetAnalyzer.preview(SCHEMA, table, new PreviewOptions(1, 1, 2), 20);
+
+        // the trade value keeps the stray spaces, only the padding is flagged
+        assertThat(preview.sampleRows().get(0).padded()).containsExactly("tradeId");
+        assertThat(preview.sampleRows().get(0).isPadded("tradeId")).isTrue();
+        // the unmapped column is flagged through its header, a blank cell is not padded
+        assertThat(preview.sampleRows().get(1).padded()).containsExactly("notional");
+        assertThat(preview.sampleRows().get(1).isPadded("_Note")).isFalse();
+        assertThat(preview.issues()).filteredOn(issue -> "SURROUNDING_SPACE".equals(issue.code()))
+                .singleElement()
+                .satisfies(issue -> {
+                    assertThat(issue.level()).isEqualTo(IssueLevel.WARN);
+                    assertThat(issue.message())
+                            .startsWith("2 cell(s) have leading or trailing spaces")
+                            .contains("Trade ID ×1")
+                            .contains("Notional ×1");
+                });
+    }
+
+    @Test
+    void cleanTextReportsNoSurroundingSpaceWarning() {
+        SheetPreview preview = SheetAnalyzer.preview(SCHEMA, table(), PreviewOptions.AUTO,
+                SheetAnalyzer.DEFAULT_SAMPLE_LIMIT);
+
+        assertThat(preview.sampleRows()).allSatisfy(row -> assertThat(row.padded()).isEmpty());
+        assertThat(preview.issues()).noneMatch(issue -> "SURROUNDING_SPACE".equals(issue.code()));
+    }
 }

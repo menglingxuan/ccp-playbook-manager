@@ -51,6 +51,15 @@ function isRuleSet() {
   return Boolean(entry && entry.set.type === 'VALIDATION');
 }
 
+/**
+ * True when a member carries a content besides its name; such a set cannot take a name-only batch,
+ * because a formula, an expression or a format spec is what the member means.
+ */
+function carriesContent(set) {
+  return Boolean(set) && (set.type === 'FORMULA' || set.type === 'VALIDATION'
+    || (set.kind || set.type) === 'FORMAT');
+}
+
 function currentSet() {
   return state.sets.find((entry) => entry.set.id === state.setId) || null;
 }
@@ -97,6 +106,7 @@ function renderSetPanel() {
   ui.byId('btnEditSet').disabled = !entry || system;
   ui.byId('btnDeleteSet').disabled = !entry || entry.set.builtIn || system;
   ui.byId('btnNewItem').disabled = !entry || system;
+  ui.byId('btnBulkItems').disabled = !entry || system || carriesContent(entry.set);
   // the value formats come with the code, so the format dictionary explains how to extend them
   ui.byId('btnFormatHelp').classList.toggle('hidden',
     !entry || (entry.set.kind || entry.set.type) !== 'FORMAT');
@@ -127,8 +137,7 @@ function renderSetPanel() {
     </div>`;
 
   // formulas, rule expressions and format specs carry a content; for the other kinds the name is the value
-  const showContent = set.type === 'FORMULA' || set.type === 'VALIDATION'
-    || (set.kind || set.type) === 'FORMAT';
+  const showContent = carriesContent(set);
   const contentHead = ui.byId('thContent');
   if (contentHead) {
     contentHead.hidden = !showContent;
@@ -716,6 +725,58 @@ function openItemEditor(item) {
   });
 }
 
+/**
+ * Batch add dialog: one member per pasted line, existing names reported instead of failing.
+ *
+ * <p>The server trims the lines, drops the blanks and the repeats, and skips the names the set
+ * already holds, so the page only shows the summary it returns.
+ */
+function openBulkItemEditor() {
+  const entry = currentSet();
+  if (!entry || isSystemSet(entry) || carriesContent(entry.set)) {
+    return;
+  }
+  const modal = ui.openModal(`${t('meta.btn.bulkItems')} · ${entry.set.name}`, `
+    <div class="field"><label>${ui.escapeHtml(t('meta.form.labels'))}</label>
+      <textarea id="mbText" rows="10" class="mono" placeholder="${ui.escapeHtml(
+    t('meta.form.labelsPlaceholder'))}"></textarea>
+      <div class="hint" id="mbHint">${ui.escapeHtml(t('meta.form.labelsHint'))}</div></div>`,
+  `<button class="tool-btn" id="mbCancel">${ui.escapeHtml(t('common.cancel'))}</button>
+   <button class="tool-btn primary" id="mbSave" disabled>${ui.escapeHtml(t('meta.btn.bulkAdd'))}</button>`);
+  const area = modal.root.querySelector('#mbText');
+  const hint = modal.root.querySelector('#mbHint');
+  const saveBtn = modal.root.querySelector('#mbSave');
+
+  /** Lines that would be sent: trimmed, blanks dropped. */
+  const lines = () => area.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const refresh = () => {
+    const count = lines().length;
+    saveBtn.disabled = count === 0;
+    hint.className = 'hint';
+    hint.textContent = count
+      ? t('meta.form.labelsCount', count)
+      : t('meta.form.labelsHint');
+  };
+  area.addEventListener('input', refresh);
+  refresh();
+  area.focus();
+
+  modal.root.querySelector('#mbCancel').addEventListener('click', modal.close);
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    try {
+      const result = await api.post(
+        `/api/meta/sets/${encodeURIComponent(entry.set.id)}/items/batch`, { text: area.value });
+      modal.close();
+      ui.toast(t('meta.toast.itemsBulk', result.created.length, result.skipped.length), 'ok');
+      await load();
+    } catch (error) {
+      saveBtn.disabled = false;
+      ui.showError(error);
+    }
+  });
+}
+
 async function deleteItem(item) {
   const entry = currentSet();
   if (!entry) {
@@ -833,6 +894,7 @@ async function init() {
   ui.on('btnEditSet', 'click', openSetMetaEditor);
   ui.on('btnDeleteSet', 'click', deleteSet);
   ui.on('btnNewItem', 'click', () => openItemEditor(null));
+  ui.on('btnBulkItems', 'click', openBulkItemEditor);
   ui.on('btnFormatHelp', 'click', () => {
     const doc = formatHelpDoc();
     const modal = ui.openModal(doc.title, doc.body,

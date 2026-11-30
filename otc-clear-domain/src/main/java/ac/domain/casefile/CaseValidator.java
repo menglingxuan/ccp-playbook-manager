@@ -11,8 +11,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Validates edited values against the product schema and returns normalized values. */
 public final class CaseValidator {
@@ -45,6 +47,9 @@ public final class CaseValidator {
     public static CaseValidation validate(ProductSchema schema, Map<String, String> rawValues) {
         Map<String, Object> values = new LinkedHashMap<>();
         List<ValidationIssue> issues = new ArrayList<>();
+        // a value that failed to parse is already reported; the required check would add a second,
+        // misleading "is empty" error for the same field
+        Set<String> unparsable = new LinkedHashSet<>();
         for (Map.Entry<String, String> entry : rawValues.entrySet()) {
             FieldDef field = schema.byKey().get(entry.getKey());
             if (field == null) {
@@ -59,10 +64,11 @@ public final class CaseValidator {
                 }
             } catch (FieldFormatException e) {
                 issues.add(ValidationIssue.error("TYPE_MISMATCH", e.getMessage()).forField(field.key()));
+                unparsable.add(field.key());
             }
         }
         for (FieldDef required : schema.requiredFields()) {
-            if (!rawValues.containsKey(required.key())) {
+            if (!rawValues.containsKey(required.key()) || unparsable.contains(required.key())) {
                 continue;
             }
             Object value = values.get(required.key());

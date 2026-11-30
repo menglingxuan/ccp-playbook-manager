@@ -95,6 +95,22 @@ public class MetaController {
                 request.ruleType(), request.severity());
     }
 
+    /**
+     * Adds one member per pasted line, skipping the names the set already holds.
+     *
+     * <p>Value and tag sets only: their member name is the value, so a name is all a line needs. The
+     * response lists what was created and what was skipped, which the page shows as one summary.
+     *
+     * @param setId   set receiving the members
+     * @param request pasted text, one member per line
+     * @return created and skipped member labels
+     */
+    @PostMapping("/sets/{setId}/items/batch")
+    public MetaService.BulkCreateResult createItems(@PathVariable String setId,
+            @RequestBody BulkItemRequest request) {
+        return meta.createItems(tenantProvider.tenantId(), setId, request.text());
+    }
+
     @PatchMapping("/sets/{setId}/items/{itemId}")
     public MetaService.ItemView updateItem(@PathVariable String setId, @PathVariable String itemId,
             @RequestBody ItemRequest request) {
@@ -214,6 +230,14 @@ public class MetaController {
         public ItemOrderRequest {
             itemIds = itemIds == null ? List.of() : List.copyOf(itemIds);
         }
+    }
+
+    /**
+     * Batch add payload.
+     *
+     * @param text pasted text, one member per line; blank lines and repeats are dropped
+     */
+    public record BulkItemRequest(String text) {
     }
 
     /**

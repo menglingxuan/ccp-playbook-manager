@@ -10,6 +10,7 @@ import ac.core.persistence.ProductRepository;
 import ac.core.service.audit.AuditModule;
 import ac.core.service.audit.AuditService;
 import ac.core.service.product.MetaLookup;
+import ac.core.service.product.SchemaRefresher;
 import ac.domain.product.FieldFormats;
 import ac.domain.product.FieldType;
 import ac.domain.validation.RuleExpression;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +37,10 @@ public class MetaService {
 
     private static final int CONTENT_LENGTH = 512;
     private static final int NICK_NAME_LENGTH = 128;
+    /** Longest member name accepted by the dictionary, matching the column of {@code meta_item}. */
+    private static final int LABEL_LENGTH = 200;
+    /** Lines one batch add request accepts; a paste beyond this asks for a smaller batch. */
+    private static final int MAX_BULK_ITEMS = 500;
     /** Sample values accepted by the rule test endpoint. */
     private static final int MAX_SAMPLE_TEXT_LENGTH = 4_000;
 
@@ -44,15 +50,17 @@ public class MetaService {
     private final MetaLookup lookup;
     private final TimeProvider time;
     private final AuditService audit;
+    private final SchemaRefresher schemas;
 
     public MetaService(MetaRepository meta, BaseProductRepository baseProducts, ProductRepository products,
-            MetaLookup lookup, TimeProvider time, AuditService audit) {
+            MetaLookup lookup, TimeProvider time, AuditService audit, SchemaRefresher schemas) {
         this.meta = meta;
         this.baseProducts = baseProducts;
         this.products = products;
         this.lookup = lookup;
         this.time = time;
         this.audit = audit;
+        this.schemas = schemas;
     }
 
     /**
@@ -99,6 +107,20 @@ public class MetaService {
             boolean readonly) {
     }
 
+    /**
+     * Outcome of one batch add: the members it created and the names it left alone because the set
+     * already held them (or the same paste repeated them), both in pasted order.
+     *
+     * @param created added member labels
+     * @param skipped labels that already existed
+     */
+    public record BulkCreateResult(List<String> created, List<String> skipped) {
+        public BulkCreateResult {
+            created = List.copyOf(created);
+            skipped = List.copyOf(skipped);
+        }
+    }
+
     /** One selectable option list of the field editor. */
     public record OptionSet(String id, String name, String type, List<ItemView> items) {
 
@@ -137,19 +159,26 @@ public class MetaService {
     }
 
     public List<ItemView> items(String tenantId, String setId) {
-        requireSet(tenantId, setId);
-        return meta.items(tenantId, setId).stream().map(this::toView).toList();
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        // a system set is read-only as a whole, so every one of its values is read-only too
+        boolean readOnly = isSystemSet(set);
+        return meta.items(tenantId, setId).stream().map(item -> toView(item, readOnly)).toList();
     }
 
     /** Options of the field editor: value types, roles and the tag values. */
     public FieldOptions options(String tenantId) {
         List<MetaRepository.MetaSetRow> sets = meta.sets(tenantId);
+        Map<String, Boolean> readOnlySets = new LinkedHashMap<>();
+        for (MetaRepository.MetaSetRow set : sets) {
+            readOnlySets.put(set.id(), isSystemSet(set));
+        }
         Map<String, List<ItemView>> bySet = new LinkedHashMap<>();
         for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
             if (!item.enabled()) {
                 continue;
             }
-            bySet.computeIfAbsent(item.setId(), key -> new ArrayList<>()).add(toView(item));
+            bySet.computeIfAbsent(item.setId(), key -> new ArrayList<>())
+                    .add(toView(item, readOnlySets.getOrDefault(item.setId(), false)));
         }
         // the value type list of the field editor is the union of the system set and the built-in set
         // the user fills, system values first so the well known parsers stay at the top
@@ -202,6 +231,7 @@ public class MetaService {
                 setType), time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, id, "CREATE",
                 Map.of("name", label, "type", setType, "valueType", link != null));
+        schemas.refreshAll(tenantId);
         return new SetView(id, label, nick, description, false, order, setType, setType, 0,
                 link != null, 0);
     }
@@ -256,6 +286,7 @@ public class MetaService {
         }
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, row.id(), "UPDATE",
                 Map.of("name", label, "type", setType, "valueType", link != null || Boolean.TRUE.equals(asValueType)));
+        schemas.refreshAll(tenantId);
     }
 
     @Transactional
@@ -304,6 +335,7 @@ public class MetaService {
         meta.deleteSet(tenantId, setId);
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, setId, "DELETE",
                 Map.of("name", row.name()));
+        schemas.refreshAll(tenantId);
     }
 
     @Transactional
@@ -332,8 +364,103 @@ public class MetaService {
                 remark, itemContent, type, level), time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, id, "CREATE",
                 Map.of("label", text, "setName", set.name()));
+        schemas.refreshAll(tenantId);
         return new ItemView(id, text, nick, ref, order, true, remark, itemContent, type, level,
                 false);
+    }
+
+    /**
+     * Adds one member per pasted line, skipping the names the set already holds.
+     *
+     * <p>Only sets whose member name <em>is</em> the value are supported (value and tag sets); a
+     * formula, rule or format member carries a content that a bare name cannot fill. Lines are
+     * trimmed, blank lines are dropped, a name repeated inside the request is added once, and a name
+     * the set already holds (case insensitive) is reported as skipped instead of failing the batch.
+     * The new members are appended in the pasted order.
+     *
+     * @param tenantId tenant of the set
+     * @param setId    set receiving the members
+     * @param text     pasted text, one member per line
+     * @return the added labels and the labels that were skipped, both in pasted order
+     * @throws ApiException invalid when the text is empty or holds more lines than one batch allows,
+     *                      conflict when the set is a system set
+     */
+    @Transactional
+    public BulkCreateResult createItems(String tenantId, String setId, String text) {
+        MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
+        requireEditableSet(set);
+        if (!isNameOnlySet(set)) {
+            throw ApiException.invalid("Batch add is only available for value and tag sets; set '"
+                    + set.name() + "' holds rich members");
+        }
+        List<String> lines = splitLines(text);
+        if (lines.isEmpty()) {
+            throw ApiException.invalid("Paste at least one member, one per line");
+        }
+        if (lines.size() > MAX_BULK_ITEMS) {
+            throw new ApiException(ErrorCode.LIMIT_EXCEEDED, "Batch add is limited to "
+                    + MAX_BULK_ITEMS + " lines per request", Map.of("lines", lines.size()));
+        }
+        List<MetaRepository.MetaItemRow> existing = meta.items(tenantId, setId);
+        Set<String> taken = existing.stream()
+                .map(row -> row.label().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        int order = existing.stream().mapToInt(MetaRepository.MetaItemRow::sortOrder).max().orElse(0);
+        List<String> created = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        LocalDateTime now = time.nowUtc();
+        for (String label : lines) {
+            if (taken.contains(label.toLowerCase(Locale.ROOT))) {
+                skipped.add(label);
+                continue;
+            }
+            requireFreeValueTypeLabel(tenantId, setId, label, null);
+            String id = Ids.newId();
+            order++;
+            meta.insertItem(tenantId, new MetaRepository.MetaItemRow(setId, id, label, null, null, order,
+                    true, null, null, null, null), now);
+            taken.add(label.toLowerCase(Locale.ROOT));
+            created.add(label);
+            audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, id, "CREATE",
+                    Map.of("label", label, "setName", set.name(), "bulk", true));
+        }
+        if (!created.isEmpty()) {
+            schemas.refreshAll(tenantId);
+        }
+        return new BulkCreateResult(created, skipped);
+    }
+
+    /**
+     * Splits pasted text into member names: one per line, trimmed, blank lines dropped. A repeated name
+     * is kept here so the caller can report it as skipped instead of silently dropping it.
+     *
+     * @param text pasted text, may be {@code null}
+     * @return the names in pasted order
+     * @throws ApiException invalid when a line exceeds the label length
+     */
+    private static List<String> splitLines(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : text.split("\\r?\\n|\\r")) {
+            String label = line.trim();
+            if (label.isEmpty()) {
+                continue;
+            }
+            if (label.length() > LABEL_LENGTH) {
+                throw ApiException.invalid("Member name exceeds " + LABEL_LENGTH + " characters: "
+                        + label.substring(0, 40) + "...");
+            }
+            lines.add(label);
+        }
+        return lines;
+    }
+
+    /** Tells whether the member name of a set is the value itself, so a name-only batch fits. */
+    private static boolean isNameOnlySet(MetaRepository.MetaSetRow set) {
+        String type = set.setType();
+        return MetaSetType.VALUE.name().equals(type) || MetaSetType.TAG.name().equals(type);
     }
 
     /**
@@ -374,6 +501,7 @@ public class MetaService {
                 remark, itemContent, type, level, time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, row.id(), "UPDATE",
                 Map.of("label", text, "enabled", on, "setName", set.name()));
+        schemas.refreshAll(tenantId);
     }
 
     /**
@@ -548,6 +676,8 @@ public class MetaService {
         }
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, setId, "UPDATE",
                 Map.of("name", set.name(), "reordered", itemIds.size()));
+        // a value type lists its members in the set order, so the fingerprints follow it
+        schemas.refreshAll(tenantId);
         return items(tenantId, setId);
     }
 
@@ -566,6 +696,7 @@ public class MetaService {
         meta.deleteItem(tenantId, setId, itemId);
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, itemId, "DELETE",
                 Map.of("setName", set.name()));
+        schemas.refreshAll(tenantId);
     }
 
     public MetaRepository.MetaSetRow requireSet(String tenantId, String setId) {
@@ -599,6 +730,10 @@ public class MetaService {
      * layer, so the rule screens count it as covered instead of reporting it as unruled. The whole set
      * is read at once, because the callers ask for every field of a product. The name is returned
      * instead of the id because it is shown as the rule expression ({@code SET:<name>}).
+     *
+     * <p>Both value type sets are scanned: the system one and the built-in one, which holds the
+     * members a set's "use as field value type" switch creates. The field editor offers their union,
+     * so a field may carry either id.
      */
     public Map<String, String> valueTypeSetNames(String tenantId) {
         Map<String, String> names = new LinkedHashMap<>();
@@ -606,9 +741,12 @@ public class MetaService {
             names.put(set.id(), set.name());
         }
         Map<String, String> sets = new LinkedHashMap<>();
-        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.VALUE_TYPE_SET_ID)) {
-            if (item.refSetId() != null && !item.refSetId().isBlank()) {
-                sets.put(item.id(), names.getOrDefault(item.refSetId(), item.refSetId()));
+        for (String valueTypeSet : List.of(RequiredMeta.VALUE_TYPE_SET_ID,
+                RequiredMeta.FIELD_VALUE_TYPE_SET_ID)) {
+            for (MetaRepository.MetaItemRow item : meta.items(tenantId, valueTypeSet)) {
+                if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                    sets.put(item.id(), names.getOrDefault(item.refSetId(), item.refSetId()));
+                }
             }
         }
         return sets;
@@ -802,10 +940,10 @@ public class MetaService {
         }
     }
 
-    private ItemView toView(MetaRepository.MetaItemRow row) {
+    private ItemView toView(MetaRepository.MetaItemRow row, boolean readOnlySet) {
         return new ItemView(row.id(), row.label(), row.nickName(), row.refSetId(), row.sortOrder(),
                 row.enabled(), row.remark(), row.content(), row.ruleType(), normalizedSeverity(row.severity()),
-                RequiredMeta.isProtected(row.setId(), row.id()));
+                readOnlySet || RequiredMeta.isProtected(row.setId(), row.id()));
     }
 
     /**
@@ -1119,7 +1257,7 @@ public class MetaService {
             }
             for (MetaRepository.MetaItemRow item : meta.items(tenantId, set.id())) {
                 if (item.enabled()) {
-                    options.add(toView(item));
+                    options.add(toView(item, false));
                 }
             }
         }

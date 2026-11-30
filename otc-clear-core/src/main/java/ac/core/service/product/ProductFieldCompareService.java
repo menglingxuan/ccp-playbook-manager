@@ -10,6 +10,7 @@ import ac.core.persistence.ProductRepository.ProductFieldRow;
 import ac.core.persistence.ProductRepository.ProductRow;
 import ac.core.service.meta.RequiredMeta;
 import ac.domain.product.ColumnNames;
+import ac.domain.product.FieldFormats;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -41,6 +42,7 @@ public class ProductFieldCompareService {
     /** Attribute names reported by {@link AttributeDiff#attribute()}. */
     private static final String ATTR_HEADER = "header";
     private static final String ATTR_VALUE_TYPE = "valueType";
+    private static final String ATTR_FORMAT = "format";
     private static final String ATTR_ROLE = "role";
     private static final String ATTR_REQUIRED = "required";
     private static final String ATTR_TAGS = "tags";
@@ -354,8 +356,9 @@ public class ProductFieldCompareService {
 
     /** One field of one side, already resolved into the values the panel shows. */
     private record SideField(String key, String header, String valueTypeId, String valueTypeLabel,
-            String roleId, String roleLabel, boolean required, List<String> aliases,
-            List<String> tagLabels, String remark, String validationExpr, int index, boolean managed) {
+            String format, String formatLabel, String roleId, String roleLabel, boolean required,
+            List<String> aliases, List<String> tagLabels, String remark, String validationExpr, int index,
+            boolean managed) {
 
         /**
          * Identity used to pair the field with its counterpart.
@@ -381,7 +384,7 @@ public class ProductFieldCompareService {
                 addSideField(fields, excludedKeys, matchBy, ignoreCase, excludeManaged,
                         sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                                 field.required(), field.aliases(), field.tags(), field.remark(),
-                                field.validationExpr(), index, lookup));
+                                field.validationExpr(), field.formatHint(), index, lookup));
             }
             return fields;
         }
@@ -390,7 +393,7 @@ public class ProductFieldCompareService {
             addSideField(fields, excludedKeys, matchBy, ignoreCase, excludeManaged,
                     sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                             field.required(), field.aliases(), field.tags(), field.remark(),
-                            field.validationExpr(), index, lookup));
+                            field.validationExpr(), field.formatHint(), index, lookup));
         }
         return fields;
     }
@@ -406,11 +409,16 @@ public class ProductFieldCompareService {
 
     private static SideField sideField(String key, String header, String valueTypeId, String roleId,
             boolean required, List<String> aliases, List<String> tagIds, String remark,
-            String validationExpr, int index, MetaLookup.Lookup lookup) {
+            String validationExpr, String formatHint, int index, MetaLookup.Lookup lookup) {
         List<String> tagLabels = tagIds == null ? List.of()
                 : tagIds.stream().map(lookup::tagLabel).toList();
+        // a field without a spec is read with the default of its type, so both sides compare that
+        String format = FieldFormats.effective(lookup.valueType(valueTypeId).fieldType(), formatHint);
+        String formatLabel = format.isEmpty() ? ""
+                : FieldFormats.bySpec(format).map(FieldFormats.Definition::label)
+                        .orElse(FieldFormats.patternOf(format));
         return new SideField(key, header == null ? "" : header, valueTypeId,
-                lookup.valueType(valueTypeId).label(), roleId,
+                lookup.valueType(valueTypeId).label(), format, formatLabel, roleId,
                 lookup.roleLabels().getOrDefault(roleId, roleId), required,
                 aliases == null ? List.of() : List.copyOf(aliases), tagLabels,
                 remark == null ? "" : remark, validationExpr == null ? "" : validationExpr,
@@ -424,6 +432,8 @@ public class ProductFieldCompareService {
                 !sameHeader(left.header(), right.header(), ignoreCase));
         add(diffs, ATTR_VALUE_TYPE, left.valueTypeLabel(), right.valueTypeLabel(),
                 !left.valueTypeId().equals(right.valueTypeId()));
+        add(diffs, ATTR_FORMAT, left.formatLabel(), right.formatLabel(),
+                !left.format().equals(right.format()));
         add(diffs, ATTR_ROLE, left.roleLabel(), right.roleLabel(),
                 !left.roleId().equals(right.roleId()));
         add(diffs, ATTR_REQUIRED, yesNo(left.required()), yesNo(right.required()),

@@ -107,7 +107,8 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   /** First level of the search syntax: the three things a field row carries. */
   const searchScopes = {
     field: (row) => [row.header, row.fieldKey],
-    value: (row) => [row.value],
+    // the normalized copy lets a typed comparison (date:, decimal:, …) read any stored format
+    value: (row) => (row.normalized ? [row.value, row.normalized] : [row.value]),
     formula: (row) => [row.formula || ''],
   };
   const searchAll = (row) => [

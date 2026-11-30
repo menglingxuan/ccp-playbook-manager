@@ -144,24 +144,27 @@ public class ImportTaskRepository {
      * Writes the reconciled status of a task an import appended to.
      *
      * <p>{@link #finish} cannot be used for that case because the counters are grown separately; only the
-     * status, the finish time and (when given) the message are written here. A {@code null} message keeps
-     * the previously recorded one.
+     * status, the finish time, the message and the issue list are written here. Both follow the status:
+     * an append that leaves the task clean replaces the failure summary and the issue list of an earlier
+     * attempt, otherwise the caller passes the merged history.
      *
      * @param tenantId   tenant scope
      * @param id         task identifier
      * @param status     reconciled status
-     * @param message    failure summary, {@code null} to keep the stored one
+     * @param message    summary of this append, {@code null} when it left nothing to explain
+     * @param issuesJson issue list of the task after this append
      * @param finishedAt finish time of the append
      */
     public void reconcileStatus(String tenantId, String id, String status, String message,
-            LocalDateTime finishedAt) {
+            String issuesJson, LocalDateTime finishedAt) {
         jdbc.sql("""
-                        UPDATE import_task SET status = :status, message = COALESCE(:message, message),
-                            finished_at = :finishedAt
+                        UPDATE import_task SET status = :status, message = :message,
+                            issues_json = :issuesJson, finished_at = :finishedAt
                         WHERE tenant_id = :tenantId AND id = :id
                         """)
                 .param("tenantId", tenantId).param("id", id).param("status", status)
-                .param("message", message).param("finishedAt", finishedAt).update();
+                .param("message", message).param("issuesJson", issuesJson)
+                .param("finishedAt", finishedAt).update();
     }
 
     public void finish(String tenantId, String id, String status, int sheetCount, int batchCount,

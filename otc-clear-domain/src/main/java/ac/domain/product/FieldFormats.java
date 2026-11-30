@@ -16,8 +16,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Value formats a field may declare, and the parsers behind them.
@@ -61,6 +63,9 @@ public final class FieldFormats {
             formats = List.copyOf(formats);
         }
     }
+
+    /** Compiled temporal patterns, keyed by {@code TYPE|pattern}, so one import compiles each once. */
+    private static final Map<String, DateTimeFormatter> COMPILED = new ConcurrentHashMap<>();
 
     private static final List<Group> PREDEFINED = List.of(
             new Group(FieldType.INTEGER, List.of(
@@ -303,13 +308,20 @@ public final class FieldFormats {
     }
 
     /**
-     * Compiles a date, time or timestamp pattern.
+     * Compiles a date, time or timestamp pattern, once per {@code TYPE|pattern}.
      *
      * <p>A clock pattern accepts a fraction of a second even when it does not spell one, because the
      * cells of one column are written by the same tool with the same style and only the precision
      * differs; a pattern that spells {@code S} or carries a zone offset keeps its own precision.
+     *
+     * <p>Compilation is cached because one import parses every cell of a column with the same pattern.
      */
     private static DateTimeFormatter temporal(FieldType type, String pattern) {
+        return COMPILED.computeIfAbsent(type.name() + SEPARATOR + pattern, key -> compile(type, pattern));
+    }
+
+    /** Compiles one pattern and proves it is usable by formatting a sample value with it. */
+    private static DateTimeFormatter compile(FieldType type, String pattern) {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(pattern, Locale.ROOT);
         boolean clock = type == FieldType.TIME || type == FieldType.DATETIME;
         if (clock && !pattern.contains("S") && !hasOffset(pattern)) {
@@ -321,13 +333,13 @@ public final class FieldFormats {
         }
         // compiling succeeds for a pattern that formats nothing, so a round trip proves it is usable
         switch (type) {
-            case DATE -> LocalDate.now().format(formatter);
-            case TIME -> LocalTime.now().format(formatter);
+            case DATE -> LocalDate.of(2026, 11, 9).format(formatter);
+            case TIME -> LocalTime.of(20, 34, 5).format(formatter);
             case DATETIME -> {
                 if (hasOffset(pattern)) {
-                    OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC).format(formatter);
+                    OffsetDateTime.of(2026, 11, 9, 0, 0, 0, 0, ZoneOffset.UTC).format(formatter);
                 } else {
-                    LocalDateTime.now().format(formatter);
+                    LocalDateTime.of(2026, 11, 9, 20, 34, 5).format(formatter);
                 }
             }
             default -> throw new IllegalArgumentException("type " + type + " has no temporal pattern");

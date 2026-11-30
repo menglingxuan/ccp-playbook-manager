@@ -120,7 +120,7 @@ public class PreviewService {
             }
             boolean valid = rowIssues.stream().noneMatch(item -> item.level() == IssueLevel.ERROR);
             rows.add(new SampleRow(row.row(), row.values(), row.formulas(), row.managed(),
-                    row.extras(), row.rawTexts(), rowIssues, valid));
+                    row.extras(), row.rawTexts(), rowIssues, valid, row.padded()));
         }
         return new SheetPreview(preview.productId(), preview.valid(), issues, preview.layout(), rows,
                 preview.stats());
@@ -229,7 +229,8 @@ public class PreviewService {
             issues.addAll(sample.issues());
         }
         List<SampleRow> checked = applyRulesToRows(tenantId, schema, rows, issues);
-        return new PreviewPage(sheetIndex, schema.id(), offset, limit, totalRows, checked, issues);
+        List<SampleRow> marked = SheetAnalyzer.markSurroundingSpaces(checked, layout, issues);
+        return new PreviewPage(sheetIndex, schema.id(), offset, limit, totalRows, marked, issues);
     }
 
     /** Points the row issues of a converted page row at its sheet row. */

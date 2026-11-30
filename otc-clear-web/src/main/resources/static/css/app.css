@@ -441,6 +441,12 @@ table.resizable th .col-grip:hover, table.resizable th .col-grip.active { backgr
   opacity: .85; cursor: help; vertical-align: super; }
 .legend .managed::before { background: var(--bar-bg); border: 1px solid var(--border); }
 .legend .unmapped::before { background: var(--mark-bg); border: 1px solid var(--warn); }
+.legend .space::before { display: none; }
+/* a value with leading or trailing spaces keeps its text, so it gets a dotted underline instead of a tint */
+.space-flag { margin-left: 3px; font-size: 10px; line-height: 1; color: var(--warn);
+  opacity: .85; cursor: help; vertical-align: super; }
+#previewTable tbody td.num-space { text-decoration: underline dotted var(--warn); text-decoration-thickness: 2px;
+  text-underline-offset: 3px; text-decoration-skip-ink: none; cursor: help; }
 /* column kinds of the preview table: one tint per kind, header and cells share it */
 th.col-trade { background: var(--accent-bg); color: var(--accent); }
 #previewTable tbody td.col-trade { background: var(--accent-bg); }

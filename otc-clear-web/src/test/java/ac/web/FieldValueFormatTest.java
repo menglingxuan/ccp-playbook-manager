@@ -284,6 +284,48 @@ class FieldValueFormatTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void theVerticalViewCarriesTheNormalizedCopyForTheValueFilter() {
+        String baseName = "Format base " + suffix();
+        String baseId = createBaseProduct("CFETS", Map.of("name", baseName)).get("id").asString();
+        String path = "/api/catalog/base-products/" + baseId + "/fields";
+        assertThat(api.post(path, api.toJson(field("Trade Ref", "TEXT", null))).ok()).isTrue();
+        assertThat(api.post(path, api.toJson(field("Value Date", "DATE", "DATE|dd.MM.yyyy"))).ok()).isTrue();
+        assertThat(api.post(path, api.toJson(field("Booked At", "TIMESTAMP", null))).ok()).isTrue();
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", "VF " + baseName))).json().get("id").asString();
+
+        String csv = """
+                Trade Ref,Value Date,Booked At
+                VF-%s,09.11.2026,1794256440
+                """.formatted(suffix());
+        var upload = api.upload("/api/uploads", "vertical_" + suffix() + ".csv",
+                csv.getBytes(StandardCharsets.UTF_8));
+        var imported = api.post("/api/imports", api.toJson(Map.of(
+                "uploadId", upload.json().get("uploadId").asString(),
+                "force", false,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productId)))));
+        assertThat(imported.ok()).as(imported.body()).isTrue();
+        assertThat(imported.json().get("issues").toString()).as(imported.body()).isEqualTo("[]");
+
+        String batchId = imported.json().get("batches").get(0).get("batchId").asString();
+        String caseId = api.get("/api/batches/" + batchId + "/cases?page=1&size=10").json()
+                .get("items").get(0).get("id").asString();
+        JsonNode vertical = api.get("/api/cases/" + caseId + "/vertical").json();
+        Map<String, JsonNode> rows = new LinkedHashMap<>();
+        vertical.get("sections").get(0).get("rows").forEach(row -> rows.put(row.get("fieldKey").asString(), row));
+
+        // the cell keeps what the user typed, the copy is the ISO text a date: filter compares against
+        assertThat(rows.get("valueDate").get("value").asString()).isEqualTo("09.11.2026");
+        assertThat(rows.get("valueDate").get("normalized").asString()).isEqualTo("2026-11-09");
+        // a timestamp is filtered by its epoch text, but the copy still allows date / datetime tags
+        assertThat(rows.get("bookedAt").get("value").asString()).isEqualTo("1794256440");
+        assertThat(rows.get("bookedAt").get("normalized").asString()).isEqualTo("2026-11-09T20:34:00");
+        // text keeps no copy at all, so the filter falls back to the original text alone
+        assertThat(rows.get("tradeRef").path("normalized").isNull()
+                || rows.get("tradeRef").path("normalized").isMissingNode()).isTrue();
+    }
+
+    @Test
     void theCatalogueGroupsTheFormatsByValueType() {
         JsonNode groups = api.get("/api/meta/field-formats").json();
         assertThat(groups).isNotEmpty();

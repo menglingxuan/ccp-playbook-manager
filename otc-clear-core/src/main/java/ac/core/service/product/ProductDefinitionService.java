@@ -71,6 +71,14 @@ public class ProductDefinitionService {
 
     private static final Pattern PRODUCT_CODE = Pattern.compile("[A-Z0-9][A-Z0-9_.-]{0,63}");
 
+    /**
+     * Shape of a field key: a letter, then letters, digits or underscore.
+     *
+     * <p>Any letter is accepted, not just ASCII, so a column named {@code 金额} keeps a key its readers
+     * recognise; the key only has to be unique inside the product and usable in JSON and URLs.
+     */
+    private static final Pattern FIELD_KEY = Pattern.compile("[\\p{L}][\\p{L}\\p{N}_]{0,63}");
+
     /** Base product that owns the field definitions its products inherit. */
     public static final String FIELD_MODE_INHERIT = "INHERIT";
     /** Base product that only gathers products defining their own fields. */
@@ -302,7 +310,7 @@ public class ProductDefinitionService {
                 continue;
             }
             order++;
-            String fieldKey = suggestFieldKey(header, null,
+            String fieldKey = suggestFieldKey(header,
                     candidate -> baseRepository.fieldKeyExists(baseProductId, candidate));
             String valueTypeId = requireValueType(lookup, field);
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, fieldKey, header,
@@ -623,7 +631,7 @@ public class ProductDefinitionService {
                 continue;
             }
             order++;
-            String fieldKey = suggestFieldKey(header, null,
+            String fieldKey = suggestFieldKey(header,
                     candidate -> productRepository.fieldKeyExists(productId, candidate));
             productRepository.insertField(new ProductFieldRow(Ids.newId(), tenantId, productId, null,
                     fieldKey, header, header, List.of(), requireValueType(lookup, field),
@@ -875,10 +883,13 @@ public class ProductDefinitionService {
         java.util.function.Predicate<String> keyExists = productScoped
                 ? candidate -> productRepository.fieldKeyExists(ownerId, candidate)
                 : candidate -> baseRepository.fieldKeyExists(ownerId, candidate);
+        // An edit keeps the stored key unless the caller spells a new one: rows of every imported batch are
+        // keyed by it, so a header rename must not silently orphan them. A new field derives the key.
         String fieldKey = request.fieldKey() == null || request.fieldKey().isBlank()
-                ? suggestFieldKey(header, existing == null ? null : existing.fieldKey(), keyExists)
+                ? existing != null ? existing.fieldKey()
+                        : suggestFieldKey(header, keyExists)
                 : request.fieldKey().trim();
-        if (!fieldKey.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) {
+        if (!FIELD_KEY.matcher(fieldKey).matches()) {
             throw ApiException.invalid("Field key must start with a letter and contain only letters, "
                     + "digits and underscore");
         }
@@ -903,8 +914,17 @@ public class ProductDefinitionService {
         }
     }
 
-    private String suggestFieldKey(String header, String currentKey,
-            java.util.function.Predicate<String> keyExists) {
+    /**
+     * Suggests a field key for a column header.
+     *
+     * <p>A key has to match {@link #FIELD_KEY}: letters, digits and underscore, starting with a letter.
+     * The header therefore keeps its letters and digits (any script, so {@code 金额} stays readable as
+     * {@code 金额}, and {@code Amount (USD)} becomes {@code amountUsd}); a header that leaves nothing (a
+     * pure symbol such as {@code "$"}) falls back to {@code field}, and one that starts with a digit
+     * ({@code "2026 Amount"}) gets the same prefix, because an automatically derived key must never be
+     * the reason a column cannot be defined.
+     */
+    private String suggestFieldKey(String header, java.util.function.Predicate<String> keyExists) {
         StringBuilder sb = new StringBuilder();
         boolean upperNext = false;
         for (char c : header.toCharArray()) {
@@ -915,13 +935,15 @@ public class ProductDefinitionService {
                 upperNext = sb.length() > 0;
             }
         }
-        String baseKey = sb.length() == 0 ? "field" : sb.toString();
-        if (baseKey.equals(currentKey)) {
-            return baseKey;
+        String baseKey = sb.isEmpty() || Character.isDigit(sb.charAt(0))
+                ? "field" + sb : sb.toString();
+        // the whole key has to stay inside the 64 character limit, keeping room for the suffix
+        if (baseKey.length() > 60) {
+            baseKey = baseKey.substring(0, 60);
         }
         String candidate = baseKey;
         int suffix = 2;
-        while (keyExists.test(candidate) && !candidate.equals(currentKey)) {
+        while (keyExists.test(candidate)) {
             candidate = baseKey + suffix;
             suffix++;
         }
@@ -1130,7 +1152,7 @@ public class ProductDefinitionService {
 
     /** Validates the key of a field the product defines itself. */
     private String requireOwnedFieldKey(String fieldKey, String productId, String currentKey) {
-        if (!fieldKey.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) {
+        if (!FIELD_KEY.matcher(fieldKey).matches()) {
             throw ApiException.invalid("Field key must start with a letter and contain only letters, "
                     + "digits and underscore");
         }

@@ -14,6 +14,7 @@ import ac.core.service.meta.MetaSetNames;
 import ac.core.service.meta.MetaSetType;
 import ac.core.service.meta.RequiredMeta;
 import ac.core.service.product.ProductSchemaMapper;
+import ac.core.service.product.SchemaRefresher;
 import ac.domain.product.FieldFormats;
 import ac.domain.validation.RuleSyntaxException;
 import ac.domain.validation.ValidationRule;
@@ -161,11 +162,12 @@ public class DefinitionImportService {
     private final MetaLookup metaLookup;
     private final AuditService audit;
     private final TimeProvider time;
+    private final SchemaRefresher schemas;
     private final Map<String, Stored> plans = new ConcurrentHashMap<>();
 
     public DefinitionImportService(MetaRepository meta, BaseProductRepository bases,
             ProductRepository products, ProductSchemaMapper schemaMapper, MetaLookup metaLookup,
-            AuditService audit, TimeProvider time) {
+            AuditService audit, TimeProvider time, SchemaRefresher schemas) {
         this.meta = meta;
         this.bases = bases;
         this.products = products;
@@ -173,6 +175,7 @@ public class DefinitionImportService {
         this.metaLookup = metaLookup;
         this.audit = audit;
         this.time = time;
+        this.schemas = schemas;
     }
 
     /** A plan together with the parsed workbook it came from. */
@@ -1111,17 +1114,7 @@ public class DefinitionImportService {
 
         /** Recomputes the fingerprints of every definition, meta values influence them as well. */
         private void refreshSchemaHashes() {
-            MetaLookup.Lookup lookup = metaLookup.load(tenantId);
-            for (BaseProductRepository.BaseProductRow base : bases.listAll(tenantId)) {
-                String hash = schemaMapper
-                        .toBaseSchema(base, bases.listFields(tenantId, base.id()), lookup).schemaHash();
-                bases.updateSchemaHash(base.id(), hash, now);
-            }
-            for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
-                String hash = schemaMapper
-                        .toSchema(product, products.listFields(tenantId, product.id()), lookup).schemaHash();
-                products.updateSchemaHash(product.id(), hash, now);
-            }
+            schemas.refreshAll(tenantId);
         }
     }
 }

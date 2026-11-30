@@ -130,11 +130,16 @@ public class CaseService {
         Map<String, String> extras = toStringMap(json.toMapOrEmpty(record.extrasJson()));
         Map<String, String> formulas = codec.tradeFormulas(record.formulaJson());
         Map<String, String> managedFormulas = codec.managedFormulas(record.formulaJson());
+        // the normalized copy is what the value filter compares against, so a column written as
+        // 09.11.2026 still answers date:>=2026-01-01 without knowing its format
+        Map<String, Object> normalized = json.toMap(record.dataJson());
 
         List<VerticalView.VerticalRow> trade = new ArrayList<>();
         for (FieldDef field : schema.tradeFields()) {
+            Object copy = normalized.get(field.key());
             trade.add(new VerticalView.VerticalRow(field.key(), field.displayHeader(),
                     nullToEmpty(texts.trade(field.key())),
+                    copy == null ? null : String.valueOf(copy),
                     formulas.get(field.key()),
                     // the column shows the value type, which is the union of $FIELD_VALUE_TYPE and
                     // _FIELD_VALUE_TYPE, so the type filter of the console can reuse the same labels
@@ -144,11 +149,11 @@ public class CaseService {
 
         List<VerticalView.VerticalRow> managedRows = new ArrayList<>();
         texts.managed().forEach((key, value) -> managedRows.add(new VerticalView.VerticalRow(key, key, value,
-                managedFormulas.get(key), "TEXT", false)));
+                null, managedFormulas.get(key), "TEXT", false)));
 
         List<VerticalView.VerticalRow> extraRows = new ArrayList<>();
         extras.forEach((key, value) -> extraRows.add(new VerticalView.VerticalRow(key, key, value, null,
-                "TEXT", false)));
+                null, "TEXT", false)));
 
         List<VerticalView.VerticalSection> sections = new ArrayList<>();
         sections.add(new VerticalView.VerticalSection("trade", "交易字段", trade));

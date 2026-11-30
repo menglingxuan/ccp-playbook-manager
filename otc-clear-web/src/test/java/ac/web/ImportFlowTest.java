@@ -368,6 +368,33 @@ class ImportFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void previewFlagsValuesWithSurroundingSpaces() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
+                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
+        String csv = """
+                _Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+                note,SPC-%s-1 ,2026-01-02,2031-01-02,1000,USD,0.03,BUY
+                note,SPC-%s-2,2026-01-02,2031-01-02, 2000,USD,0.03,BUY
+                """.formatted(suffix, suffix);
+        var upload = api.upload("/api/uploads", "space_" + suffix + ".csv",
+                csv.getBytes(StandardCharsets.UTF_8));
+        String uploadId = upload.json().get("uploadId").asString();
+
+        JsonNode preview = api.post("/api/uploads/" + uploadId + "/preview",
+                api.toJson(Map.of("sheetIndex", 0, "productId", productCode))).json().get("preview");
+        assertThat(preview.get("sampleRows").get(0).get("padded").toString()).contains("tradeId");
+        assertThat(preview.get("sampleRows").get(1).get("padded").toString()).contains("notional");
+        assertThat(preview.get("issues").toString()).contains("SURROUNDING_SPACE");
+        // the stray space is only flagged, the imported value stays the text of the file
+        var imported = api.post("/api/imports", api.toJson(Map.of(
+                "uploadId", uploadId, "force", false,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
+        assertThat(imported.ok()).as(imported.body()).isTrue();
+        assertThat(imported.json().get("status").asString()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
     void stopAtFirstErrorEndsTheImportAtTheBrokenRow() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
@@ -654,6 +681,43 @@ class ImportFlowTest extends AbstractIntegrationTest {
         assertThat(reused.json().get("joined").asBoolean()).isFalse();
         assertThat(reused.json().get("taskId").asString()).isNotEqualTo(taskId);
         api.delete("/api/tasks/" + reused.json().get("taskId").asString());
+    }
+
+    @Test
+    void aSuccessfulAppendClearsTheFailureSummaryOfItsTask() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
+                "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
+        String taskName = "重试任务 " + suffix;
+
+        // a sheet whose headers match no field fails without creating a batch
+        var blockedUpload = api.upload("/api/uploads", "retry_blocked_" + suffix + ".csv",
+                "Alpha,Beta\r\n1,2\r\n".getBytes(StandardCharsets.UTF_8));
+        var blocked = api.post("/api/imports", api.toJson(Map.of(
+                "uploadId", blockedUpload.json().get("uploadId").asString(), "force", false,
+                "taskName", taskName,
+                "sheets", List.of(Map.of("sheetIndex", 0, "productId", productCode)))));
+        assertThat(blocked.ok()).as(blocked.body()).isTrue();
+        assertThat(blocked.json().get("status").asString()).isEqualTo("FAILED");
+        String taskId = blocked.json().get("taskId").asString();
+        JsonNode failed = api.get("/api/tasks/" + taskId).json().get("task");
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("message").asString()).contains("No sheet could be imported");
+        assertThat(api.get("/api/tasks/" + taskId).json().get("issues")).as(blocked.body()).isNotEmpty();
+
+        // importing under the same name appends to that task; the failure summary must not survive
+        JsonNode joined = importNamed("retry_" + suffix, "RT-" + suffix, productCode, taskName);
+        assertThat(joined.get("joined").asBoolean()).isTrue();
+        assertThat(joined.get("taskId").asString()).isEqualTo(taskId);
+        JsonNode taskDetail = api.get("/api/tasks/" + taskId).json();
+        JsonNode task = taskDetail.get("task");
+        assertThat(task.get("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(task.get("batchCount").asInt()).isEqualTo(1);
+        JsonNode message = task.path("message");
+        assertThat(message.isNull() || message.isMissingNode()).as(message.toString()).isTrue();
+        // the problem list follows the status: a clean task keeps no stale error of the failed attempt
+        assertThat(taskDetail.get("issues")).isEmpty();
+        api.delete("/api/tasks/" + taskId);
     }
 
     /** Imports the CSV under the given task name and returns the import response. */

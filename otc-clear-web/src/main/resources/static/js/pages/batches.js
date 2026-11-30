@@ -1152,6 +1152,12 @@ function visibleRows() {
   const headerQuery = parseQuery(filters.header);
   const valueQuery = parseQuery(filters.value);
   const formulaQuery = parseQuery(filters.formulaText);
+  /*
+   * The value filter tries the normalized copy first, so a date column written as 09.11.2026 still
+   * answers date:>=2026-01-01; the original text stays in the list because it is what users see and
+   * what the epoch based timestamp: tag compares against.
+   */
+  const valueTexts = (row) => (row.normalized ? [row.normalized, row.value] : [row.value]);
   let rows = fieldRows().filter((row) => {
     if (!headerQuery.empty
       && !headerQuery.predicate(row.header)
@@ -1159,7 +1165,7 @@ function visibleRows() {
       && !(headerQuery.plain && headerQuery.predicate(row.fieldKey))) {
       return false;
     }
-    if (!valueQuery.empty && !valueQuery.predicate(row.value)) {
+    if (!valueQuery.empty && !valueTexts(row).some((text) => valueQuery.predicate(text))) {
       return false;
     }
     if (!formulaQuery.empty && !formulaQuery.predicate(row.formula)) {

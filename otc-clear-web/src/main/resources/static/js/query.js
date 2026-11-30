@@ -149,7 +149,10 @@ function typedKey(kind, text) {
     return digits >= 13 ? Number(raw) : Number(raw) * 1000;
   }
   if (kind === 'time') {
-    const time = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    // a clock cell is HH:mm[:ss]; a date time cell contributes the clock it carries, so time: works
+    // on date time and timestamp columns too
+    const time = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+      ?? raw.match(/[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/);
     return time ? `${pad2(time[1])}:${time[2]}:${time[3] ?? '00'}` : '';
   }
   const date = raw.match(/^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?/);

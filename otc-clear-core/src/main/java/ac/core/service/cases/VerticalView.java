@@ -43,14 +43,15 @@ public record VerticalView(
     /**
      * One field row.
      *
-     * @param fieldKey field key or managed key
-     * @param header   display header
-     * @param value    display value, empty string when blank
-     * @param formula  formula text when the source cell had one
-     * @param type     field type name
-     * @param key      true for the product unique field
+     * @param fieldKey   field key or managed key
+     * @param header     display header
+     * @param value      display value, empty string when blank
+     * @param normalized normalized copy in ISO text form, {@code null} when the type keeps none
+     * @param formula    formula text when the source cell had one
+     * @param type       field type name
+     * @param key        true for the product unique field
      */
-    public record VerticalRow(String fieldKey, String header, String value, String formula, String type,
-            boolean key) {
+    public record VerticalRow(String fieldKey, String header, String value, String normalized,
+            String formula, String type, boolean key) {
     }
 }
