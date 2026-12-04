@@ -34,9 +34,13 @@ class BatchCompareTest extends AbstractIntegrationTest {
                 TC-2,second,TL-%s-2,2026-02-03,2031-02-03,9999,EUR,0.02,SELL
                 """.formatted(suffix, suffix));
 
-        JsonNode values = compare(left, right, "VALUES", "KEY", false);
+        // the rows are paired by the Trade ID column on both sides
+        JsonNode values = compare(left, right, "VALUES", "COLUMN", false, "tradeId", "tradeId");
         assertThat(values.get("mode").asString()).isEqualTo("VALUES");
-        assertThat(values.get("align").asString()).isEqualTo("KEY");
+        assertThat(values.get("align").asString()).isEqualTo("COLUMN");
+        assertThat(values.get("leftAlignField").get("key").asString()).isEqualTo("tradeId");
+        assertThat(values.get("leftAlignField").get("header").asString()).isEqualTo("Trade ID");
+        assertThat(values.get("rightAlignField").get("key").asString()).isEqualTo("tradeId");
         assertThat(values.get("truncated").asBoolean()).isFalse();
         // same product on both sides: identical field lists, no field differences
         assertThat(values.get("summary").get("fieldsDifferent").asInt()).isZero();
@@ -60,7 +64,7 @@ class BatchCompareTest extends AbstractIntegrationTest {
         assertThat(value.get("rightValue").asString()).isEqualTo("9999");
 
         // field names only: no case rows are compared
-        JsonNode fields = compare(left, right, "FIELDS", "KEY", false);
+        JsonNode fields = compare(left, right, "FIELDS", "COLUMN", false, "tradeId", "tradeId");
         assertThat(fields.get("mode").asString()).isEqualTo("FIELDS");
         assertThat(fields.get("cases")).isEmpty();
         assertThat(fields.get("fields")).hasSize(9);
@@ -80,11 +84,11 @@ class BatchCompareTest extends AbstractIntegrationTest {
                 TC-1,first,TO-%s-1,2026-01-02,2031-01-02,1000,USD,0.03,BUY
                 """.formatted(suffix, suffix));
 
-        JsonNode withoutOrder = compare(left, right, "VALUES", "KEY", false);
+        JsonNode withoutOrder = compare(left, right, "VALUES", "COLUMN", false, "tradeId", "tradeId");
         assertThat(withoutOrder.get("summary").get("casesSame").asInt()).isEqualTo(2);
         assertThat(withoutOrder.get("summary").get("orderDifferent").asBoolean()).isFalse();
 
-        JsonNode withOrder = compare(left, right, "VALUES", "KEY", true);
+        JsonNode withOrder = compare(left, right, "VALUES", "COLUMN", true, "tradeId", "tradeId");
         assertThat(withOrder.get("compareOrder").asBoolean()).isTrue();
         assertThat(withOrder.get("summary").get("orderDifferent").asBoolean()).isTrue();
         List<String> statuses = new ArrayList<>();
@@ -104,7 +108,7 @@ class BatchCompareTest extends AbstractIntegrationTest {
                 TC-9,second,TM-%s-1,2026-01-02,2031-01-02,1000.00,USD,0.0300,BUY
                 """.formatted(suffix));
 
-        JsonNode result = compare(left, right, "VALUES", "KEY", false);
+        JsonNode result = compare(left, right, "VALUES", "COLUMN", false, "tradeId", "tradeId");
         assertThat(result.get("cases")).hasSize(1);
         JsonNode row = result.get("cases").get(0);
         assertThat(row.get("status").asString()).isEqualTo("DIFFERENT");
@@ -119,6 +123,33 @@ class BatchCompareTest extends AbstractIntegrationTest {
         assertThat(values).containsKeys("notional", "fixedRate");
         assertThat(values.get("notional").get("leftValue").asString()).isEqualTo("1000");
         assertThat(values.get("notional").get("rightValue").asString()).isEqualTo("1000.00");
+    }
+
+    @Test
+    void alignsRowsByAColumnChosenPerSide() {
+        String product = productWithFields("MW", "IRS", KEEP_FIELDS);
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        String left = importBatch(product, "cmp_side_a_" + suffix, """
+                TC-1,first,TP-%s-1,2026-01-02,2031-01-02,1000,USD,0.03,BUY
+                TC-2,second,TP-%s-2,2026-02-03,2031-02-03,2000,EUR,0.02,SELL
+                """.formatted(suffix, suffix));
+        // the same trades in the opposite order, their codes written into the Direction column
+        String right = importBatch(product, "cmp_side_b_" + suffix, """
+                TC-2,second,ZZ-%s-2,2026-02-03,2031-02-03,2000,EUR,0.02,TP-%s-2
+                TC-1,first,ZZ-%s-1,2026-01-02,2031-01-02,1000,USD,0.03,TP-%s-1
+                """.formatted(suffix, suffix, suffix, suffix));
+
+        // the left side pairs by Trade ID while the right side pairs by Direction
+        JsonNode result = compare(left, right, "VALUES", "COLUMN", false, "tradeId", "direction");
+        assertThat(result.get("leftAlignField").get("header").asString()).isEqualTo("Trade ID");
+        assertThat(result.get("rightAlignField").get("header").asString()).isEqualTo("Direction");
+        // both rows found their partner even though the key values differ per side
+        assertThat(result.get("summary").get("casesCompared").asInt()).isEqualTo(2);
+        assertThat(result.get("summary").get("casesLeftOnly").asInt()).isZero();
+        assertThat(result.get("summary").get("casesRightOnly").asInt()).isZero();
+        assertThat(result.get("cases")).hasSize(2);
+        result.get("cases").forEach(row ->
+                assertThat(row.get("status").asString()).isEqualTo("DIFFERENT"));
     }
 
     @Test
@@ -141,16 +172,45 @@ class BatchCompareTest extends AbstractIntegrationTest {
                 api.toJson(Map.of("rightBatchId", otherId, "mode", "NOPE"))).status()).isEqualTo(400);
         assertThat(api.post("/api/batches/" + batchId + "/compare",
                 api.toJson(Map.of("rightBatchId", otherId, "align", "NOPE"))).status()).isEqualTo(400);
+        // the removed unique key alignment is no longer accepted
+        assertThat(api.post("/api/batches/" + batchId + "/compare",
+                api.toJson(Map.of("rightBatchId", otherId, "align", "KEY"))).status()).isEqualTo(400);
+        // COLUMN alignment needs a column on both sides
+        assertThat(api.post("/api/batches/" + batchId + "/compare",
+                api.toJson(Map.of("rightBatchId", otherId, "align", "COLUMN"))).status()).isEqualTo(400);
+        assertThat(api.post("/api/batches/" + batchId + "/compare",
+                api.toJson(Map.of("rightBatchId", otherId, "align", "COLUMN",
+                        "leftFieldKey", "tradeId"))).status()).isEqualTo(400);
+        assertThat(api.post("/api/batches/" + batchId + "/compare",
+                api.toJson(Map.of("rightBatchId", otherId, "align", "COLUMN",
+                        "leftFieldKey", "tradeId", "rightFieldKey", "noSuchField"))).status())
+                .isEqualTo(400);
         assertThat(api.post("/api/batches/" + batchId + "/compare",
                 api.toJson(Map.of())).status()).isEqualTo(400);
+        // no align means ROW, which needs no column at all
+        var defaulted = api.post("/api/batches/" + batchId + "/compare",
+                api.toJson(Map.of("rightBatchId", otherId)));
+        assertThat(defaulted.ok()).as(defaulted.body()).isTrue();
+        assertThat(defaulted.json().get("align").asString()).isEqualTo("ROW");
     }
 
     private JsonNode compare(String left, String right, String mode, String align, boolean compareOrder) {
+        return compare(left, right, mode, align, compareOrder, null, null);
+    }
+
+    private JsonNode compare(String left, String right, String mode, String align, boolean compareOrder,
+            String leftFieldKey, String rightFieldKey) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("rightBatchId", right);
         payload.put("mode", mode);
         payload.put("align", align);
         payload.put("compareOrder", compareOrder);
+        if (leftFieldKey != null) {
+            payload.put("leftFieldKey", leftFieldKey);
+        }
+        if (rightFieldKey != null) {
+            payload.put("rightFieldKey", rightFieldKey);
+        }
         var response = api.post("/api/batches/" + left + "/compare", api.toJson(payload));
         assertThat(response.ok()).as(response.body()).isTrue();
         return response.json();

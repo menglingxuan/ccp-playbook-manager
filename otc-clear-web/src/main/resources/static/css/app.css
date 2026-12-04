@@ -179,19 +179,25 @@ th.num { text-align: center; }
 /* long identifiers stay readable: widening the column reveals more, never wraps */
 /* long identifiers stay readable: the zero-width block keeps the column shrinkable, so widening
    the column reveals more of the uuid instead of the table always growing to the full text */
-td.id-cell .ellipsis { display: block; width: 0; min-width: 100%; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-td.id-cell { white-space: nowrap; }
-/* the id column keeps its full uuid readable; the name column stays comfortably wide */
-table thead th.id-col { width: 272px; }
+td.id-cell { max-width: 0; white-space: nowrap; }
+td.id-cell .id-open { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; text-align: left; background: none; border: 0; padding: 0; font: inherit;
+  color: var(--accent); cursor: pointer; }
+td.id-cell .id-open:hover { text-decoration: underline; }
+/* the task id column is narrow on purpose: the uuid is clipped and a click shows and copies it */
+table thead th.id-col { width: 80px; }
 table thead th.name-col { width: 200px; }
+/* the batch list shows many columns, so its name column keeps half of the width a long name used to
+   take: the cell clips with an ellipsis and the inline editor overlays the neighbours */
+table thead th.batch-name-col { width: 145px; }
 table thead th.source-col { width: 240px; }
-td.name-cell { max-width: 0; }
+td.name-cell { max-width: 0; position: relative; }
 td.name-cell .name-edit { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; text-align: left; background: none; border: 0; padding: 0; font: inherit;
   color: var(--text); cursor: text; }
 td.name-cell .name-edit:hover { color: var(--accent); }
-td.name-cell input.name-input { width: 100%; padding: 2px 6px; border: 1px solid var(--accent);
+td.name-cell input.name-input { position: absolute; top: 1px; left: 0; z-index: 3;
+  width: 280px; max-width: 55vw; padding: 2px 6px; border: 1px solid var(--accent);
   border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 /* a source file that is no longer on disk keeps the row readable but marks the path as stale */
 .source-missing { text-decoration: line-through; color: var(--muted); }
@@ -924,6 +930,10 @@ td.rid { font-family: var(--mono); font-size: 11px; line-height: 1.45; word-brea
   border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600;
 }
 .cmp-summary .chip.cmp-filter:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-bg); }
+/* a chip whose counter is zero would filter everything away, so it stays visible but inert */
+.cmp-summary .chip.cmp-filter:disabled { cursor: default; opacity: .55; }
+.cmp-summary .chip.cmp-filter:disabled:hover { border-color: transparent; }
+.cmp-section .cmp-count { color: var(--muted); font-size: 12px; font-weight: 400; }
 .cmp-section {
   margin: 16px 0 8px; font-size: 13px;
   display: flex; align-items: center; gap: 12px;
@@ -947,6 +957,35 @@ td.rid { font-family: var(--mono); font-size: 11px; line-height: 1.45; word-brea
 .cmp-table td.val { white-space: normal; word-break: break-word; max-width: 220px; }
 .cmp-table td.formula { color: var(--accent); white-space: normal; word-break: break-word; max-width: 180px; }
 .cmp-side { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+/* batch comparison: one column picker per side, used by the "按列" alignment; the field search sits
+   inside the dropdown panel */
+.cmp-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 8px; }
+/* the author display rule above would otherwise beat the browser's own [hidden] rule */
+.cmp-columns[hidden] { display: none; }
+.cmp-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.cmp-col-head { display: flex; align-items: baseline; gap: 8px; }
+.cmp-col-label { font-size: 11.5px; color: var(--muted); }
+.cmp-col-count { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.combo { position: relative; }
+.combo-trigger {
+  display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box;
+  padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--text); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.combo-trigger .ico { margin-left: auto; color: var(--muted); flex: 0 0 auto; }
+.combo-trigger .combo-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-trigger.placeholder .combo-value { color: var(--muted); }
+.combo-trigger:hover:not(:disabled) { border-color: var(--accent); }
+.combo-trigger:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.combo-trigger:disabled { opacity: .6; cursor: not-allowed; }
+.combo-panel {
+  position: fixed; z-index: 70; display: flex; flex-direction: column;
+  padding: 6px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface); box-shadow: 0 10px 26px rgba(0, 0, 0, .16);
+}
+/* the author display rule above would otherwise beat the browser's own [hidden] rule */
+.combo-panel[hidden] { display: none; }
+.combo-panel .picker-list { max-height: 240px; margin-top: 4px; overflow: auto; }
 .cmp-table tr.cmp-field[data-detail="1"] { cursor: pointer; }
 .cmp-table tr.cmp-field[data-detail="1"]:hover td { background: var(--hover); }
 .cmp-table td.attr-chips { line-height: 1.9; }
@@ -1796,6 +1835,16 @@ tr.row-open > td { background: var(--accent-bg); }
 .bulk-info-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 
 /* ---------- export transient overrides ---------- */
+/* the four CSV switches sit on one line, each label keeping its two line text; the row only wraps
+   when the dialog becomes narrow */
+.exp-options { grid-column: 1 / -1; }
+.exp-option-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 18px; }
+.exp-option-row .exp-option {
+  display: inline-flex; align-items: flex-start; gap: 6px; margin: 0;
+  font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer;
+}
+.exp-option-row .exp-option input { width: 13px; height: 13px; flex: 0 0 auto; padding: 0; margin: 1px 0 0; }
+.exp-option-row .exp-option-text { display: inline-block; line-height: 1.4; }
 .exp-override {
   margin-top: 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--surface-2); padding: 10px 12px;
@@ -1892,8 +1941,8 @@ tr.row-open > td { background: var(--accent-bg); }
 .issue-drawer-pager .tool-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* ---------- export record detail drawer ---------- */
-.exp-preview-table th.icon-cell, .exp-preview-table td.icon-cell { width: 38px; text-align: center; padding-right: 2px; }
-.exp-preview-table td.icon-cell .icon-btn { margin: 0 auto; }
+.exp-preview-table th.icon-cell, .exp-preview-table td.icon-cell { width: 66px; text-align: center; padding-right: 2px; }
+.exp-preview-table td.icon-cell .icon-btn { margin: 0 1px; }
 /* vertical view of a stored row: column number, header and value side by side */
 .exp-vrow { grid-template-columns: 44px 200px minmax(0, 1fr); align-items: baseline; }
 .exp-vrow .vcol-no {
@@ -1901,10 +1950,22 @@ tr.row-open > td { background: var(--accent-bg); }
   padding-right: 4px; border-right: 1px solid var(--border);
 }
 .exp-vrow .vkey { color: var(--text); font-size: 12.5px; }
+/* a field exported with its formula error text keeps the header readable but marks the row */
+.exp-vrow-error .vkey { color: var(--warn); font-weight: 600; }
+.exp-vrow-error .vval { color: var(--warn); }
+.exp-vrow .exp-err-badge {
+  display: inline-flex; align-items: center; vertical-align: middle; margin-left: 4px;
+  color: var(--warn); cursor: help;
+}
 .exp-vrow-head {
   position: sticky; top: 0; z-index: 1; background: var(--surface);
-  border-bottom: 1px solid var(--border); padding-top: 2px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--border); padding-top: 8px; padding-bottom: 4px;
 }
+/* the sticky header only covers its own box, so the body must not keep a top padding: the rows
+   would keep scrolling through that gap just above the header */
+#vertBody { padding-top: 0; }
+/* the body lost its top padding, so a status message inside it brings its own */
+#vertBody > .muted { padding-top: 8px; }
 .exp-vrow-head .vcol-no, .exp-vrow-head .vkey, .exp-vrow-head .vval {
   font-size: 11.5px; font-weight: 600; color: var(--muted); font-family: inherit;
 }
@@ -1915,6 +1976,25 @@ tr.row-open > td { background: var(--accent-bg); }
 .exp-meta-item .k { font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
 .exp-meta-item .v { font-size: 12.5px; overflow-wrap: anywhere; }
 .exp-meta-item .v .exp-ov-row { white-space: normal; }
+/* the failed formulas get the whole drawer width: a row per cell with the position, the field, the
+   error code and the formula that could not be computed */
+.exp-meta-item.exp-meta-wide { grid-column: 1 / -1; }
+.exp-err-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.exp-err-table th {
+  text-align: left; font-weight: 600; color: var(--muted); padding: 2px 8px 2px 0;
+  border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.exp-err-table td {
+  padding: 2px 8px 2px 0; border-bottom: 1px dashed var(--border);
+  white-space: nowrap; max-width: 340px; overflow: hidden; text-overflow: ellipsis;
+}
+.exp-err-table td.exp-err-code { color: var(--warn); }
+.exp-err-table tr:last-child td { border-bottom: 0; }
+/* the formula behind a failed cell, clipped so a long expression cannot widen the row */
+.exp-ov-formula {
+  color: var(--accent); max-width: 260px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; cursor: help;
+}
 .exp-preview-table th { white-space: nowrap; }
 .exp-preview-table td {
   font-size: 12px; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis;

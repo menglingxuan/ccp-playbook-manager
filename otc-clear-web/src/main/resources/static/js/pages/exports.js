@@ -1,6 +1,8 @@
 import { del, get, query } from '../api.js';
 import * as ui from '../ui.js';
 import * as batchCard from '../batch-card.js';
+import { openExportRowCompare } from '../export-compare.js';
+import { openExportCompare } from '../export-record-compare.js';
 import { bindRemarks, remarkHtml } from '../remark.js';
 import { parseScopedQuery, QUERY_HELP } from '../query.js';
 
@@ -96,6 +98,8 @@ function formulaErrorCell(item) {
       <span class="chip warn mono">行 ${error.row}</span>
       <span>${ui.escapeHtml(error.header || error.fieldKey || '—')}</span>
       <span class="mono" title="${ui.escapeHtml(error.error || '')}">${ui.escapeHtml(error.error || '')}</span>
+      ${error.formula ? `<span class="mono exp-ov-formula" title="${ui.escapeHtml(error.formula)}">${
+    ui.escapeHtml(error.formula)}</span>` : ''}
     </div>`).join('');
   return `<details class="exp-ov">
       <summary><span class="badge warn exp-ov-pill" title="公式重算失败 ${total} 个单元格，已按错误文本导出，点击展开明细">${total} 个</span></summary>
@@ -140,6 +144,7 @@ function rowHtml(item) {
       <td>
         <div class="row-actions">
           ${ui.iconButton('eye', '查看数据详情', 'sm', `data-detail="${ui.escapeHtml(item.id)}"`)}
+          ${ui.iconButton('diff', '与其它导出记录对比', 'sm', `data-compare-export="${ui.escapeHtml(item.id)}"`)}
           ${download}
           ${ui.iconButton('trash', '删除导出记录', 'sm danger', `data-delete="${ui.escapeHtml(item.id)}"`)}
         </div>
@@ -225,6 +230,26 @@ function openExportVerticalDrawer(item, startRow = 0) {
   let index = Math.max(0, startRow);
   let rowNeedle = '';
 
+  /**
+   * Formula errors of this export, keyed by data row and column header.
+   *
+   * <p>The stored error carries the coordinate inside the source workbook, which says nothing about
+   * the written CSV; {@code exportRow} is the row this record was written to, so the vertical view
+   * can badge the field that was exported with its error text.
+   */
+  const formulaErrorsByRow = new Map();
+  for (const error of formulaErrorsOf(item)) {
+    const row = Number(error.exportRow);
+    const header = String(error.header || error.fieldKey || '').trim().toLowerCase();
+    if (!Number.isFinite(row) || row <= 0 || !header) {
+      continue;
+    }
+    if (!formulaErrorsByRow.has(row)) {
+      formulaErrorsByRow.set(row, new Map());
+    }
+    formulaErrorsByRow.get(row).set(header, error);
+  }
+
   /** Short preview of a row, used as the label of the row selector. */
   const rowLabel = (row, position) => {
     const firstValue = row.find((cell) => cell && cell.trim() !== '') || '';
@@ -289,6 +314,8 @@ function openExportVerticalDrawer(item, startRow = 0) {
     }
     const row = preview.rows[Math.min(index, preview.rows.length - 1)] || [];
     const onlyEmpty = $('#vertOnlyEmpty').checked;
+    // the formula errors of the row on screen, so a field exported with "#N/A" is badged
+    const rowErrors = formulaErrorsByRow.get(index + 1) || new Map();
     const matchesQuery = parseScopedQuery(($('#vertFieldSearch').value || '').trim(),
       searchScopes, searchAll);
     const items = preview.headers
@@ -298,11 +325,17 @@ function openExportVerticalDrawer(item, startRow = 0) {
         value: row[column] === undefined || row[column] === null ? '' : String(row[column]),
       }))
       .filter((item) => (!onlyEmpty || item.value === '') && matchesQuery(item));
-    const rows = items.map((item) => `<div class="vrow exp-vrow">
+    const rows = items.map((item) => {
+      const failure = rowErrors.get(item.header.trim().toLowerCase());
+      return `<div class="vrow exp-vrow${failure ? ' exp-vrow-error' : ''}">
           <div class="vcol-no" title="第 ${item.column + 1} 列">${item.column + 1}</div>
-          <div class="vkey">${ui.escapeHtml(item.header)}</div>
+          <div class="vkey">${ui.escapeHtml(item.header)}${failure
+    ? `<span class="exp-err-badge" title="${ui.escapeHtml(
+      `公式错误：${failure.error || '无法计算'}${failure.formula ? `\n公式：${failure.formula}` : ''}`)}">${
+      ui.icon('alert', 11)}</span>` : ''}</div>
           <div class="vval ${item.value === '' ? 'blank' : ''}">${item.value === '' ? '—' : ui.escapeHtml(item.value)}</div>
-        </div>`);
+        </div>`;
+    });
     body.innerHTML = rows.length
       ? `<div class="vrow exp-vrow exp-vrow-head">
           <div class="vcol-no">#</div>
@@ -310,7 +343,8 @@ function openExportVerticalDrawer(item, startRow = 0) {
           <div class="vval">值</div>
         </div>` + rows.join('')
       : '<div class="muted">没有匹配的字段。</div>';
-    $('#vertFieldCount').textContent = `显示 ${items.length} / ${preview.headers.length} 个字段`;
+    $('#vertFieldCount').textContent = `显示 ${items.length} / ${preview.headers.length} 个字段${
+      rowErrors.size ? ` · 本行 ${rowErrors.size} 个公式错误` : ''}`;
   };
 
   const renderAll = () => {
@@ -385,10 +419,15 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
   const overrides = overridesOf(item);
   const formulaErrors = formulaErrorsOf(item);
   const formulaErrorBlock = formulaErrors.length
-    ? `<div class="exp-meta-item"><div class="k">公式错误</div><div class="v">${formulaErrors.map((error) =>
-      `<div class="exp-ov-row"><span class="chip warn mono">行 ${error.row}</span>`
-      + `<span>${ui.escapeHtml(error.header || error.fieldKey || '—')}</span>`
-      + `<span class="mono">${ui.escapeHtml(error.error || '')}</span></div>`).join('')}</div></div>`
+    ? `<div class="exp-meta-item exp-meta-wide"><div class="k">公式错误</div>
+      <table class="exp-err-table"><thead><tr><th>行</th><th>字段</th><th>错误</th><th>公式</th></tr></thead>
+      <tbody>${formulaErrors.map((error) => `<tr>
+        <td class="mono">行 ${error.row}</td>
+        <td>${ui.escapeHtml(error.header || error.fieldKey || '—')}</td>
+        <td class="mono exp-err-code">${ui.escapeHtml(error.error || '')}</td>
+        <td class="mono exp-ov-formula" title="${ui.escapeHtml(error.formula || '')}">${
+        error.formula ? ui.escapeHtml(error.formula) : '<span class="muted">—</span>'}</td>
+      </tr>`).join('')}</tbody></table></div>`
     : '';
   const overrideBlock = overrides.length
     ? `<div class="exp-meta-item"><div class="k">临时更新</div><div class="v">${overrides.map((override) =>
@@ -470,7 +509,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     const visible = preview.rows
       .map((row, position) => ({ row, position }))
       .filter((entry) => matches(entry.row));
-    const header = `<tr><th class="num">#</th><th class="icon-cell" data-no-resize="true">查看</th>${preview.headers
+    const header = `<tr><th class="num">#</th><th class="icon-cell" data-no-resize="true">操作</th>${preview.headers
       .map((value) => `<th>${ui.escapeHtml(value)}</th>`).join('')}</tr>`;
     const body = visible.map((entry) => `
       <tr><td class="num rowno">${entry.position + 1}</td>
@@ -483,6 +522,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
               <circle cx="8" cy="8" r="1.9"></circle>
             </svg>
           </button>
+          ${ui.iconButton('diff', '与其它导出记录或已导入用例对比该行', 'sm', `data-compare-row="${entry.position}"`)}
         </td>
         ${entry.row
     .map((cell) => `<td class="mono" title="${ui.escapeHtml(cell || '')}">${cell === '' ? '—' : ui.escapeHtml(cell)}</td>`)
@@ -495,6 +535,12 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
       button.addEventListener('click', () => {
         // the vertical view replaces the table view so only one drawer is on screen
         openExportVerticalDrawer(item, Number(button.dataset.verticalRow));
+        close();
+      });
+    });
+    table.querySelectorAll('button[data-compare-row]').forEach((button) => {
+      button.addEventListener('click', () => {
+        openExportRowCompare(item, Number(button.dataset.compareRow));
         close();
       });
     });
@@ -593,6 +639,14 @@ async function load() {
     });
     ui.byId('exportRows').querySelectorAll('[data-batch-card]').forEach((button) => {
       button.addEventListener('click', () => showBatchCard(button, button.dataset.batchCard));
+    });
+    ui.byId('exportRows').querySelectorAll('[data-compare-export]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const item = result.items.find((entry) => entry.id === button.dataset.compareExport);
+        if (item) {
+          openExportCompare(item);
+        }
+      });
     });
     ui.byId('exportRows').querySelectorAll('a[data-ov-confirm]').forEach((link) => {
       link.addEventListener('click', (event) => {

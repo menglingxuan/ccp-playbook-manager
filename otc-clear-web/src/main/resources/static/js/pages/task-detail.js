@@ -2,12 +2,15 @@ import { del, get, patch, post } from '../api.js';
 import * as issueList from '../issue-list.js';
 import * as ui from '../ui.js';
 import { createBatchPicker } from '../batch-picker.js';
+import { createColumnPicker } from '../column-picker.js';
 import { bindRemarks, remarkHtml } from '../remark.js';
 
 const taskId = document.body.dataset.taskId;
 const NAME_MAX_LENGTH = 256;
 
-const ALIGN_LABEL = { KEY: '按唯一键', ROW: '按行号', TESTCASE: '按用例 ID' };
+const ALIGN_LABEL = { ROW: '按行号', TESTCASE: '按 $internal_data_id', COLUMN: '按列' };
+/** Product fields per batch, kept for the dialog lifetime so the two sides load once each. */
+const fieldCache = new Map();
 const STATUS_LABEL = {
   SAME: '一致',
   DIFFERENT: '不同',
@@ -36,6 +39,8 @@ function startRename(button) {
   input.className = 'name-input';
   input.maxLength = NAME_MAX_LENGTH;
   input.value = original;
+  // the cell clips a long name, so the editor repeats it as a tooltip while it is open
+  input.title = original;
   button.replaceWith(input);
   input.focus();
   input.select();
@@ -102,8 +107,11 @@ async function load() {
 
     const rows = detail.batches.map((batch) => `
       <tr>
-        <td class="mono"><a href="/batches/${encodeURIComponent(batch.id)}">${batch.id.slice(0, 8)}</a></td>
-        <td>${nameCell(batch)}</td>
+        <td class="mono id-cell">
+          <button type="button" class="id-open" data-copy-text="${ui.escapeHtml(batch.id)}"
+                  title="${ui.escapeHtml(batch.id)}（点击复制）">${ui.escapeHtml(batch.id.slice(0, 8))}</button>
+        </td>
+        <td class="name-cell">${nameCell(batch)}</td>
         <td>${ui.escapeHtml(batch.productName || '—')}</td>
         <td>${ui.escapeHtml(batch.sheetName || '—')}</td>
         <td class="num">${batch.headerRow}</td>
@@ -113,13 +121,14 @@ async function load() {
         <td class="mono">${ui.escapeHtml(batch.createdAt)}</td>
         <td class="remark-col">${remarkHtml('batch', batch.id, batch.note)}</td>
         <td><div class="row-actions">
-          ${ui.iconLink('layers', `/batches/${encodeURIComponent(batch.id)}`, '打开批次工作台', 'sm')}
+          ${ui.iconLink('eye', `/batches/${encodeURIComponent(batch.id)}`, '打开批次工作台', 'sm')}
           ${ui.iconButton('diff', '与其它批次对比', 'sm', `data-compare="${ui.escapeHtml(batch.id)}"`)}
         </div></td>
       </tr>`);
     ui.setHtml('batchRows', rows.length ? rows.join('')
       : '<tr><td colspan="11" class="empty">没有成功导入的批次</td></tr>');
     bindRemarks(ui.byId('batchRows'));
+    ui.bindCopyCells(ui.byId('batchRows'));
     ui.byId('batchRows').querySelectorAll('button[data-rename]').forEach((button) => {
       button.addEventListener('click', () => startRename(button));
     });
@@ -157,9 +166,13 @@ function openCompare(leftBatchId) {
     <div class="be-field">
       <label class="be-label">行对齐方式</label>
       <div class="setting-list">
-        <label class="setting"><input type="radio" name="cmpAlign" value="KEY" checked>按唯一键</label>
-        <label class="setting"><input type="radio" name="cmpAlign" value="ROW">按行号</label>
-        <label class="setting"><input type="radio" name="cmpAlign" value="TESTCASE">按用例 ID</label>
+        <label class="setting"><input type="radio" name="cmpAlign" value="ROW" checked>按行号</label>
+        <label class="setting"><input type="radio" name="cmpAlign" value="TESTCASE">按 $internal_data_id</label>
+        <label class="setting"><input type="radio" name="cmpAlign" value="COLUMN">按列</label>
+      </div>
+      <div class="cmp-columns" id="cmpAlignColumns" hidden>
+        <div id="cmpLeftColumnHost"></div>
+        <div id="cmpRightColumnHost"></div>
       </div>
     </div>
     <div class="be-field">
@@ -170,24 +183,89 @@ function openCompare(leftBatchId) {
     </div>`, `
     <button class="tool-btn" data-act="cancel">取消</button>
     <button class="tool-btn primary" data-act="start">开始对比</button>`);
-  const picker = createBatchPicker(modal.root.querySelector('#cmpBatchHost'), {
+  const root = modal.root;
+  const columnsBox = root.querySelector('#cmpAlignColumns');
+  const leftColumns = createColumnPicker(root.querySelector('#cmpLeftColumnHost'),
+    { label: '左侧列（当前批次）' });
+  const rightColumns = createColumnPicker(root.querySelector('#cmpRightColumnHost'),
+    { label: '右侧列（对比批次）' });
+
+  let rightFieldsToken = 0;
+
+  /** Product fields of one batch; both sides usually share the product, so the answer is cached. */
+  const fieldsOf = async (batchId) => {
+    if (!batchId) {
+      return [];
+    }
+    if (!fieldCache.has(batchId)) {
+      fieldCache.set(batchId, (async () => {
+        const batch = await get(`/api/batches/${encodeURIComponent(batchId)}`);
+        const product = await get(`/api/products/${encodeURIComponent(batch.productId)}`);
+        return (product.fields || []).map((field) => ({ key: field.key, header: field.header }));
+      })().catch((error) => {
+        fieldCache.delete(batchId);
+        throw error;
+      }));
+    }
+    return fieldCache.get(batchId);
+  };
+
+  const syncAlign = () => {
+    const align = root.querySelector('input[name="cmpAlign"]:checked').value;
+    columnsBox.hidden = align !== 'COLUMN';
+  };
+
+  const picker = createBatchPicker(root.querySelector('#cmpBatchHost'), {
     currentTaskId: taskId,
     excludeId: leftBatchId,
+    onPick: async (batch) => {
+      const token = ++rightFieldsToken;
+      if (!batch) {
+        rightColumns.setFields([]);
+        return;
+      }
+      try {
+        const fields = await fieldsOf(batch.id);
+        if (token === rightFieldsToken) {
+          rightColumns.setFields(fields);
+        }
+      } catch (error) {
+        if (token === rightFieldsToken) {
+          rightColumns.setFields([]);
+          ui.showError(error);
+        }
+      }
+    },
   });
-  modal.root.querySelector('[data-act="cancel"]').addEventListener('click', () => modal.close());
-  modal.root.querySelector('[data-act="start"]').addEventListener('click', async () => {
+
+  fieldsOf(leftBatchId).then((fields) => leftColumns.setFields(fields))
+    .catch((error) => ui.showError(error));
+  root.querySelectorAll('input[name="cmpAlign"]').forEach((radio) => {
+    radio.addEventListener('change', syncAlign);
+  });
+  syncAlign();
+
+  root.querySelector('[data-act="cancel"]').addEventListener('click', () => modal.close());
+  root.querySelector('[data-act="start"]').addEventListener('click', async () => {
     const rightBatchId = picker.value() ? picker.value().id : '';
     if (!rightBatchId) {
       ui.toast('请先选择要对比的批次', 'bad');
       picker.focus();
       return;
     }
-    const mode = modal.root.querySelector('input[name="cmpMode"]:checked').value;
-    const align = modal.root.querySelector('input[name="cmpAlign"]:checked').value;
-    const compareOrder = modal.root.querySelector('#cmpOrder').checked;
+    const mode = root.querySelector('input[name="cmpMode"]:checked').value;
+    const align = root.querySelector('input[name="cmpAlign"]:checked').value;
+    const compareOrder = root.querySelector('#cmpOrder').checked;
+    const leftFieldKey = align === 'COLUMN' ? leftColumns.value() : '';
+    const rightFieldKey = align === 'COLUMN' ? rightColumns.value() : '';
+    if (align === 'COLUMN' && (!leftFieldKey || !rightFieldKey)) {
+      ui.toast('请选择两侧用于对齐的列', 'bad');
+      (leftFieldKey ? rightColumns : leftColumns).focus();
+      return;
+    }
     try {
       const result = await post(`/api/batches/${encodeURIComponent(leftBatchId)}/compare`,
-        { rightBatchId, mode, align, compareOrder });
+        { rightBatchId, mode, align, compareOrder, leftFieldKey, rightFieldKey });
       modal.close();
       renderCompare(result);
     } catch (error) {
@@ -235,6 +313,11 @@ function renderCompare(result) {
         </tr></thead><tbody>${values}</tbody></table></td></tr>` : ''}`;
   }).join('');
   const summary = result.summary;
+  // COLUMN alignment names one column per side, so the header shows both instead of the mode name
+  const alignText = result.align === 'COLUMN' && result.leftAlignField
+    ? `按列：${result.leftAlignField.header || result.leftAlignField.key} ↔ ${
+      result.rightAlignField ? result.rightAlignField.header || result.rightAlignField.key : '—'}`
+    : (ALIGN_LABEL[result.align] || result.align);
   backdrop.innerHTML = `
     <div class="drawer wide cmp" role="dialog" aria-modal="true">
       <div class="drawer-head">
@@ -243,7 +326,7 @@ function renderCompare(result) {
           <div class="mono-sm">${ui.escapeHtml(result.left.name || result.left.id)} ↔ ${
             ui.escapeHtml(result.right.name || result.right.id)} · ${
             result.mode === 'FIELDS' ? '仅字段名' : '字段名 + 值（含公式）'} · ${
-            ALIGN_LABEL[result.align] || result.align}</div>
+            ui.escapeHtml(alignText)}</div>
         </div>
         <div class="row-actions">
           <button class="modal-close" id="cmpClose" aria-label="关闭">×</button>

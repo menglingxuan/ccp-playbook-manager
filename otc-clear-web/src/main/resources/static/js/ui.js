@@ -205,6 +205,8 @@ const ICONS = {
   'open-record': 'M9.2 2.6h4.2v4.2M13.4 2.6L8.1 7.9M11 9.4v3a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3.1',
   link: 'M6.2 9.8l3.6-3.6M6.9 4.6l1.2-1.2a2.7 2.7 0 0 1 3.8 3.8l-1.2 1.2M9.1 11.4l-1.2 1.2a2.7 2.7 0 0 1-3.8-3.8l1.2-1.2',
   validate: 'M5.6 3.4H4v10.2h8V3.4h-1.6M5.6 2.4h4.8v2H5.6zM6.2 8.9l1.6 1.6 2.6-3',
+  // a single case that passed validation: the shield says "checked", the tick says "passed"
+  'shield-check': 'M8 2.3l4.5 1.7v3.4c0 2.9-1.9 5.1-4.5 6.2-2.6-1.1-4.5-3.3-4.5-6.2V4L8 2.3zM5.8 7.9l1.6 1.6 2.8-3.1',
 };
 
 /** Returns an inline SVG icon that inherits the current text color. */
@@ -640,6 +642,57 @@ export function openValuePanel(anchor, text) {
     }
   });
   valuePanel = panel;
+}
+
+/**
+ * Writes text to the clipboard and confirms it; the caller keeps its own fallback for a refusal.
+ *
+ * @param {string} text text to copy
+ * @returns {Promise<boolean>} true when the clipboard accepted it
+ */
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t('common.copied'), 'ok');
+    return true;
+  } catch (error) {
+    toast(t('common.copyFailed'), 'warn');
+    return false;
+  }
+}
+
+/**
+ * Wires the copy-on-click cells inside a container.
+ *
+ * <p>Such a cell shows a clipped identifier, so the full text lives in the data attribute and a
+ * single click puts it on the clipboard instead of opening anything.
+ */
+export function bindCopyCells(container) {
+  container.querySelectorAll('[data-copy-text]').forEach((node) => {
+    node.addEventListener('click', (event) => {
+      event.stopPropagation();
+      copyText(node.getAttribute('data-copy-text') || node.textContent || '');
+    });
+  });
+}
+
+/**
+ * One clickable summary chip of a comparison panel.
+ *
+ * <p>The chips stay `aria-pressed` buttons so the filter state is visible and reachable with the
+ * keyboard; several of them combine into a union of the rows they cover. A chip whose counter is zero
+ * is disabled, because selecting it would only hide every row.
+ *
+ * @param {string} filter filter name the panel matches against
+ * @param {string} cls    tone class of the chip, e.g. {@code fail} or {@code muted}
+ * @param {string} text   label including the counter
+ * @param {number} count  counter deciding whether the chip can be used
+ * @returns {string} chip markup
+ */
+export function compareChip(filter, cls, text, count) {
+  return `<button type="button" class="chip cmp-filter ${cls}" data-filter="${filter}"
+    aria-pressed="false" title="${escapeHtml(t('common.filterChipHint'))}"${
+    count ? '' : ' disabled'}>${escapeHtml(text)}</button>`;
 }
 
 /** Renders a table cell that truncates long text and opens the floating panel on click. */

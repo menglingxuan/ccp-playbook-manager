@@ -103,6 +103,30 @@ class CaseSearchTest extends AbstractIntegrationTest {
         assertThat(secondPage.get("items")).hasSize(1);
     }
 
+    @Test
+    void freeTextFindsCasesByTheirInternalDataId() {
+        String product = productWithFields("MW", "IRS", KEEP_FIELDS);
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        String batchId = importBatch(product, "search_tcid_" + suffix, """
+                TC-1,first,TI-%s-1,2026-01-02,2031-01-02,1000,USD,0.03,BUY
+                """.formatted(suffix));
+        JsonNode item = api.get("/api/batches/" + batchId + "/cases?size=10").json().get("items").get(0);
+        String internalDataId = item.get("testCaseId").asString();
+        assertThat(internalDataId).startsWith("TC-");
+
+        // the id the console shows as $internal_data_id is searchable, in the compare dialog and in
+        // the batch case list alike
+        JsonNode page = search(internalDataId.toLowerCase());
+        assertThat(page.get("match").asString()).isEqualTo("TEXT");
+        assertThat(page.get("total").asInt()).isEqualTo(1);
+        assertThat(page.get("items").get(0).get("id").asString()).isEqualTo(item.get("id").asString());
+
+        JsonNode list = api.get("/api/batches/" + batchId + "/cases?size=10&q="
+                + internalDataId.toLowerCase()).json();
+        assertThat(list.get("items")).hasSize(1);
+        assertThat(list.get("items").get(0).get("testCaseId").asString()).isEqualTo(internalDataId);
+    }
+
     private JsonNode search(String query) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("q", query);

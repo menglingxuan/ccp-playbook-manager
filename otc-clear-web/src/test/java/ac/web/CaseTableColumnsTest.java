@@ -91,16 +91,19 @@ class CaseTableColumnsTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void freeTextSearchNoLongerMatchesTheDerivedTestCaseId() {
+    void freeTextSearchMatchesTheInternalDataId() {
         String batchId = importBatch("col_search", """
                 TC-1,first,TD-SEARCH,2026-01-02,1000
                 """);
         String derived = cases(batchId, null).get(0).get("testCaseId").asString();
 
-        // the derived code is not a field value, so free text search does not find it
-        assertThat(cases(batchId, null, derived)).isEmpty();
+        // the console shows the derived code as $internal_data_id, so the search finds it
+        assertThat(cases(batchId, null, derived)).hasSize(1);
+        assertThat(cases(batchId, null, derived.toLowerCase())).hasSize(1);
         // the field values still match
         assertThat(cases(batchId, null, "TD-SEARCH")).hasSize(1);
+        // the file column of the same name is just a management field, it is no longer the case code
+        assertThat(cases(batchId, null, "TC-1")).hasSize(1);
     }
 
     // ------------------------------------------------------------------ helpers

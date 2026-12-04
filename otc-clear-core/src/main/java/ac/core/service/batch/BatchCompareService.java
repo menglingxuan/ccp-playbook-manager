@@ -52,21 +52,24 @@ public class BatchCompareService {
 
     /** How the case rows of the two batches are matched. */
     public enum Align {
-        /** Match by the business key value, falling back to the row number when it is blank. */
-        KEY,
         /** Match by the row number. */
         ROW,
-        /** Match by the test case id. */
-        TESTCASE;
+        /** Match by the test case id ({@code $internal_data_id}). */
+        TESTCASE,
+        /**
+         * Match by a column chosen per side, falling back to the row number when it is blank. The two
+         * sides may name different fields, so a renamed column can still be used for alignment.
+         */
+        COLUMN;
 
         static Align of(String raw) {
             if (raw == null || raw.isBlank()) {
-                return KEY;
+                return ROW;
             }
             try {
                 return valueOf(raw.trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException e) {
-                throw ApiException.invalid("Align must be KEY, ROW or TESTCASE");
+                throw ApiException.invalid("Align must be ROW, TESTCASE or COLUMN");
             }
         }
     }
@@ -77,12 +80,24 @@ public class BatchCompareService {
     /**
      * One requested comparison.
      *
-     * @param rightBatchId batch compared against the one in the path
-     * @param mode         {@code FIELDS} or {@code VALUES}, {@code null} means {@code VALUES}
-     * @param align        {@code KEY}, {@code ROW} or {@code TESTCASE}, {@code null} means {@code KEY}
-     * @param compareOrder true when field and row order differences count as differences
+     * @param rightBatchId  batch compared against the one in the path
+     * @param mode          {@code FIELDS} or {@code VALUES}, {@code null} means {@code VALUES}
+     * @param align         {@code ROW}, {@code TESTCASE} or {@code COLUMN}, {@code null} means {@code ROW}
+     * @param compareOrder  true when field and row order differences count as differences
+     * @param leftFieldKey  column of the left product used by {@code COLUMN} alignment
+     * @param rightFieldKey column of the right product used by {@code COLUMN} alignment
      */
-    public record Request(String rightBatchId, String mode, String align, Boolean compareOrder) {
+    public record Request(String rightBatchId, String mode, String align, Boolean compareOrder,
+            String leftFieldKey, String rightFieldKey) {
+    }
+
+    /**
+     * Column the rows of one side were aligned by.
+     *
+     * @param key    internal field key
+     * @param header display header in that product
+     */
+    public record AlignField(String key, String header) {
     }
 
     /**
@@ -143,18 +158,21 @@ public class BatchCompareService {
     /**
      * Comparison result.
      *
-     * @param left         left batch header
-     * @param right        right batch header
-     * @param mode         resolved mode
-     * @param align        resolved alignment
-     * @param compareOrder whether order differences were reported
-     * @param fields       union of the fields
-     * @param cases        compared cases, empty in {@code FIELDS} mode
-     * @param summary      counters shown at the top of the panel
-     * @param truncated    true when only the first {@link #MAX_CASES} cases were compared
+     * @param left            left batch header
+     * @param right           right batch header
+     * @param mode            resolved mode
+     * @param align           resolved alignment
+     * @param leftAlignField  column the left rows were aligned by, {@code null} unless {@code COLUMN}
+     * @param rightAlignField column the right rows were aligned by, {@code null} unless {@code COLUMN}
+     * @param compareOrder    whether order differences were reported
+     * @param fields          union of the fields
+     * @param cases           compared cases, empty in {@code FIELDS} mode
+     * @param summary         counters shown at the top of the panel
+     * @param truncated       true when only the first {@link #MAX_CASES} cases were compared
      */
-    public record Result(Side left, Side right, String mode, String align, boolean compareOrder,
-            List<FieldDiff> fields, List<CaseDiff> cases, Summary summary, boolean truncated) {
+    public record Result(Side left, Side right, String mode, String align, AlignField leftAlignField,
+            AlignField rightAlignField, boolean compareOrder, List<FieldDiff> fields,
+            List<CaseDiff> cases, Summary summary, boolean truncated) {
         public Result {
             fields = List.copyOf(fields);
             cases = List.copyOf(cases);
@@ -211,6 +229,10 @@ public class BatchCompareService {
 
         ProductSchema leftSchema = products.require(tenantId, left.productId());
         ProductSchema rightSchema = products.require(tenantId, right.productId());
+        // COLUMN alignment names one field per side, so a renamed column still pairs the rows
+        FieldDef leftAlign = align == Align.COLUMN ? alignField(leftSchema, request.leftFieldKey(), "left") : null;
+        FieldDef rightAlign = align == Align.COLUMN
+                ? alignField(rightSchema, request.rightFieldKey(), "right") : null;
         List<FieldDiff> fields = fields(leftSchema, rightSchema, compareOrder);
 
         List<TestCaseRecord> leftRows = caseRepository.listForExport(tenantId, leftBatchId);
@@ -225,13 +247,32 @@ public class BatchCompareService {
 
         List<CaseDiff> cases = mode == Mode.FIELDS
                 ? List.of()
-                : cases(leftRows, rightRows, align, compareOrder, unionFields(leftSchema, rightSchema),
-                        leftSchema, rightSchema);
+                : cases(leftRows, rightRows, align,
+                        leftAlign == null ? null : leftAlign.key(),
+                        rightAlign == null ? null : rightAlign.key(),
+                        compareOrder, unionFields(leftSchema, rightSchema), leftSchema, rightSchema);
 
         // the side panels show the real batch size, not the number of rows that were compared
         return new Result(side(left, leftSchema, leftCaseCount), side(right, rightSchema, rightCaseCount),
-                mode.name(), align.name(), compareOrder, fields, cases,
-                summary(fields, cases, compareOrder), truncated);
+                mode.name(), align.name(), alignFieldView(leftAlign), alignFieldView(rightAlign),
+                compareOrder, fields, cases, summary(fields, cases, compareOrder), truncated);
+    }
+
+    /** Column of one side used by {@code COLUMN} alignment; it must be a field of that product. */
+    private static FieldDef alignField(ProductSchema schema, String fieldKey, String side) {
+        if (fieldKey == null || fieldKey.isBlank()) {
+            throw ApiException.invalid("Choose the " + side + " column to align the rows by");
+        }
+        String key = fieldKey.trim();
+        FieldDef field = schema.byKey().get(key);
+        if (field == null) {
+            throw ApiException.invalid("Field '" + key + "' does not exist in product " + schema.name());
+        }
+        return field;
+    }
+
+    private static AlignField alignFieldView(FieldDef field) {
+        return field == null ? null : new AlignField(field.key(), field.header());
     }
 
     private ImportBatchRow require(String tenantId, String batchId) {
@@ -287,14 +328,16 @@ public class BatchCompareService {
     }
 
     private List<CaseDiff> cases(List<TestCaseRecord> leftRows, List<TestCaseRecord> rightRows, Align align,
-            boolean compareOrder, List<String> fieldKeys, ProductSchema leftSchema, ProductSchema rightSchema) {
+            String leftFieldKey, String rightFieldKey, boolean compareOrder, List<String> fieldKeys,
+            ProductSchema leftSchema, ProductSchema rightSchema) {
+        // one key per row, computed once: the alignment column is read from the stored texts
+        List<String> leftKeys = alignKeys(leftRows, align, leftFieldKey);
+        List<String> rightKeys = alignKeys(rightRows, align, rightFieldKey);
         Map<String, TestCaseRecord> rightByKey = new LinkedHashMap<>();
-        for (TestCaseRecord row : rightRows) {
-            rightByKey.putIfAbsent(alignKey(row, align), row);
-        }
         Map<String, Integer> rightPositions = new LinkedHashMap<>();
         for (int i = 0; i < rightRows.size(); i++) {
-            rightPositions.putIfAbsent(alignKey(rightRows.get(i), align), i + 1);
+            rightByKey.putIfAbsent(rightKeys.get(i), rightRows.get(i));
+            rightPositions.putIfAbsent(rightKeys.get(i), i + 1);
         }
 
         List<CaseDiff> diffs = new ArrayList<>();
@@ -302,7 +345,7 @@ public class BatchCompareService {
         Set<String> listed = new LinkedHashSet<>();
         for (int i = 0; i < leftRows.size(); i++) {
             TestCaseRecord leftRow = leftRows.get(i);
-            String key = alignKey(leftRow, align);
+            String key = leftKeys.get(i);
             TestCaseRecord rightRow = rightByKey.get(key);
             if (rightRow == null) {
                 diffs.add(new CaseDiff(key, leftRow.rowNo(), 0, "LEFT_ONLY", List.of()));
@@ -322,27 +365,33 @@ public class BatchCompareService {
             }
             diffs.add(new CaseDiff(key, leftRow.rowNo(), rightRow.rowNo(), status, values));
         }
-        for (TestCaseRecord rightRow : rightRows) {
-            String key = alignKey(rightRow, align);
+        for (int i = 0; i < rightRows.size(); i++) {
+            String key = rightKeys.get(i);
             // the key set keeps this loop linear; comparing against every diff made it quadratic
             if (!matched.contains(key) && listed.add(key)) {
-                diffs.add(new CaseDiff(key, 0, rightRow.rowNo(), "RIGHT_ONLY", List.of()));
+                diffs.add(new CaseDiff(key, 0, rightRows.get(i).rowNo(), "RIGHT_ONLY", List.of()));
             }
         }
         return diffs;
     }
 
-    /** Alignment key of one row, {@code #rowNo} when the requested key is blank. */
-    private static String alignKey(TestCaseRecord row, Align align) {
-        String key = switch (align) {
-            case ROW -> null;
-            case TESTCASE -> row.testCaseId();
-            case KEY -> row.keyValue();
-        };
-        if (key == null || key.isBlank()) {
-            return "#" + row.rowNo();
+    /** Alignment key of every row, {@code #rowNo} when the chosen source is blank. */
+    private List<String> alignKeys(List<TestCaseRecord> rows, Align align, String fieldKey) {
+        List<String> keys = new ArrayList<>(rows.size());
+        for (TestCaseRecord row : rows) {
+            String key = switch (align) {
+                case ROW -> null;
+                case TESTCASE -> row.testCaseId();
+                case COLUMN -> columnText(row, fieldKey);
+            };
+            keys.add(key == null || key.isBlank() ? "#" + row.rowNo() : key.trim());
         }
-        return key.trim();
+        return keys;
+    }
+
+    /** Original text of one column, the same text the value comparison works on. */
+    private String columnText(TestCaseRecord row, String fieldKey) {
+        return fieldKey == null ? null : codec.texts(row).trade(fieldKey);
     }
 
     /**

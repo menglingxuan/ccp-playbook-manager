@@ -11,7 +11,7 @@
       <div class="page-sub" id="batchSubtitle"></div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="backToListBtn">返回批次列表</button>
+      <button class="tool-btn" id="backToListBtn">浏览模式</button>
       <button class="tool-btn" id="backBtn">返回任务</button>
       <button class="tool-btn" id="cloneBtn">克隆</button>
       <button class="tool-btn" id="exportBtn">导出 CSV</button>
@@ -20,8 +20,9 @@
   </div>
 
   <div class="toolbar">
-    <input type="search" id="caseSearch" placeholder="搜索字段值（业务列 / 管理列 / 未映射列）"
-           aria-label="搜索字段值">
+    <input type="search" id="caseSearch"
+           placeholder="搜索 $internal_data_id 或字段值（业务列 / 管理列 / 未映射列）"
+           aria-label="搜索 $internal_data_id 或字段值">
     <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
       <input type="checkbox" id="onlyFormula"> 仅含公式
     </label>

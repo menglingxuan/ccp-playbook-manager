@@ -282,18 +282,18 @@
 | PATCH | `/api/batches/{id}/meta` | `{name?, favorite?, pinned?, tags?, note?}`，缺省字段保持原值；批次名称同 `/name` 规则（任务内唯一、≤256）；标签去空白/去重、≤10 个且每个 ≤32 字符、不得含逗号（可为 `TAG` 集合的预定义值或自由标签），备注与行内备注同字段、同规则（≤2000 字符、统一换行） |
 | DELETE | `/api/batches/{id}` | 软删批次与其用例（任务删除时这些行会被一并物理清除） |
 | GET | `/api/batches/{id}/validation` | 批次字段值校验（不落库、不拦截）：`ignoreCase`（忽略大小写，默认 `false`）、`skipBlank`（不校验空值，默认 `true`）；按产品字段上绑定的校验规则逐行检查，返回 `scope=BATCH` / `ignoreCase` / `skipBlank` / `rowsChecked` / `rowsFailed` / `rowsBlocked`（存在错误级失败的用例行数）/ `failures`（每条含 `caseId` / `rowNo` / `testCaseId` / `blocked` 与失败字段 `fieldKey` / `header` / `value` / `expression` / `failedRules` / `severity`）/ `fields`（字段统计：`fieldKey` / `header` / `scope` / `ruled` / `implicit`（覆盖来自值类型引用的集合，`expression` 记为 `SET:<集合名称>`）/ `expression` / `checked` / `failed` / `blocked`）/ `unruledFields`（完全没有规则的字段列名）/ `truncated`（单次最多校验 2000 行）/ `enumMismatches`（**枚举一致性**：存量值已不在其值类型引用的集合里，每条含 `caseId` / `rowNo` / `testCaseId` / `fieldKey` / `header` / `value` / `setName` / `allowed`；成员被删除或改名造成的漂移，**不计入** `rowsFailed` / `rowsBlocked`，通过 / 阻断口径不变） |
-| POST | `/api/batches/{id}/compare` | 批次对比（只返回结果、不落库）：`{rightBatchId, mode=FIELDS\|VALUES, align=KEY\|ROW\|TESTCASE, compareOrder?}`；`FIELDS` 只比字段清单，`VALUES` 再逐用例比字段值与公式——值比较与用例对比同一套语义（交易字段与管理列都取**原始文本**，**逐字符比较**，`1000` 与 `1,000.00` 视为不同）；`align` 决定用例对齐方式（唯一键 / 行号 / 用例 ID），`compareOrder=true` 时字段顺序与用例行顺序也计入差异；每侧最多比较 1000 行（超出置 `truncated`）；与自身对比、未知模式/对齐方式返回 400，批次不存在返回 404 |
-| GET | `/api/batches/{id}/cases` | `q`（自由文本只匹配字段值：业务列 / 管理列 / 未映射列，**不匹配**派生的用例代号）、`hasFormula`、`sort=row\|key\|formulas\|updated`（可加 `_asc` / `_desc`，缺省原始顺序升序）、`columns`（用例列表自选显示列，逗号分隔、最多 6 个、去重后按顺序返回：`sys:testCaseId` 取派生的用例代号，`f:<fieldKey>` 取该字段**导入时的原始文本**；未知 token 忽略）、`withSummary`（默认 true，返回 `summary.total` / `summary.withFormula`）、`page`、`size`；每项含 `cells`（按 `columns` 顺序的 `{key, value, formula}`，未传 `columns` 时为空数组）与 `preview`（前 4 个业务字段，供旧页面使用）；另返回 `duplicates.{business,core}`（本批次内重复的 Business / Core Business Record Id，仅提示不拦截） |
+| POST | `/api/batches/{id}/compare` | 批次对比（只返回结果、不落库）：`{rightBatchId, mode=FIELDS\|VALUES, align=ROW\|TESTCASE\|COLUMN, compareOrder?, leftFieldKey?, rightFieldKey?}`；`FIELDS` 只比字段清单，`VALUES` 再逐用例比字段值与公式——值比较与用例对比同一套语义（交易字段与管理列都取**原始文本**，**逐字符比较**，`1000` 与 `1,000.00` 视为不同）；`align` 决定用例对齐方式（行号 / 用例 ID / 列，默认 `ROW`；`COLUMN` 需同时给出 `leftFieldKey` 与 `rightFieldKey`，两侧可用不同字段，结果里的 `leftAlignField` / `rightAlignField` 回显所选列；`KEY` 已移除），`compareOrder=true` 时字段顺序与用例行顺序也计入差异；每侧最多比较 1000 行（超出置 `truncated`）；与自身对比、未知模式/对齐方式返回 400，批次不存在返回 404 |
+| GET | `/api/batches/{id}/cases` | `q`（自由文本匹配**字段值**（业务列 / 管理列 / 未映射列）与用例的 `$internal_data_id`；不区分大小写，等价于 `LOWER(search_text) LIKE` 或 `LOWER(test_case_id) LIKE`）、`hasFormula`、`sort=row\|key\|formulas\|updated`（可加 `_asc` / `_desc`，缺省原始顺序升序）、`columns`（用例列表自选显示列，逗号分隔、最多 6 个、去重后按顺序返回：`sys:testCaseId` 取 `$internal_data_id`，`f:<fieldKey>` 取该字段**导入时的原始文本**；未知 token 忽略）、`withSummary`（默认 true，返回 `summary.total` / `summary.withFormula`）、`page`、`size`；每项含 `cells`（按 `columns` 顺序的 `{key, value, formula}`，未传 `columns` 时为空数组）与 `preview`（前 4 个业务字段，供旧页面使用）；另返回 `duplicates.{business,core}`（本批次内重复的 Business / Core Business Record Id，仅提示不拦截） |
 | POST | `/api/batches/{id}/cases/bulk-update` | 批量改写批次内某个字段：`{fieldKey, mode=VALUE\|FORMULA\|CLEAR, value?, formula?, valueSet?, valueItem?, query?, hasFormula?, caseIds?, scope?, dryRun?}`。`caseIds` 非空时只更新这些用例，否则按 `query` / `hasFormula` 过滤整批；**两者都没有时必须显式声明 `scope=BATCH`**（默认值不存在，避免字段名写错时静默改写整批，缺失返回 400）；`scope` 可取值 `BATCH` / `FILTER` / `SELECTION`，须与负载一致；`valueSet` + `valueItem` 表示新值/公式取自【元数据】集合（集合的内容类型须与模式一致，值集合取枚举值的**名称**，公式集合取其 `content`）；`dryRun=true` 只返回 `matched` 与前后对照样例。写入时提交的 `value` 文本成为该字段**新的原始文本**（保留空格/千分位等写法），并同步刷新归一化副本，`CLEAR` 时两者一并删除。唯一键字段批量设同值返回 409，单次上限 `app.limits.max-bulk-field-update`（默认 5000）超限返回 413 |
 | GET | `/api/cases/{id}` | 用例详情：`data` 是归一化副本（**仅**日期 / 时间 / 日期时间 / 布尔 / 数值类型，供排序、搜索、筛选），`values` 是全部交易字段的**原始文本**（展示用），`managed` 为管理列原文；另含 `formulas` / `extras` / `version` / `originalRecordId` / `businessRecordId`（含管理列原文）/ `coreBusinessRecordId`（仅交易字段原文）。业务处理一律使用原始文本（存于 `raw_json`） |
 | GET | `/api/cases/{id}/vertical` | 纵向视图（`caseId` / `testCaseId` / `productId` / `productName` / `rowNo` / `rowCount` + `sections`：`trade` / `managed` / `extras` 分组；每行 `{fieldKey, header, value, normalized, formula, type, key}`，`value` 是原始文本，`normalized` 是该字段的归一化副本（ISO 文本；`TEXT` / 枚举与未映射列无副本为 `null`），界面「值」筛选按类型比较时用它，因此 `dd.MM.yyyy`、中文日期、`HHmm` 等写法也能用 `date:` / `time:` / `datetime:`；标识类信息（用例代号、三个 Record Id、源行号）不再作为分组返回，仍可在用例详情接口与列表列中查看） |
 | PATCH | `/api/cases/{id}` | `{version, values, managed, formulas}`，版本不匹配返回 409；`values` / `managed` 中的字符串同时成为该字段**新的原始文本**（保留前后空格、千分位与原始日期写法），并同步刷新归一化副本（仅日期 / 时间 / 日期时间 / 布尔 / 数值）；`formulas` 为字段到公式的映射：非空值覆盖该字段公式（须以 `=` 开头），空串删除公式（静态值保留）；管理列与唯一键字段不接受公式（400 / 409）；保存后按原文重算 `businessRecordId`（改管理列也会变）与 `coreBusinessRecordId`（仅交易字段变化才变） |
-| GET | `/api/cases/search` | 全租户用例搜索，供「用例对比」挑选对手用例：`q`（自由文本匹配 Trade ID / 备注 / 任意字段值，**不匹配**派生的用例代号；若为 **用例 ID** 则精确定位该条，若为 **批次 ID** 则列出该批次用例，若为 **任务 ID** 则列出该任务下各批次用例）、`page`、`size`；返回 `match`（`TEXT` / `CASE` / `BATCH` / `TASK` / `NONE`）、`items`（每条含 `id` / `testCaseId` / `keyValue` / `rowNo` / `productId` / `productName` / `batchId` / `batchName` / `taskId` / `taskName`）、`total`、`totalPages` |
+| GET | `/api/cases/search` | 全租户用例搜索，供「用例对比」挑选对手用例：`q`（自由文本匹配**字段值**与 `$internal_data_id`（`test_case_id` 列），不区分大小写；不再为「唯一键字段」（原 Trade ID）单独开一条匹配通道，它的取值按普通字段值参与匹配；若为 **用例 ID**（UUID）则精确定位该条，若为 **批次 ID** 则列出该批次用例，若为 **任务 ID** 则列出该任务下各批次用例）、`page`、`size`；返回 `match`（`TEXT` / `CASE` / `BATCH` / `TASK` / `NONE`）、`items`（每条含 `id` / `testCaseId` / `keyValue` / `rowNo` / `productId` / `productName` / `batchId` / `batchName` / `taskId` / `taskName`）、`total`、`totalPages` |
 | POST | `/api/cases/{id}/compare` | 用例对比（只返回结果、不落库）：`{rightCaseId}`；结果为两例的并集字段清单，每项含 `fieldKey` / `header` / `scope`（`TRADE` / `MANAGED`）/ 左右取值 / 左右公式 / `status`（`SAME` / `DIFFERENT` / `LEFT_ONLY` / `RIGHT_ONLY`，与自身对比 400、用例不存在 404）；取值**按存储文本逐字符比较**（`1000` 与 `1000.00` 视为不同），公式也按原文比较 |
 | DELETE | `/api/cases/{id}` | **硬删**（不可恢复）：删除该用例行，并清除 `cloned_from` 与 `external_job_case` 中对它的引用 |
 | GET | `/api/cases/{id}/validation` | 单用例字段值校验（不落库、不拦截）：`ignoreCase`、`skipBlank` 与批次端点同义，返回结构相同（含 `enumMismatches`），`scope=CASE` |
 | POST | `/api/cases/bulk-delete` | `{ids:[...]}`，≤ 500 |
-| GET | `/api/search` | 全局搜索：`q`（自由文本 + 限定词，≥2 字符）、`limit`（每组上限，默认 20，≤50）；限定词 `tag:` `product:` `batch:` `case:` `value:`（别名 `field:`）`note:` `file:` `batchid:` `scope:batch\|case`；返回 `batches` / `cases` 两组命中及 `truncated`，批次级限定词同时收窄用例组 |
+| GET | `/api/search` | 全局搜索：`q`（自由文本 + 限定词，≥2 字符）、`limit`（每组上限，默认 20，≤50）；限定词 `tag:` `product:` `batch:` `case:` `value:`（别名 `field:`）`note:` `file:` `batchid:` `scope:batch\|case`；用例组的自由文本匹配字段值与 `$internal_data_id`（`test_case_id`），不再为唯一键字段单独开一条匹配通道；返回 `batches` / `cases` 两组命中及 `truncated`，批次级限定词同时收窄用例组 |
 
 ## 克隆
 
@@ -314,6 +314,7 @@
 | GET | `/api/exports` | 导出记录：`q`（文件名 / 产品 / 批次 ID / 导出 ID）、`product`（产品名称或产品 `id`）、`batchId`、`from` / `to`、`sort=created\|rows\|size`（可加 `_asc` / `_desc`）、`page`、`size`；返回项含 `options`（含 `overrides` 与 `formulaErrors` 明细）、`fileExists`、`downloadUrl` |
 | GET | `/api/exports/{id}/preview` | 导出数据预览：`?limit=`（默认 100，上限 500），返回 `fileName` / `rowCount` / `shownRows` / `truncated` / `headers` / `rows`；按存档文件的分隔符与引号解析，行数超限时截断而非报错；文件缺失返回 404 |
 | GET | `/api/exports/{id}/download` | 下载存档文件（`Content-Disposition` 带 UTF-8 文件名） |
+| POST | `/api/exports/{id}/compare` | 导出记录对比（只返回结果、不落库）：`{rightExportId \| rightBatchId, mode=FIELDS\|VALUES, align=ROW\|COLUMN, compareOrder?, leftFieldKey?, rightFieldKey?}`（两个 right* 二选一，一个对象是另一条导出记录或已导入批次）；`FIELDS` 只比列名，`VALUES` 再逐行比单元格文本（导出侧取 CSV 文本、批次侧取用例原始文本，均逐字符比较）；`align=COLUMN` 需同时给出 `leftFieldKey` 与 `rightFieldKey`（列 key = 规范化列名 + `#` + 出现次序），结果回显 `leftAlignField` / `rightAlignField` 与两侧 `kind`（`EXPORT` / `BATCH`）；每侧最多比较 500 行（超出置 `truncated`）；自身对比、两个 right* 同时给出、未知模式/对齐方式/列返回 400，记录或批次不存在返回 404 |
 | DELETE | `/api/exports/{id}` | 删除导出记录并删除存档文件 |
 
 请求体：
@@ -364,9 +365,11 @@ Excel 错误码或 POI 的不支持原因；预检接口同样把这些记为 ER
 `forceFormulaErrors`（默认 `false`，**仅在 `recalculateFormulas` 为 `true` 时生效**）：为 `true` 时求值失败不再
 拒绝导出，失败单元格写入错误文本——能取到 Excel 错误码就写错误码本身（`#DIV/0!`、`#VALUE!`、`#N/A` 等），
 取不到时写 `!ERR`；此时预检把 `FORMULA_RECALC_FAILED` 降级为 WARN（`valid` 仍为 `true`，`sampleRow` 里就是错误文本）。
-导出结果额外返回 `formulaErrorCount`；失败单元格以 `{caseId, fieldKey, header, column, row, error}` 记入导出记录的
+导出结果额外返回 `formulaErrorCount`；失败单元格以 `{caseId, fieldKey, header, column, row, formula, exportRow, error}` 记入导出记录的
 `options.formulaErrors`（最多 200 条，`options.formulaErrorCount` 为全量条数，同时 `options.forceFormulaErrors=true`），
-「导出记录」据此展示「公式错误」列与详情抽屉的明细。
+「导出记录」据此展示「公式错误」列与详情抽屉的明细。`formula` 是失败单元格当时携带的**公式原文**（带前导 `=`，读不出来时为空串），
+`column` / `row` 是**源工作簿**里的列行号，`exportRow` 是该用例在**导出的 CSV** 里的一基数据行号，
+因此导出记录的「纵向查看」能按当前行把带公式错误的字段标出来（`exportRow` 缺失的老记录不标记）。
 
 ## 产出
 

@@ -152,12 +152,18 @@ function sourceCell(task) {
     + `<span class="ellipsis${missing ? ' source-missing' : ''}">${ui.escapeHtml(task.sourceName)}</span></td>`;
 }
 
+/** Task id cell: 80px wide, clipped with an ellipsis, a click copies the full id. */
+function idCell(task) {
+  return `<td class="mono id-cell">
+          <button type="button" class="id-open" data-copy-text="${ui.escapeHtml(task.id)}"
+                  title="${ui.escapeHtml(task.id)}（点击复制）">${ui.escapeHtml(task.id)}</button>
+        </td>`;
+}
+
 function rowHtml(task) {
   return `
       <tr data-task="${ui.escapeHtml(task.id)}">
-        <td class="mono id-cell" title="${ui.escapeHtml(task.id)}">
-          <span class="ellipsis">${ui.escapeHtml(task.id)}</span>
-        </td>
+        ${idCell(task)}
         <td class="name-cell">
           <button type="button" class="name-edit" data-rename="${ui.escapeHtml(task.id)}"
                   data-name="${ui.escapeHtml(task.name || '')}"
@@ -227,7 +233,7 @@ async function load() {
       : `<tr><td colspan="9" class="empty">${filtered
         ? '没有符合当前筛选条件的任务' : '还没有导入任务，点击「新建导入」上传用例文件'}</td></tr>`);
     bindRemarks(ui.byId('taskRows'));
-    ui.byId('taskRows').querySelectorAll('button[data-delete]').forEach((button) => {
+    ui.bindCopyCells(ui.byId('taskRows'));    ui.byId('taskRows').querySelectorAll('button[data-delete]').forEach((button) => {
       button.addEventListener('click', () => removeTask(button.dataset.delete));
     });
     ui.byId('taskRows').querySelectorAll('button[data-rename]').forEach((button) => {

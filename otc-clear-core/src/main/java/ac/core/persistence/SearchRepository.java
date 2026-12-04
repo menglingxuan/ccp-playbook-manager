@@ -98,8 +98,9 @@ public class SearchRepository {
         }
         String text = query.caseSearchText();
         if (text != null) {
-            // free text matches the stored field values only; the derived test case id is not a value
-            sql.append(" AND (LOWER(c.search_text) LIKE :query OR LOWER(c.key_value) LIKE :query)");
+            // free text matches the stored field values and the case id the UI shows as
+            // $internal_data_id; there is no dedicated unique key field to match any more
+            sql.append(" AND (LOWER(c.search_text) LIKE :query OR LOWER(c.test_case_id) LIKE :query)");
             params.put("query", "%" + text.toLowerCase(Locale.ROOT) + "%");
         }
         sql.append(" ORDER BY c.updated_at DESC, c.row_no LIMIT :limit");

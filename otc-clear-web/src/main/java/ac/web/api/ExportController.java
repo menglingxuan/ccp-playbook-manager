@@ -2,6 +2,7 @@ package ac.web.api;
 
 import ac.core.common.PageQuery;
 import ac.core.persistence.ExportFilter;
+import ac.core.service.export.ExportCompareService;
 import ac.core.service.export.ExportPrecheck;
 import ac.core.service.export.ExportRequest;
 import ac.core.service.export.ExportResult;
@@ -34,12 +35,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class ExportController {
 
     private final ExportService exportService;
+    private final ExportCompareService compareService;
     private final TenantProvider tenantProvider;
     private final ac.core.common.JsonSupport json;
 
-    public ExportController(ExportService exportService, TenantProvider tenantProvider,
-            ac.core.common.JsonSupport json) {
+    public ExportController(ExportService exportService, ExportCompareService compareService,
+            TenantProvider tenantProvider, ac.core.common.JsonSupport json) {
         this.exportService = exportService;
+        this.compareService = compareService;
         this.tenantProvider = tenantProvider;
         this.json = json;
     }
@@ -87,6 +90,20 @@ public class ExportController {
     public Map<String, Object> delete(@PathVariable String id) {
         exportService.delete(tenantProvider.tenantId(), id);
         return Map.of("deleted", true);
+    }
+
+    /**
+     * Compares this export record with another one of the tenant; the result is returned only and
+     * never stored.
+     *
+     * @param body {@code rightExportId}, {@code mode} ({@code FIELDS} / {@code VALUES}), {@code align}
+     *             ({@code ROW} / {@code COLUMN}) with {@code leftFieldKey} and {@code rightFieldKey}
+     *             for {@code COLUMN}, and {@code compareOrder}
+     */
+    @PostMapping("/{id}/compare")
+    public ExportCompareService.Result compare(@PathVariable String id,
+            @RequestBody ExportCompareService.Request body) {
+        return compareService.compare(tenantProvider.tenantId(), id, body);
     }
 
     private static java.time.LocalDate parseDate(String value) {

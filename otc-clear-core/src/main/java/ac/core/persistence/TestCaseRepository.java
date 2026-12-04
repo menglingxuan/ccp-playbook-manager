@@ -400,7 +400,9 @@ public class TestCaseRepository {
             sql.append(" AND c.formula_count > 0");
         }
         if (filter.query() != null && !filter.query().isBlank()) {
-            sql.append(" AND LOWER(c.search_text) LIKE :query");
+            // free text matches the stored field values and the displayed case id; the unique key
+            // field ("trade id") is just another field value, it gets no special treatment
+            sql.append(" AND (LOWER(c.search_text) LIKE :query OR LOWER(c.test_case_id) LIKE :query)");
             params.put("query", "%" + filter.query().trim().toLowerCase(java.util.Locale.ROOT) + "%");
         }
     }

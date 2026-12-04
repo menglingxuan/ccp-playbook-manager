@@ -193,7 +193,8 @@ public class BatchController {
      * Compares this batch with another one of the tenant; the result is returned only and never stored.
      *
      * @param body {@code rightBatchId}, {@code mode} ({@code FIELDS} / {@code VALUES}), {@code align}
-     *             ({@code KEY} / {@code ROW} / {@code TESTCASE}) and {@code compareOrder}
+     *             ({@code ROW} / {@code TESTCASE} / {@code COLUMN}) with {@code leftFieldKey} and
+     *             {@code rightFieldKey} for {@code COLUMN}, and {@code compareOrder}
      */
     @PostMapping("/{id}/compare")
     public BatchCompareService.Result compare(@PathVariable String id,

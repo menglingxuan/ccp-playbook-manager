@@ -21,8 +21,8 @@ import org.springframework.stereotype.Service;
 /**
  * Global test case search across every batch of the tenant.
  *
- * <p>Besides free text (test case id, trade id, remark, any stored value) the query also accepts a
- * raw id: a case id resolves to that one case, a batch id lists its cases and a task id lists the
+ * <p>Besides free text ({@code $internal_data_id} and any stored field value) the query also accepts
+ * a raw id: a case id resolves to that one case, a batch id lists its cases and a task id lists the
  * cases of all its batches.
  */
 @Slf4j

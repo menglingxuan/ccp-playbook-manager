@@ -358,7 +358,7 @@ async function loadCases() {
           <td><div class="row-actions">
             ${ui.iconButton('eye', '纵向查看该用例', 'sm', `data-open="${ui.escapeHtml(item.id)}"`)}
             ${ui.iconButton('diff', '与其它用例对比', 'sm', `data-case-compare="${ui.escapeHtml(item.id)}"`)}
-            ${ui.iconButton('check', '校验该用例的字段值', 'sm', `data-case-validate="${ui.escapeHtml(item.id)}"`)}
+            ${ui.iconButton('shield-check', '校验该用例的字段值', 'sm', `data-case-validate="${ui.escapeHtml(item.id)}"`)}
             ${ui.iconButton('trash', '删除该用例', 'sm danger', `data-delete="${ui.escapeHtml(item.id)}"`)}
           </div></td>
         </tr>`;
@@ -578,17 +578,21 @@ function openExportPanel() {
         <option value="NONE">仅交易字段</option></select></div>
       <div class="field"><label>行结束符</label><select id="expLine">
         <option value="CRLF">CRLF</option><option value="LF">LF</option></select></div>
-      <div class="field" style="display:flex;align-items:center;gap:14px;padding-top:18px">
-        <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="expQuote"> 全量加引号</label>
-        <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="expBom"> UTF-8 BOM</label>
-        <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px" title="用导入时保存的工作簿基线重算公式，导出重算后的值"><input type="checkbox" id="expRecalc" checked> 导出前重算公式</label>
-      </div>
-      <div class="field" style="grid-column:1/-1;padding-top:0">
-        <label class="muted" id="expForceFormulaLabel" style="display:flex;gap:6px;align-items:center;font-size:12px"
-               title="需先启用「导出前重算公式」：启用后即使公式重算失败也照常导出，失败单元格写入错误文本（如 #DIV/0!，取不到错误码时写 !ERR）">
-          <input type="checkbox" id="expForceFormula" disabled> 强制忽略公式重算错误
-        </label>
-        <div class="hint" style="margin-top:2px">默认关闭：公式重算失败会阻止导出。启用后失败的单元格以错误文本导出，并在导出记录中标记。</div>
+      <div class="field exp-options">
+        <div class="exp-option-row">
+          <label class="exp-option"><input type="checkbox" id="expQuote">
+            <span class="exp-option-text">全量<br>加引号</span></label>
+          <label class="exp-option"><input type="checkbox" id="expBom">
+            <span class="exp-option-text">UTF-8<br>BOM</span></label>
+          <label class="exp-option" title="用导入时保存的工作簿基线重算公式，导出重算后的值">
+            <input type="checkbox" id="expRecalc" checked>
+            <span class="exp-option-text">导出前<br>重算公式</span></label>
+          <label class="exp-option" id="expForceFormulaLabel"
+                 title="需先启用「导出前重算公式」。默认关闭：公式重算失败会阻止导出；启用后失败的单元格以错误文本导出，并在导出记录中标记">
+            <input type="checkbox" id="expForceFormula" disabled>
+            <span class="exp-option-text">强制忽略<br>公式重算错误</span>
+          </label>
+        </div>
       </div>
     </div>
     <div class="muted" style="font-size:12px">范围：${ids.length ? `选中 ${ids.length} 条用例` : '整个批次'} ·
@@ -790,14 +794,14 @@ function openCaseCompare(leftCaseId) {
       <label class="be-label">当前用例</label>
       <div class="cmp-side">
         <strong class="mono">${ui.escapeHtml(left.testCaseId || '—')}</strong>
-        <span class="mono muted">Trade ${ui.escapeHtml(left.keyValue || '—')}</span>
+        <span class="mono muted">${ui.escapeHtml(left.keyValue || '—')}</span>
         <span class="muted">行 ${ui.escapeHtml(left.rowNo)}</span>
       </div>
     </div>
     <div class="be-field">
       <label class="be-label">对比用例</label>
       <input id="ccSearch" class="picker-input" autocomplete="off" spellcheck="false"
-        placeholder="搜索 Test Case Id / Trade ID / 字段值，或粘贴用例 / 批次 / 任务 ID">
+        placeholder="搜索 $internal_data_id / 字段值，或粘贴用例 / 批次 / 任务 ID">
       <div class="picker-selected" id="ccPicked" hidden></div>
       <div class="picker-list" id="ccList" role="listbox"></div>
       <div class="picker-hint" id="ccHint"></div>
@@ -815,7 +819,8 @@ function openCaseCompare(leftCaseId) {
   let active = -1;
   let loadToken = 0;
 
-  const caseLabel = (item) => `${item.testCaseId || item.id} · Trade ${item.keyValue || '—'}`;
+  const caseLabel = (item) => `${item.testCaseId || item.id}${
+    item.keyValue ? ` · ${item.keyValue}` : ''}`;
   const origin = (item) => [item.taskName ? `任务 ${item.taskName}` : '', item.batchName ? `批次 ${item.batchName}` : '']
     .filter(Boolean).join(' · ');
 
@@ -950,13 +955,18 @@ function openCaseCompare(leftCaseId) {
   });
 }
 
-/** Standalone panel with the field by field difference of the two cases. */
+/**
+ * Standalone panel with the field by field difference of the two cases.
+ */
 function renderCaseCompare(result) {
   const host = ui.byId('drawerHost') || document.body;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
+  const formulaDiffers = (field) => Boolean(field.leftFormula && field.rightFormula
+    && field.leftFormula !== field.rightFormula);
   const rows = result.fields.map((field) => `
-    <tr class="cmp-${field.status.toLowerCase()}">
+    <tr class="cmp-${field.status.toLowerCase()}" data-status="${ui.escapeHtml(field.status)}"
+        data-formula="${formulaDiffers(field) ? 1 : 0}">
       <td class="mono">${ui.escapeHtml(field.fieldKey)}</td>
       <td>${ui.escapeHtml(field.header)}${
         field.scope === 'MANAGED' ? ' <span class="chip muted">管理列</span>' : ''}</td>
@@ -968,7 +978,7 @@ function renderCaseCompare(result) {
     </tr>`).join('');
   const summary = result.summary;
   const sideText = (side) => `${side.batchName || side.batchId} · ${side.testCaseId || side.caseId}`
-    + (side.keyValue ? ` · Trade ${side.keyValue}` : '');
+    + (side.keyValue ? ` · ${side.keyValue}` : '');
   backdrop.innerHTML = `
     <div class="drawer wide cmp" role="dialog" aria-modal="true">
       <div class="drawer-head">
@@ -982,17 +992,18 @@ function renderCaseCompare(result) {
       </div>
       <div class="drawer-body">
         <div class="cmp-summary">
-          <span class="chip ${summary.fieldsDifferent ? 'fail' : 'muted'}">字段差异 ${summary.fieldsDifferent}</span>
-          <span class="chip muted">一致 ${summary.fieldsSame}</span>
-          <span class="chip muted">共同字段 ${summary.fieldsCompared}</span>
-          <span class="chip muted">仅左 ${summary.fieldsLeftOnly}</span>
-          <span class="chip muted">仅右 ${summary.fieldsRightOnly}</span>
-          ${summary.formulaDifferent ? `<span class="chip warn">公式不同 ${summary.formulaDifferent}</span>` : ''}
+          ${ui.compareChip('DIFFERENT', summary.fieldsDifferent ? 'fail' : 'muted',
+            `字段差异 ${summary.fieldsDifferent}`, summary.fieldsDifferent)}
+          ${ui.compareChip('SAME', 'muted', `一致 ${summary.fieldsSame}`, summary.fieldsSame)}
+          ${ui.compareChip('MATCHED', 'muted', `共同字段 ${summary.fieldsCompared}`, summary.fieldsCompared)}
+          ${ui.compareChip('LEFT_ONLY', 'muted', `仅左 ${summary.fieldsLeftOnly}`, summary.fieldsLeftOnly)}
+          ${ui.compareChip('RIGHT_ONLY', 'muted', `仅右 ${summary.fieldsRightOnly}`, summary.fieldsRightOnly)}
+          ${ui.compareChip('FORMULA', summary.formulaDifferent ? 'warn' : 'muted',
+            `公式不同 ${summary.formulaDifferent}`, summary.formulaDifferent)}
           <span class="chip muted">${ui.escapeHtml(result.left.productName || '—')}
             ↔ ${ui.escapeHtml(result.right.productName || '—')}</span>
         </div>
-        <h4 class="cmp-section">字段对比
-          <label class="setting"><input type="checkbox" id="ccOnlyDiff">仅差异</label></h4>
+        <h4 class="cmp-section">字段对比<span class="cmp-count" id="ccCount"></span></h4>
         <div class="table-wrap"><table class="cmp-table" id="ccFields"><thead><tr>
           <th>字段 Key</th><th>名称</th><th>${ui.escapeHtml(result.left.testCaseId || '左侧')}</th>
           <th>${ui.escapeHtml(result.right.testCaseId || '右侧')}</th>
@@ -1010,12 +1021,52 @@ function renderCaseCompare(result) {
       close();
     }
   };
-  const onlyDiff = backdrop.querySelector('#ccOnlyDiff');
-  onlyDiff.addEventListener('change', () => {
-    backdrop.querySelectorAll('#ccFields tbody tr').forEach((row) => {
-      row.hidden = onlyDiff.checked && row.classList.contains('cmp-same');
+  const countLabel = backdrop.querySelector('#ccCount');
+  const tableRows = [...backdrop.querySelectorAll('#ccFields tbody tr')];
+  // a chip covers one status, MATCHED the two states of a paired field and FORMULA the rows whose
+  // formula text differs, so the chips combine into a union instead of a chain of conditions
+  const filters = new Set();
+  const matchesFilter = (status, formulaDiff) => {
+    if (!filters.size) {
+      return true;
+    }
+    for (const name of filters) {
+      if (name === status) {
+        return true;
+      }
+      if (name === 'MATCHED' && (status === 'SAME' || status === 'DIFFERENT')) {
+        return true;
+      }
+      if (name === 'FORMULA' && formulaDiff) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const applyFilter = () => {
+    let shown = 0;
+    tableRows.forEach((row) => {
+      const visible = matchesFilter(row.dataset.status || '', row.dataset.formula === '1');
+      row.hidden = !visible;
+      if (visible) {
+        shown++;
+      }
+    });
+    countLabel.textContent = tableRows.length ? `（显示 ${shown} / ${tableRows.length}）` : '';
+  };
+  backdrop.querySelectorAll('.cmp-filter').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const name = chip.dataset.filter;
+      if (filters.has(name)) {
+        filters.delete(name);
+      } else {
+        filters.add(name);
+      }
+      chip.setAttribute('aria-pressed', String(filters.has(name)));
+      applyFilter();
     });
   });
+  applyFilter();
   backdrop.querySelector('#ccClose').addEventListener('click', close);
   backdrop.addEventListener('click', (event) => {
     if (event.target === backdrop) {

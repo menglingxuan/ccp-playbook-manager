@@ -96,6 +96,10 @@ class ExportFormulaFailureTest extends AbstractIntegrationTest {
         assertThat(failure.get("header").asString()).isEqualTo("Rate");
         assertThat(failure.get("error").asString()).isEqualTo("#DIV/0!");
         assertThat(failure.get("row").asInt()).isEqualTo(2);
+        // the vertical view of the export needs the row of the written file, not the source workbook
+        assertThat(failure.get("exportRow").asInt()).isEqualTo(1);
+        // the failed formula is recorded verbatim, so the record explains itself later
+        assertThat(failure.get("formula").asString()).isEqualTo("=1/0");
 
         // a formula the evaluator rejects has no error code, so the marker text is written
         assertThat(api.post("/api/batches/" + batchId + "/cases/bulk-update",

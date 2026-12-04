@@ -1649,7 +1649,7 @@ function showHelp() {
       <div class="help-row"><kbd>tag:x</kbd><span>按批次标签</span></div>
       <div class="help-row"><kbd>product:IRS</kbd><span>按产品名称（或产品 ID）</span></div>
       <div class="help-row"><kbd>batch:x</kbd><span>文件名 / Sheet / 批次描述 / 标签</span></div>
-      <div class="help-row"><kbd>case:x</kbd><span>字段值 / Trade ID</span></div>
+      <div class="help-row"><kbd>case:x</kbd><span>字段值 / $internal_data_id</span></div>
       <div class="help-row"><kbd>value:x</kbd><span>字段值</span></div>
       <div class="help-row"><kbd>scope:batch</kbd><span>只返回批次（或 case）</span></div>
     </div>`);

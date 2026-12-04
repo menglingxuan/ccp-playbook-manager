@@ -251,7 +251,7 @@ public class ExportService {
         if (!formulaErrors.isEmpty()) {
             storedOptions.put("forceFormulaErrors", true);
             storedOptions.put("formulaErrorCount", formulaErrors.size());
-            storedOptions.put("formulaErrors", formulaErrorViews(formulaErrors));
+            storedOptions.put("formulaErrors", formulaErrorViews(formulaErrors, exportRows(selection)));
         }
         ExportJobRow job = new ExportJobRow(exportId, tenantId, selection.schema().id(),
                 selection.schema().name(),
@@ -265,12 +265,32 @@ public class ExportService {
     }
 
     /**
+     * One-based data row of every exported case inside the CSV file.
+     *
+     * <p>A failed formula cell is located in the source workbook, which the vertical view of the
+     * export cannot relate to the written file; the row it ended up in has to be recorded instead.
+     *
+     * @param selection records in export order
+     * @return case id to one-based CSV data row
+     */
+    private static Map<String, Integer> exportRows(Selection selection) {
+        Map<String, Integer> rows = new LinkedHashMap<>();
+        List<TestCaseRecord> records = selection.records();
+        for (int index = 0; index < records.size(); index++) {
+            rows.putIfAbsent(records.get(index).id(), index + 1);
+        }
+        return rows;
+    }
+
+    /**
      * Stored view of the failed formula cells, capped so one record cannot grow without bound.
      *
      * @param failures failed cells of this export
+     * @param exportRows one-based CSV data row of every exported case
      * @return list of maps ready for the options JSON
      */
-    private List<Map<String, Object>> formulaErrorViews(List<WorkbookRecalculator.FailedCell> failures) {
+    private List<Map<String, Object>> formulaErrorViews(List<WorkbookRecalculator.FailedCell> failures,
+            Map<String, Integer> exportRows) {
         return failures.stream().limit(FORMULA_ERROR_LIMIT).map(failure -> {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("caseId", failure.caseId());
@@ -278,6 +298,13 @@ public class ExportService {
             view.put("header", failure.header());
             view.put("column", failure.column());
             view.put("row", failure.row());
+            Integer exportRow = exportRows.get(failure.caseId());
+            if (exportRow != null) {
+                // where the cell is in the written CSV, so the vertical view can badge that field
+                view.put("exportRow", exportRow);
+            }
+            // the formula that failed, so the record explains itself without reopening the workbook
+            view.put("formula", failure.formula() == null ? "" : failure.formula());
             view.put("error", failure.error());
             return view;
         }).toList();

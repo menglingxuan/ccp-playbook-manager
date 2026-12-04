@@ -81,12 +81,14 @@ public final class WorkbookRecalculator {
      * @param header column header, empty when the field is unknown
      * @param column 1-based column number
      * @param row    1-based row number inside the sheet
+     * @param formula the formula the cell carried when it failed, with a leading {@code =}, empty
+     *               when the evaluator could not read it back
      * @param error  text written into the CSV for that cell, an Excel error code such as
      *               {@code #VALUE!} or {@link #UNKNOWN_ERROR_TEXT} when the evaluator gave no code
      * @param reason human readable explanation
      */
     public record FailedCell(String caseId, String key, String header, int column, int row,
-            String error, String reason) {
+            String formula, String error, String reason) {
     }
 
     /**
@@ -226,7 +228,19 @@ public final class WorkbookRecalculator {
     private static FailedCell failure(ValidationTarget target, String error, String reason) {
         return new FailedCell(target.caseId(), target.fieldKey(),
                 target.field() == null ? "" : target.field().header(),
-                target.cell().getColumnIndex() + 1, target.cell().getRowIndex() + 1, error, reason);
+                target.cell().getColumnIndex() + 1, target.cell().getRowIndex() + 1,
+                formulaText(target.cell()), error, reason);
+    }
+
+    /** Formula the cell carries, prefixed with {@code =} the way a spreadsheet shows it. */
+    private static String formulaText(Cell cell) {
+        try {
+            String formula = cell.getCellFormula();
+            return formula == null || formula.isBlank() ? "" : "=" + formula;
+        } catch (RuntimeException e) {
+            // a cell whose formula cannot be read back still yields a useful failure entry
+            return "";
+        }
     }
 
     /** Excel error code of a computed error cell, for instance {@code #VALUE!}. */
