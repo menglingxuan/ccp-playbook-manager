@@ -80,6 +80,27 @@ class FieldFormatsTest {
     }
 
     @Test
+    void aTwoDigitYearIsReadInThe2000To2099Window() {
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|dd/MM/yy"), "03/11/26"))
+                .isEqualTo(LocalDate.of(2026, 11, 3));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|MM/dd/yy"), "11/03/99"))
+                .isEqualTo(LocalDate.of(2099, 11, 3));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|dd.MM.yy"), "09.11.26"))
+                .isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|yy-MM-dd"), "26-11-03"))
+                .isEqualTo(LocalDate.of(2026, 11, 3));
+        assertThat(FieldFormats.parse(field(FieldType.DATE, "DATE|yyMMdd"), "261103"))
+                .isEqualTo(LocalDate.of(2026, 11, 3));
+        // the pattern fixes the width, so a four digit year is not swallowed
+        assertThatThrownBy(() -> FieldFormats.parse(field(FieldType.DATE, "DATE|dd/MM/yy"), "03/11/2026"))
+                .isInstanceOf(FieldFormatException.class);
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|dd/MM/yy HH:mm:ss"),
+                "03/11/26 09:30:15")).isEqualTo(LocalDateTime.of(2026, 11, 3, 9, 30, 15));
+        assertThat(FieldFormats.parse(field(FieldType.DATETIME, "DATETIME|yyMMddHHmmss"),
+                "261103093015")).isEqualTo(LocalDateTime.of(2026, 11, 3, 9, 30, 15));
+    }
+
+    @Test
     void timeAndTimestampFollowThePattern() {
         assertThat(FieldFormats.parse(field(FieldType.TIME, "TIME|HH:mm:ss"), "09:30:15"))
                 .isEqualTo(LocalTime.of(9, 30, 15));

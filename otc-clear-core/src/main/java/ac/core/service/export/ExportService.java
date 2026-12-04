@@ -24,6 +24,7 @@ import ac.domain.casefile.ValidationIssue;
 import ac.domain.export.CsvFormatOptions;
 import ac.domain.export.CsvWriter;
 import ac.domain.export.ManagedColumnScope;
+import ac.domain.layout.ManagedColumnClassifier;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
@@ -59,6 +60,8 @@ public class ExportService {
     public static final String KNOWN_TESTCASE_KEY = "_TestCaseId";
     /** Upper bound of the rows returned by the preview endpoint. */
     private static final int PREVIEW_MAX_ROWS = 500;
+    /** Upper bound of the rows one rule validation run reads back from the CSV. */
+    private static final int VALIDATION_MAX_ROWS = 2000;
     /** Failed formula cells stored per export record; the count keeps the full total. */
     private static final int FORMULA_ERROR_LIMIT = 200;
 
@@ -127,9 +130,19 @@ public class ExportService {
     private ExportPrecheck precheck(ExportRequest request, Selection selection, ResolvedCase resolved,
             List<ValidationIssue> issues) {
         Set<String> keys = new LinkedHashSet<>();
+        // a required field only matters when it is part of the columns being written
+        Set<String> written = new LinkedHashSet<>();
+        resolved.columns().forEach(column -> {
+            if (column.fieldKey() != null) {
+                written.add(column.fieldKey());
+            }
+        });
         for (TestCaseRecord record : selection.records()) {
             Values values = values(selection.schema(), record, resolved.overlay());
             for (FieldDef required : selection.schema().requiredFields()) {
+                if (!written.contains(required.key())) {
+                    continue;
+                }
                 String value = values.texts().trade(required.key());
                 if (value == null || value.isBlank()) {
                     issues.add(ValidationIssue.error("REQUIRED_VALUE_MISSING",
@@ -242,6 +255,9 @@ public class ExportService {
         storedOptions.put("delimiter", String.valueOf(options.delimiter()));
         storedOptions.put("quoteAll", options.quoteAll());
         storedOptions.put("managedColumns", options.managedColumns().name());
+        if (options.managedColumns() == ManagedColumnScope.CUSTOM) {
+            storedOptions.put("columns", options.columns());
+        }
         storedOptions.put("bom", options.bom());
         storedOptions.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
         if (!overrides.isEmpty()) {
@@ -376,9 +392,25 @@ public class ExportService {
      * @param limit maximum number of data rows to return, capped at {@value #PREVIEW_MAX_ROWS}
      */
     public ExportPreview preview(String tenantId, String exportId, int limit) {
+        return read(tenantId, exportId, limit, PREVIEW_MAX_ROWS);
+    }
+
+    /**
+     * Header row plus up to {@code limit} data rows, read for one rule validation run.
+     *
+     * <p>Same file parsing as {@link #preview}, with a wider cap: validation reports how many rows it
+     * inspected, so it needs more than a preview page.
+     *
+     * @param limit maximum number of data rows to return, capped at {@value #VALIDATION_MAX_ROWS}
+     */
+    public ExportPreview readRows(String tenantId, String exportId, int limit) {
+        return read(tenantId, exportId, limit, VALIDATION_MAX_ROWS);
+    }
+
+    private ExportPreview read(String tenantId, String exportId, int limit, int cap) {
         ExportJobRow job = requireJob(tenantId, exportId);
         Path path = requireFile(tenantId, exportId);
-        int wanted = Math.max(1, Math.min(limit, PREVIEW_MAX_ROWS));
+        int wanted = Math.max(1, Math.min(limit, cap));
         RawTable table;
         try {
             table = CsvTableReader.readLimited(path, wanted + 2);
@@ -514,18 +546,54 @@ public class ExportService {
             appendSourceOrder(columns, batch, selection);
             return columns;
         }
+        if (scope == ManagedColumnScope.MANAGED) {
+            Map<String, String> storageKeys = ManagedColumnClassifier.storageKeys(selection.schema().fields());
+            for (FieldDef field : selection.schema().fields()) {
+                if (field.isManaged()) {
+                    columns.add(Column.managed(field.header(),
+                            storageKeys.getOrDefault(field.key(), field.key())));
+                }
+            }
+            if (columns.isEmpty()) {
+                throw ApiException.invalid("The product has no managed column to export");
+            }
+            return columns;
+        }
+        if (scope == ManagedColumnScope.CUSTOM) {
+            return customColumns(selection.schema(), options.columns());
+        }
         for (FieldDef field : selection.schema().tradeFields()) {
             columns.add(Column.trade(field));
         }
-        if (scope == ManagedColumnScope.KNOWN) {
-            boolean hasTestcaseId = selection.records().stream()
-                    .map(record -> json.toMapOrEmpty(record.managedJson()))
-                    .anyMatch(managed -> managed.containsKey(KNOWN_TESTCASE_KEY));
-            if (hasTestcaseId) {
-                columns.add(Column.managed(KNOWN_TESTCASE_KEY, KNOWN_TESTCASE_KEY));
-            }
-        }
         return columns;
+    }
+
+    /**
+     * Columns of a user defined selection, in the given order.
+     *
+     * <p>The keys are the ones the field editor shows; a managed field is written under its
+     * {@code managed_json} storage key, the same key the batch comparison and the validation use.
+     *
+     * @param schema  product of the exported rows
+     * @param columns ordered field keys, already trimmed and de-duplicated by the options
+     */
+    private List<Column> customColumns(ProductSchema schema, List<String> columns) {
+        if (columns == null || columns.isEmpty()) {
+            throw ApiException.invalid("Choose at least one column to export");
+        }
+        Map<String, String> storageKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        List<Column> result = new ArrayList<>(columns.size());
+        for (String fieldKey : columns) {
+            FieldDef field = schema.byKey().get(fieldKey);
+            if (field == null) {
+                throw ApiException.invalid("Field '" + fieldKey + "' does not exist in product "
+                        + schema.name());
+            }
+            result.add(field.isManaged()
+                    ? Column.managed(field.header(), storageKeys.getOrDefault(field.key(), field.key()))
+                    : Column.trade(field));
+        }
+        return result;
     }
 
     private void appendSourceOrder(List<Column> columns, ImportBatchRow batch, Selection selection) {
@@ -719,9 +787,20 @@ public class ExportService {
         // source file: the export is refused instead, unless the caller accepted the error text, in
         // which case the cell carries that text and the messages only warn
         boolean force = request.forceFormulaErrorsEnabled();
-        result.warnings().stream().limit(20).forEach(message -> issues.add(force
-                ? ValidationIssue.warn("FORMULA_RECALC_FAILED", message)
-                : ValidationIssue.error("FORMULA_RECALC_FAILED", message)));
+        // the messages the recalculator produced also exist as positioned cells, so the precheck list
+        // can group a row exactly like the import issue list does
+        Map<String, WorkbookRecalculator.FailedCell> failedCells = new LinkedHashMap<>();
+        result.failures().forEach(failure -> failedCells.putIfAbsent(failure.reason(), failure));
+        result.warnings().stream().limit(20).forEach(message -> {
+            ValidationIssue issue = force
+                    ? ValidationIssue.warn("FORMULA_RECALC_FAILED", message)
+                    : ValidationIssue.error("FORMULA_RECALC_FAILED", message);
+            WorkbookRecalculator.FailedCell cell = failedCells.get(message);
+            if (cell != null) {
+                issue = issue.atRow(cell.row()).atColumn(cell.column(), cell.header()).forField(cell.key());
+            }
+            issues.add(issue);
+        });
         if (force) {
             writeErrorTexts(result);
         }

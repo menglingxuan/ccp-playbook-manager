@@ -131,7 +131,7 @@ public class AppProperties {
         private boolean defaultQuoteAll = false;
         private String defaultLineEnding = "CRLF";
         private boolean defaultBom = false;
-        private ManagedColumnScope defaultManagedColumns = ManagedColumnScope.KNOWN;
+        private ManagedColumnScope defaultManagedColumns = ManagedColumnScope.ALL;
     }
 
     /**

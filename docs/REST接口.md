@@ -44,7 +44,7 @@
 | GET | `/api/catalog` | 产品组及其基产品（`{id, name, baseProducts[]}`，含字段数、产品数、`schemaHash`；组值已被删除时 `id` 为 `null`） |
 | GET | `/api/catalog/search?q=&group=` | 全局搜索：基产品、产品、基产品字段、产品字段（列名/别名/标签/备注/基产品名称与别名/产品名称）；`group` 可选，限定产品组（返回体 `group` 回显，命中项带 `groupId` / `groupName`） |
 | GET | `/api/catalog/compare/sources` | 字段比较的选择项：全部基产品（在前）与全部产品，每项含 `type`（`BASE` / `PRODUCT`）、`id`、`name`、`groupName`、`baseName`（产品所属基产品，基产品为 `null`）、`fieldCount` |
-| POST | `/api/catalog/compare` | `{leftType, leftId, rightType, rightId, compareOrder?, excludeManaged?, ignoreCase?, matchBy?}`：比较两侧字段定义，**两侧各自可以是基产品或产品**（任意组合，只读，不落库）。`ignoreCase` 默认 `true`：列名配对与文本属性（列名 / 标签 / 别名 / 备注 / 校验表达式）比较时忽略大小写，置 `false` 则区分大小写（列名仍忽略首尾空白）。`matchBy` 为 `HEADER`（默认，按列名，重名列按出现顺序配对）或 `KEY`（按字段 Key）。`options` 回显三个开关与匹配方式；返回 `{left, right, options, fields[], summary}`：`fields` 每项含 `key` / `leftFieldKey` / `rightFieldKey` / `leftHeader` / `rightHeader` / `leftIndex` / `rightIndex` / `managed` / `status`（`SAME` / `DIFFERENT` / `MOVED` / `LEFT_ONLY` / `RIGHT_ONLY`）/ `attributes[]`（`attribute` 为 `header` / `valueType` / `format` / `role` / `required` / `tags` / `aliases` / `remark` / `validationExpr`，附左右可读值；`format` 按**有效格式**比较——字段没写格式时取该类型的默认格式，因此「空」与「显式默认」相同，左右取值是字典里的格式名称）；`summary` 含 `fieldsCompared` / `fieldsSame` / `fieldsDifferent` / `fieldsMoved` / `fieldsLeftOnly` / `fieldsRightOnly` / `managedExcluded`（按名称去重）/ `orderDifferent`。同一侧选择同一对象返回 400，未知类型 400，未知 id 404 |
+| POST | `/api/catalog/compare` | `{leftType, leftId, rightType, rightId, compareOrder?, excludeManaged?, ignoreCase?, ignoreRequired?}`：比较两侧字段定义，**两侧各自可以是基产品或产品**（任意组合，只读，不落库）。`ignoreCase` 默认 `true`：列名配对与文本属性（列名 / 标签 / 别名 / 备注 / 校验表达式）比较时忽略大小写，置 `false` 则区分大小写（列名仍忽略首尾空白）。`ignoreRequired` 默认 `true`：**必填 / 选填的差异不计入**，置 `false` 时 `required` 作为属性差异报出（派生产品可把继承字段收紧为必填，因此默认不看它）。字段一律**按列名配对**（重名列按出现顺序配对）；`options` 回显三个开关；返回 `{left, right, options, fields[], summary}`：`fields` 每项含 `key` / `leftFieldKey` / `rightFieldKey` / `leftHeader` / `rightHeader` / `leftIndex` / `rightIndex` / `managed` / `status`（`SAME` / `DIFFERENT` / `MOVED` / `LEFT_ONLY` / `RIGHT_ONLY`）/ `attributes[]`（`attribute` 为 `header` / `valueType` / `format` / `role` / `required` / `tags` / `aliases` / `remark` / `validationExpr`，附左右可读值；`format` 按**有效格式**比较——字段没写格式时取该类型的默认格式，因此「空」与「显式默认」相同，左右取值是字典里的格式名称）；`summary` 含 `fieldsCompared` / `fieldsSame` / `fieldsDifferent` / `fieldsMoved` / `fieldsLeftOnly` / `fieldsRightOnly` / `managedExcluded`（按名称去重）/ `orderDifferent`。同一侧选择同一对象返回 400，未知类型 400，未知 id 404 |
 | POST | `/api/catalog/groups/{groupId}/base-products` | `{name, nickName?, description?, fieldMode?}`；`{groupId}` 为 `_BASE_PRODUCT_GROUP` 成员 ID，未知或已停用返回 400；`fieldMode` 为 `INHERIT`（默认，基产品定义字段、产品继承）或 `STANDALONE`（基产品只做归类、字段在各产品内定义），其它值返回 400，**创建后不可修改**；返回体带服务端生成的 `id` 与 `fieldMode` |
 | GET | `/api/catalog/base-products/{id}` | 基产品（含 `fieldMode`）+ 字段 + 衍生产品；非继承型基产品的 `fields` 恒为空 |
 | PATCH | `/api/catalog/base-products/{id}` | `{name, nickName, description, sortOrder}`；`nickName` 传 `null` 或空串表示清空 |
@@ -140,7 +140,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `description` / `builtIn`（系统集合与内置集合为 `true`）/ `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION` / `FORMAT` / `SYSTEM`）/ `kind`（界面「内容类型」：系统集合一般仍返回 `VALUE`，值格式字典 `$FIELD_VALUE_FORMAT` 返回 `FORMAT`）/ `valueTypeLinked`（是否已通过「作为字段值类型」开关链接为字段值类型）/ `valueTypeUsage`（该值类型被多少条字段定义使用，界面据此锁定开关）；返回顺序固定为「系统集合 → 内置集合 → 自定义集合」，组内按 `sortOrder`、`name`；内置集合 `_FIELD_VALUE_TYPE`（`10000000-0000-4000-8000-000000000004`）与 `_BASE_PRODUCT_GROUP`（`…0005`）由种子创建、默认为空；系统集合 `$FIELD_VALUE_FORMAT`（`…0006`）由种子写入 48 个预置格式（每次启动按代码顺序重排，默认格式在最前；`TIMESTAMP` 的成员内容为 `s` / `ms`），`content` 即 `TYPE|pattern`，成员只读；枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
+| GET | `/api/meta/sets` | 集合及其枚举值；集合含 `id`（UUID，系统生成）/ `name` / `nickName` / `description` / `builtIn`（系统集合与内置集合为 `true`）/ `type`（`VALUE` / `FORMULA` / `TAG` / `VALIDATION` / `FORMAT` / `SYSTEM`）/ `kind`（界面「内容类型」：系统集合一般仍返回 `VALUE`，值格式字典 `$FIELD_VALUE_FORMAT` 返回 `FORMAT`）/ `valueTypeLinked`（是否已通过「作为字段值类型」开关链接为字段值类型）/ `valueTypeUsage`（该值类型被多少条字段定义使用，界面据此锁定开关）；返回顺序固定为「系统集合 → 内置集合 → 自定义集合」，组内按 `sortOrder`、`name`；内置集合 `_FIELD_VALUE_TYPE`（`10000000-0000-4000-8000-000000000004`）与 `_BASE_PRODUCT_GROUP`（`…0005`）由种子创建、默认为空；系统集合 `$FIELD_VALUE_FORMAT`（`…0006`）由种子写入 58 个预置格式（每次启动按代码顺序重排，默认格式在最前；`TIMESTAMP` 的成员内容为 `s` / `ms`），`content` 即 `TYPE|pattern`，成员只读；枚举值含 `id` / `label` / `nickName` / `refSetId` / `content` / `ruleType` / `severity` |
 | GET | `/api/meta/tags` | 可作批次标签的文本：内置标签字典（`FIELD_TAG`）与所有 `TAG` 集合中已启用的取值，取**名称**（`V26__meta_item_name_is_value` 之后标签集合不再存 `content`），忽略集合名 |
 | GET | `/api/meta/options` | 字段编辑器使用的字典：`{valueTypes: {id, name, type, items:[…]}, roles: {…}, tags: [{id, label, …}]}`；`valueTypes.items` 是系统 `$FIELD_VALUE_TYPE` 与内置 `_FIELD_VALUE_TYPE` 的**并集**（系统 8 个在前：`TEXT` / `INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `TIMESTAMP` / `BOOLEAN`，自定义值类型按 `TEXT` 解析），`roles` 是角色系统集合，`tags` 是标签取值数组 |
 | GET | `/api/meta/field-formats` | 字段值格式总集，按值类型分组：`[{type, label, defaultSpec, formats: [{label, spec, note}]}]`；`type` 是**值类型 id**（与字段的 `valueTypeId` 对应），`spec` 是可以直接写进字段 `format` 的 `TYPE|pattern`，`defaultSpec` 是该类型的默认格式（字段没带格式时服务端补它），`note` 是字典成员的备注（界面显示为「名称 (备注)」）；只返回归一化类型（`INTEGER` / `DECIMAL` / `DATE` / `TIME` / `DATETIME` / `TIMESTAMP` / `BOOLEAN`），`TEXT` 与枚举类型不出现。字典只有系统集合 `$FIELD_VALUE_FORMAT`（只读、由代码生成），新增格式是代码改动 |
@@ -313,6 +313,7 @@
 | PATCH | `/api/exports/{id}/note` | `{note}`：设置或清除导出记录备注（空串或 `null` 清除），最多 2000 字、支持多行；返回 `{id, note}` |
 | GET | `/api/exports` | 导出记录：`q`（文件名 / 产品 / 批次 ID / 导出 ID）、`product`（产品名称或产品 `id`）、`batchId`、`from` / `to`、`sort=created\|rows\|size`（可加 `_asc` / `_desc`）、`page`、`size`；返回项含 `options`（含 `overrides` 与 `formulaErrors` 明细）、`fileExists`、`downloadUrl` |
 | GET | `/api/exports/{id}/preview` | 导出数据预览：`?limit=`（默认 100，上限 500），返回 `fileName` / `rowCount` / `shownRows` / `truncated` / `headers` / `rows`；按存档文件的分隔符与引号解析，行数超限时截断而非报错；文件缺失返回 404 |
+| GET | `/api/exports/{id}/validation` | 导出记录的字段值校验（只读、不落库）：`row`（1 基数据行，省略则校验整份导出，最多 2000 行并在 `truncated` 标注）、`ignoreCase`（默认 `false`）、`skipBlank`（默认 `true`）；行从存档 CSV 读回，列按表头与产品字段匹配（`_TestCaseId` 等管理列按存储键或类型识别，产品未声明的列忽略）；`scope` 为 `EXPORT`，`failures[].rowNo` 是 CSV 数据行号，`formulaCells` 是因导出写的是公式计算结果而跳过的单元格数（规则为存量值而写）；未知记录或行号返回 404 |
 | GET | `/api/exports/{id}/download` | 下载存档文件（`Content-Disposition` 带 UTF-8 文件名） |
 | POST | `/api/exports/{id}/compare` | 导出记录对比（只返回结果、不落库）：`{rightExportId \| rightBatchId, mode=FIELDS\|VALUES, align=ROW\|COLUMN, compareOrder?, leftFieldKey?, rightFieldKey?}`（两个 right* 二选一，一个对象是另一条导出记录或已导入批次）；`FIELDS` 只比列名，`VALUES` 再逐行比单元格文本（导出侧取 CSV 文本、批次侧取用例原始文本，均逐字符比较）；`align=COLUMN` 需同时给出 `leftFieldKey` 与 `rightFieldKey`（列 key = 规范化列名 + `#` + 出现次序），结果回显 `leftAlignField` / `rightAlignField` 与两侧 `kind`（`EXPORT` / `BATCH`）；每侧最多比较 500 行（超出置 `truncated`）；自身对比、两个 right* 同时给出、未知模式/对齐方式/列返回 400，记录或批次不存在返回 404 |
 | DELETE | `/api/exports/{id}` | 删除导出记录并删除存档文件 |
@@ -329,7 +330,7 @@
     "includeHeader": true,
     "lineEnding": "\r\n",
     "bom": false,
-    "managedColumns": "KNOWN",
+    "managedColumns": "CUSTOM",
     "formulaAsValue": true
   },
   "recalculateFormulas": true,
@@ -345,7 +346,7 @@
 
 `options` 中**每个字段都可省略**（省略即沿用该租户在「设置」中保存的默认值，`options` 整体省略同理），
 因此只传需要的差异项即可，例如 `"options": {"lineEnding": "LF"}`。`lineEnding` 仅接受 `"\n"` / `"LF"` 与
-`"\r\n"` / `"CRLF"`，`managedColumns` 仅接受 `KNOWN` / `ALL` / `NONE`，其他值返回 400，避免写出破坏结构的
+`"\r\n"` / `"CRLF"`，`managedColumns` 接受 `ALL`（默认）/ `MANAGED` / `BUSINESS` / `CUSTOM`（旧值 `NONE` / `KNOWN` 按 `BUSINESS` 解析），`CUSTOM` 必须同时给出 `columns`（字段 key 的有序列表，空列表或未知字段返回 400），其他值返回 400，避免写出破坏结构的
 文件；`delimiter` 支持 `","`、`";"`、`"TAB"` / `"\t"`、`"|"` 或单个字符。
 
 `overrides` 为**导出前的临时更新（不写库）**：规则与批量更新一致（值按字段类型解析、公式须以 `=` 开头、
@@ -357,7 +358,7 @@
 
 `recalculateFormulas` 缺省为 `true`：导出前用批次的不可变基线工作簿重算公式，公式字段输出重算后的值
 （当前用例值先按 Excel 原生类型写回对应单元格，未导入的行与辅助列沿用基线原值）。**求值失败默认拒绝导出**：
-`POST /api/exports` 返回 `400`，`details.issues[].code = FORMULA_RECALC_FAILED`，消息包含列号、行号、字段列名与
+`POST /api/exports` 返回 `400`，`details.issues[].code = FORMULA_RECALC_FAILED`（问题项带 `row` / `column` / `header` / `fieldKey`，界面按行分组），消息包含列号、行号、字段列名与
 Excel 错误码或 POI 的不支持原因；预检接口同样把这些记为 ERROR（`valid=false`）并给出 `sampleRow`（重算后的值）。
 跨多个批次或基线缺失导致未重算时只给 `FORMULA_RECALC_SKIPPED` 警告，导出照常。传 `recalculateFormulas=false`
 可跳过重算、直接输出用例存储值。
@@ -367,9 +368,9 @@ Excel 错误码或 POI 的不支持原因；预检接口同样把这些记为 ER
 取不到时写 `!ERR`；此时预检把 `FORMULA_RECALC_FAILED` 降级为 WARN（`valid` 仍为 `true`，`sampleRow` 里就是错误文本）。
 导出结果额外返回 `formulaErrorCount`；失败单元格以 `{caseId, fieldKey, header, column, row, formula, exportRow, error}` 记入导出记录的
 `options.formulaErrors`（最多 200 条，`options.formulaErrorCount` 为全量条数，同时 `options.forceFormulaErrors=true`），
-「导出记录」据此展示「公式错误」列与详情抽屉的明细。`formula` 是失败单元格当时携带的**公式原文**（带前导 `=`，读不出来时为空串），
+「导出记录」据此展示「公式重算错误」列与详情抽屉的明细。`formula` 是失败单元格当时携带的**公式原文**（带前导 `=`，读不出来时为空串），
 `column` / `row` 是**源工作簿**里的列行号，`exportRow` 是该用例在**导出的 CSV** 里的一基数据行号，
-因此导出记录的「纵向查看」能按当前行把带公式错误的字段标出来（`exportRow` 缺失的老记录不标记）。
+因此导出记录的「纵向查看」能按当前行把带公式重算错误的字段标出来（`exportRow` 缺失的老记录不标记）。
 
 ## 产出
 
@@ -390,7 +391,7 @@ Excel 错误码或 POI 的不支持原因；预检接口同样把这些记为 ER
 | GET | `/api/audit` | 审计记录：`module`（`PRODUCT_DEFINITION` / `META_DICTIONARY`，历史记录还可能是 `TASK` / `BATCH` / `CASE` / `EXPORT` / `OUTPUT` / `EXTERNAL_JOB` / `OTHER`）、`entityType`、`action`、`q`、`from`、`to`、`page`、`size`；`app.audit.enabled=false` 时返回 404 |
 | GET | `/api/audit/facets` | 审计面板的维度计数：`modules` / `entities` / `actions` / `total`，每个维度忽略自身筛选；关闭审计时返回 404 |
 | GET | `/api/settings` | 租户导出默认值 |
-| PUT | `/api/settings` | 保存导出默认值；**逐字段合并**：只提交需要修改的键，未提交的键沿用已保存的值（`lineEnding` 只接受 LF/CRLF，`managedColumns` 只接受 KNOWN/ALL/NONE，其他值 400） |
+| PUT | `/api/settings` | 保存导出默认值；**逐字段合并**：只提交需要修改的键，未提交的键沿用已保存的值（`lineEnding` 只接受 LF/CRLF，`managedColumns` 只接受 ALL/MANAGED/BUSINESS/CUSTOM（旧值 NONE/KNOWN 按 BUSINESS 解析），`columns` 为字段 key 数组，其他值 400） |
 | GET | `/api/settings/ui` | 界面偏好：`{issueInlineLimit}`——导入问题清单就地展开的条数上限（租户级，来自 `app.ui.issue-inline-limit` 或已保存的租户值） |
 | PUT | `/api/settings/ui` | `{issueInlineLimit}`：保存界面偏好；值会被**夹到 5–200** 而不是报错，省略该键则保持原值 |
 | GET | `/api/i18n` | 当前语言的文案字典 `{locale, messages}` |

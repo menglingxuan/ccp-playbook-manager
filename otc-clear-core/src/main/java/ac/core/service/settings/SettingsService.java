@@ -6,7 +6,9 @@ import ac.core.config.AppProperties;
 import ac.core.persistence.SettingRepository;
 import ac.domain.export.CsvFormatOptions;
 import ac.domain.export.ManagedColumnScope;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
@@ -54,7 +56,7 @@ public class SettingsService {
         return CsvFormatOptions.of(export.getDefaultDelimiter(), export.isDefaultQuoteAll(), true,
                 "LF".equalsIgnoreCase(export.getDefaultLineEnding()) ? "\n" : "\r\n",
                 export.isDefaultBom(),
-                export.getDefaultManagedColumns() == null ? ManagedColumnScope.KNOWN
+                export.getDefaultManagedColumns() == null ? ManagedColumnScope.ALL
                         : export.getDefaultManagedColumns(),
                 true);
     }
@@ -67,6 +69,7 @@ public class SettingsService {
         payload.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
         payload.put("bom", options.bom());
         payload.put("managedColumns", options.managedColumns().name());
+        payload.put("columns", options.columns());
         payload.put("formulaAsValue", options.formulaAsValue());
         repository.put(tenantId, EXPORT_OPTIONS_KEY, json.toJson(payload), time.nowUtc());
     }
@@ -121,14 +124,25 @@ public class SettingsService {
         boolean includeHeader = booleanValue(payload.get("includeHeader"), true);
         String lineEnding = "LF".equalsIgnoreCase(stringValue(payload.get("lineEnding"), "CRLF")) ? "\n" : "\r\n";
         boolean bom = booleanValue(payload.get("bom"), false);
-        ManagedColumnScope scope;
-        try {
-            scope = ManagedColumnScope.valueOf(stringValue(payload.get("managedColumns"), "KNOWN"));
-        } catch (IllegalArgumentException e) {
-            scope = ManagedColumnScope.KNOWN;
-        }
+        ManagedColumnScope scope = ManagedColumnScope.parse(
+                stringValue(payload.get("managedColumns"), null), ManagedColumnScope.ALL);
         boolean formulaAsValue = booleanValue(payload.get("formulaAsValue"), true);
-        return new CsvFormatOptions(delimiter, quoteAll, includeHeader, lineEnding, bom, scope, formulaAsValue);
+        return new CsvFormatOptions(delimiter, quoteAll, includeHeader, lineEnding, bom, scope,
+                formulaAsValue, stringList(payload.get("columns")));
+    }
+
+    /** Ordered column list of the stored options; anything that is not a list of text is dropped. */
+    private static List<String> stringList(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item != null && !String.valueOf(item).isBlank()) {
+                result.add(String.valueOf(item).trim());
+            }
+        }
+        return result;
     }
 
     private static String stringValue(Object value, String fallback) {

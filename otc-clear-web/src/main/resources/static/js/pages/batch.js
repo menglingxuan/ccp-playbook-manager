@@ -1,5 +1,6 @@
 import { del, get, post, query } from '../api.js';
 import * as ui from '../ui.js';
+import * as issueList from '../issue-list.js';
 import { openCaseDrawer } from './case-drawer.js';
 import { openValidationPanel } from '../validation-panel.js';
 
@@ -545,18 +546,56 @@ function openClonePanel() {
   });
 }
 
-function readOptions(root) {
+/**
+ * Lets a cell of the precheck sample row show its whole text when clicked.
+ *
+ * <p>The row keeps every value on one line, so a long or multi line value would otherwise stretch
+ * the table: a value wider than its column ends with an ellipsis, a value that carried line breaks
+ * gets a "…" marker. Only such cells become clickable, and clicking swaps the one line form for the
+ * original text.
+ *
+ * @param {Element} scope container holding the sample table
+ */
+function bindExpandableCells(scope) {
+  scope.querySelectorAll('.exp-pre-cell').forEach((cell) => {
+    const text = cell.querySelector('.exp-pre-text');
+    if (!text) {
+      return;
+    }
+    const more = cell.querySelector('.exp-pre-more');
+    const raw = cell.getAttribute('title') || '';
+    const single = raw.replace(/\s+/g, ' ').trim();
+    const multiline = /[\r\n]/.test(raw);
+    const overflow = text.scrollWidth > text.clientWidth + 1;
+    if (!multiline && !overflow) {
+      return;
+    }
+    cell.classList.add('truncated');
+    // the ellipsis is drawn by the browser when the text is too wide, so the marker is for line breaks
+    more?.classList.toggle('marked', multiline && !overflow);
+    cell.addEventListener('click', () => {
+      const open = !cell.classList.contains('open');
+      cell.classList.toggle('open', open);
+      text.classList.toggle('open', open);
+      text.textContent = open ? raw : single;
+    });
+  });
+}
+
+function readOptions(root, columns) {
   let delimiter = root.querySelector('#expDelimiter').value;
   if (delimiter === '\\t' || delimiter === 'TAB') {
     delimiter = '\t';
   }
+  const scope = root.querySelector('#expManaged').value;
   return {
     delimiter,
     quoteAll: root.querySelector('#expQuote').checked,
     includeHeader: true,
     lineEnding: root.querySelector('#expLine').value === 'LF' ? '\n' : '\r\n',
     bom: root.querySelector('#expBom').checked,
-    managedColumns: root.querySelector('#expManaged').value,
+    managedColumns: scope,
+    columns: scope === 'CUSTOM' ? columns : [],
     formulaAsValue: true,
   };
 }
@@ -567,23 +606,23 @@ function openExportPanel() {
   const ids = [...state.selected];
   const scope = ids.length ? { caseIds: ids } : { batchId };
   const overrides = [];
+  // the custom column list survives a switch to another scope and back
+  let customColumns = [];
+  let fieldCatalog = null;
   const modal = ui.openModal('导出 CSV', `
     <div class="params">
       <div class="field"><label>分隔符</label><select id="expDelimiter">
         <option value=",">逗号 ,</option><option value=";">分号 ;</option>
         <option value="\t">制表符 TAB</option><option value="|">竖线 |</option></select></div>
-      <div class="field"><label>管理列</label><select id="expManaged">
-        <option value="KNOWN">交易字段 + _TestCaseId</option>
+      <div class="field"><label>导出列</label><select id="expManaged">
         <option value="ALL">全部（按源文件列序）</option>
-        <option value="NONE">仅交易字段</option></select></div>
+        <option value="BUSINESS">仅业务字段</option>
+        <option value="MANAGED">仅管理字段</option>
+        <option value="CUSTOM">自定义…</option></select></div>
       <div class="field"><label>行结束符</label><select id="expLine">
         <option value="CRLF">CRLF</option><option value="LF">LF</option></select></div>
       <div class="field exp-options">
         <div class="exp-option-row">
-          <label class="exp-option"><input type="checkbox" id="expQuote">
-            <span class="exp-option-text">全量<br>加引号</span></label>
-          <label class="exp-option"><input type="checkbox" id="expBom">
-            <span class="exp-option-text">UTF-8<br>BOM</span></label>
           <label class="exp-option" title="用导入时保存的工作簿基线重算公式，导出重算后的值">
             <input type="checkbox" id="expRecalc" checked>
             <span class="exp-option-text">导出前<br>重算公式</span></label>
@@ -592,6 +631,23 @@ function openExportPanel() {
             <input type="checkbox" id="expForceFormula" disabled>
             <span class="exp-option-text">强制忽略<br>公式重算错误</span>
           </label>
+          <label class="exp-option"><input type="checkbox" id="expQuote">
+            <span class="exp-option-text">全量<br>加引号</span></label>
+          <label class="exp-option"><input type="checkbox" id="expBom">
+            <span class="exp-option-text">UTF-8<br>BOM</span></label>
+        </div>
+      </div>
+      <div class="field exp-options" id="expColumnsBox" hidden>
+        <label>自定义导出列</label>
+        <div class="exp-col-cols">
+          <div class="exp-col-pane">
+            <div class="exp-col-title">可选字段 <span class="muted" id="expColAvailableCount"></span></div>
+            <div class="exp-col-chips" id="expColAvailable"></div>
+          </div>
+          <div class="exp-col-pane">
+            <div class="exp-col-title">已选字段（按此顺序导出）<span class="muted" id="expColCount"></span></div>
+            <ol class="exp-col-list" id="expColList"></ol>
+          </div>
         </div>
       </div>
     </div>
@@ -613,12 +669,184 @@ function openExportPanel() {
   const root = modal.root;
   const request = () => ({
     ...scope,
-    options: readOptions(root),
+    options: readOptions(root, customColumns),
     recalculateFormulas: root.querySelector('#expRecalc').checked,
     forceFormulaErrors: root.querySelector('#expRecalc').checked
       && root.querySelector('#expForceFormula').checked,
     overrides: overrides.map(({ header, display, ...rest }) => rest),
   });
+
+  // ---------------------------------------------------------- 自定义导出列
+  const scopeSelect = root.querySelector('#expManaged');
+  const columnsBox = root.querySelector('#expColumnsBox');
+  const availableBox = root.querySelector('#expColAvailable');
+  const selectedList = root.querySelector('#expColList');
+
+  const invalidatePreview = () => {
+    root.querySelector('#expRunBtn').disabled = true;
+  };
+
+  const renderColumns = () => {
+    if (!fieldCatalog) {
+      return;
+    }
+    const chosen = new Set(customColumns);
+    const options = fieldCatalog.filter((field) => !chosen.has(field.fieldKey));
+    availableBox.innerHTML = options.length
+      ? options.map((field) => `<button type="button" class="chip" data-col-add="${ui.escapeHtml(field.fieldKey)}"
+          title="添加到导出列">${ui.escapeHtml(field.header)}</button>`).join('')
+      : '<span class="muted">已全部选中</span>';
+    selectedList.innerHTML = customColumns.length
+      ? customColumns.map((key, index) => {
+        const field = fieldCatalog.find((entry) => entry.fieldKey === key);
+        return `<li class="exp-col-item" draggable="true" data-col-index="${index}">
+          <span class="exp-col-no" title="导出列序号">${index + 1}</span>
+          <span class="exp-col-grip" title="拖动调整顺序" aria-hidden="true">⠿</span>
+          <span class="exp-col-role chip ${field && field.managed ? 'muted' : 'info'}">${field && field.managed
+    ? '管理' : '业务'}</span>
+          <span class="exp-col-name" title="${ui.escapeHtml(key)}">${ui.escapeHtml(field ? field.header : key)}</span>
+          <button class="icon-btn sm" data-col-up="${index}" title="上移" ${index === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn sm" data-col-down="${index}" title="下移"
+            ${index === customColumns.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn sm danger" data-col-remove="${index}" title="移除">×</button>
+        </li>`;
+      }).join('')
+      : '<li class="muted">还没有选择字段：从左侧点选，顺序即导出列顺序</li>';
+    root.querySelector('#expColCount').textContent = customColumns.length
+      ? ` · ${customColumns.length} 列` : '';
+    root.querySelector('#expColAvailableCount').textContent = `（${options.length}）`;
+
+    availableBox.querySelectorAll('button[data-col-add]').forEach((button) => {
+      button.addEventListener('click', () => {
+        customColumns.push(button.dataset.colAdd);
+        renderColumns();
+        invalidatePreview();
+      });
+    });
+    const move = (from, to) => {
+      if (to < 0 || to >= customColumns.length) {
+        return;
+      }
+      const [moved] = customColumns.splice(from, 1);
+      customColumns.splice(to, 0, moved);
+      renderColumns();
+      invalidatePreview();
+    };
+    selectedList.querySelectorAll('button[data-col-up]').forEach((button) => {
+      button.addEventListener('click', () => move(Number(button.dataset.colUp), Number(button.dataset.colUp) - 1));
+    });
+    selectedList.querySelectorAll('button[data-col-down]').forEach((button) => {
+      button.addEventListener('click', () => move(Number(button.dataset.colDown), Number(button.dataset.colDown) + 1));
+    });
+    selectedList.querySelectorAll('button[data-col-remove]').forEach((button) => {
+      button.addEventListener('click', () => {
+        customColumns.splice(Number(button.dataset.colRemove), 1);
+        renderColumns();
+        invalidatePreview();
+      });
+    });
+  };
+
+  // the items are repainted on every change, so the drag handlers live on the list itself
+  let dragIndex = null;
+  const clearDropMarks = () => {
+    selectedList.querySelectorAll('.drop-before, .drop-after, .dragging')
+      .forEach((item) => item.classList.remove('drop-before', 'drop-after', 'dragging'));
+  };
+  selectedList.addEventListener('dragstart', (event) => {
+    const item = event.target.closest('li[data-col-index]');
+    if (!item) {
+      return;
+    }
+    dragIndex = Number(item.dataset.colIndex);
+    item.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    try {
+      event.dataTransfer.setData('text/plain', String(dragIndex));
+    } catch (error) {
+      // some browsers restrict payloads; the index above already tracks the move
+    }
+  });
+  selectedList.addEventListener('dragover', (event) => {
+    if (dragIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const item = event.target.closest('li[data-col-index]');
+    selectedList.querySelectorAll('.drop-before, .drop-after')
+      .forEach((node) => node.classList.remove('drop-before', 'drop-after'));
+    if (!item || Number(item.dataset.colIndex) === dragIndex) {
+      return;
+    }
+    const rect = item.getBoundingClientRect();
+    const after = event.clientY - rect.top > rect.height / 2;
+    item.classList.add(after ? 'drop-after' : 'drop-before');
+  });
+  selectedList.addEventListener('drop', (event) => {
+    if (dragIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    const item = event.target.closest('li[data-col-index]');
+    const from = dragIndex;
+    dragIndex = null;
+    if (!item) {
+      clearDropMarks();
+      return;
+    }
+    const after = item.classList.contains('drop-after');
+    const to = Number(item.dataset.colIndex);
+    clearDropMarks();
+    if (to === from) {
+      return;
+    }
+    const [moved] = customColumns.splice(from, 1);
+    // the items after the dragged one shift left once it is removed
+    let target = to > from ? to - 1 : to;
+    if (after) {
+      target += 1;
+    }
+    customColumns.splice(target, 0, moved);
+    renderColumns();
+    invalidatePreview();
+  });
+  selectedList.addEventListener('dragend', () => {
+    dragIndex = null;
+    clearDropMarks();
+  });
+
+  /** Loads the business and managed fields of the exported product once. */
+  const loadFieldCatalog = async () => {
+    if (fieldCatalog) {
+      return;
+    }
+    const productId = ids.length
+      ? (state.casesById.get(ids[0]) || {}).productId
+      : (state.batch || {}).productId;
+    const detail = await get(`/api/catalog/products/${encodeURIComponent(productId || '')}`);
+    fieldCatalog = (detail.fields || []).map((field) => ({
+      fieldKey: field.fieldKey,
+      header: field.header,
+      managed: /MANAGED/i.test(field.roleId || field.roleLabel || ''),
+    }));
+  };
+
+  const syncColumnsBox = async () => {
+    const custom = scopeSelect.value === 'CUSTOM';
+    columnsBox.hidden = !custom;
+    invalidatePreview();
+    if (!custom) {
+      return;
+    }
+    try {
+      await loadFieldCatalog();
+      renderColumns();
+    } catch (error) {
+      ui.showError(error);
+    }
+  };
+  scopeSelect.addEventListener('change', syncColumnsBox);
 
   // the override only has an effect on a recalculation, so the checkbox follows that switch
   const recalcBox = root.querySelector('#expRecalc');
@@ -678,19 +906,50 @@ function openExportPanel() {
     });
   });
 
+  // ---------------------------------------------------------- 预检问题清单
+  /** Paints the precheck issues with the shared collapsible list, grouped by workbook row. */
+  const mountPrecheckIssues = (issues) => {
+    const count = root.querySelector('#expIssueCount');
+    if (count) {
+      const errors = issues.filter((issue) => issue.level === 'ERROR').length;
+      const warns = issues.length - errors;
+      count.textContent = issues.length
+        ? `${issues.length} 条（错误 ${errors} · 警告 ${warns}）` : '无问题';
+      count.className = issues.length ? `chip ${errors ? 'fail' : 'warn'}` : 'chip muted';
+    }
+    issueList.mount(root.querySelector('#expPrecheckIssues'), issues, {
+      groupByRow: true,
+      emptyHtml: '<div class="muted">预检通过：没有发现问题。</div>',
+      drawerTitle: '导出预检问题',
+    });
+  };
+
   root.querySelector('#expPrecheckBtn').addEventListener('click', async () => {
+    if (scopeSelect.value === 'CUSTOM' && !customColumns.length) {
+      ui.toast('自定义导出列需要至少选择一个字段', 'error');
+      return;
+    }
     try {
       const precheck = await post('/api/exports/precheck', request());
-      const issues = (precheck.issues || []).map((issue) => `
-        <div class="issue ${ui.escapeHtml(issue.level)}"><span>${ui.escapeHtml(issue.message)}</span>
-        <code>${ui.escapeHtml(issue.code)}${issue.row ? ` · 行 ${issue.row}` : ''}</code></div>`).join('');
       const header = precheck.headers.map((value) => `<th>${ui.escapeHtml(value)}</th>`).join('');
-      const sample = precheck.sampleRow.map((value) => `<td class="mono">${ui.escapeHtml(value)}</td>`).join('');
+      const sample = precheck.sampleRow.map((value) => {
+        const raw = value == null ? '' : String(value);
+        const single = raw.replace(/\s+/g, ' ').trim();
+        return `<td class="mono exp-pre-cell" title="${ui.escapeHtml(raw)}">`
+          + `<span class="exp-pre-text">${ui.escapeHtml(single)}</span>`
+          + '<span class="exp-pre-more">…</span></td>';
+      }).join('');
       root.querySelector('#expPrecheckBox').innerHTML = `
         <div class="muted" style="font-size:11.5px;margin:8px 0 4px">样例行（已按临时更新渲染）</div>
-        <div class="table-wrap" style="max-height:220px"><table><thead><tr>${header}</tr></thead>
+        <div class="table-wrap" style="max-height:220px"><table class="exp-precheck-table"><thead><tr>${header}</tr></thead>
         <tbody><tr>${sample}</tr></tbody></table></div>
-        <div class="issues">${issues || '<div class="muted">预检通过</div>'}</div>`;
+        <div class="exp-issues-head">
+          <span class="muted" style="font-size:11.5px">预检问题</span>
+          <span class="chip ${precheck.valid ? 'muted' : 'fail'}" id="expIssueCount"></span>
+        </div>
+        <div class="issues" id="expPrecheckIssues"></div>`;
+      bindExpandableCells(root.querySelector('#expPrecheckBox'));
+      mountPrecheckIssues(precheck.issues || []);
       root.querySelector('#expRunBtn').disabled = !precheck.valid;
     } catch (error) {
       ui.showError(error);
@@ -698,6 +957,10 @@ function openExportPanel() {
   });
 
   root.querySelector('#expRunBtn').addEventListener('click', async () => {
+    if (scopeSelect.value === 'CUSTOM' && !customColumns.length) {
+      ui.toast('自定义导出列需要至少选择一个字段', 'error');
+      return;
+    }
     try {
       const result = await post('/api/exports', request());
       const warnings = result.warnings || [];
@@ -706,7 +969,7 @@ function openExportPanel() {
       const summary = `已保存导出记录：${result.rowCount} 行`
         + `${applied ? `（含 ${applied} 项临时更新）` : ''} · ${result.fileName}`;
       if (failedCells) {
-        ui.toast(`${summary}，${failedCells} 个公式错误单元格写入错误文本`, 'warn');
+        ui.toast(`${summary}，${failedCells} 个公式重算错误单元格写入错误文本`, 'warn');
       } else if (warnings.length) {
         ui.toast(`${summary}，${warnings.length} 条重算提示`, 'warn');
       } else {
@@ -740,7 +1003,7 @@ function showExportSaved(modal, result) {
       </div>` : '';
   const formulaBlock = failedCells ? `
       <div class="export-saved-overrides">
-        <div class="export-saved-override-title">${failedCells} 个公式错误单元格已按错误文本导出，导出记录中可见标记</div>
+        <div class="export-saved-override-title">${failedCells} 个公式重算错误单元格已按错误文本导出，导出记录中可见标记</div>
       </div>` : '';
   box.innerHTML = `
     <div class="export-saved">
@@ -1544,7 +1807,8 @@ async function openBulkFieldPanel(options = {}) {
 
 
 async function init() {
-  await ui.initShell();
+  const ctx = await ui.initShell();
+  issueList.configure(ctx?.ui);
   await loadBatch();
   await loadFields();
   loadColumns();

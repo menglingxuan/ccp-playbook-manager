@@ -18,7 +18,7 @@ class CsvWriterTest {
     @Test
     void quotesOnlyWhenRequired() {
         CsvFormatOptions options = new CsvFormatOptions(',', false, true, "\n", false,
-                ManagedColumnScope.KNOWN, true);
+                ManagedColumnScope.BUSINESS, true, List.of());
 
         String text = CsvWriter.toText(options, List.of("A", "B"), List.of(List.of("x,y", "say \"hi\"")));
 
@@ -29,7 +29,7 @@ class CsvWriterTest {
     void supportsSemicolonTabAndPipe() {
         for (String delimiter : List.of(";", "\\t", "|")) {
             CsvFormatOptions options = CsvFormatOptions.of(delimiter, false, false, "\n", false,
-                    ManagedColumnScope.NONE, true);
+                    ManagedColumnScope.BUSINESS, true, List.of());
             String text = CsvWriter.toText(options, List.of(), List.of(List.of("a", "b")));
             assertThat(text).endsWith("\n").contains("a").contains("b");
             assertThat(text.charAt(1)).isEqualTo(options.delimiter());
@@ -39,7 +39,7 @@ class CsvWriterTest {
     @Test
     void quoteAllWrapsEveryValue() {
         CsvFormatOptions options = new CsvFormatOptions(',', true, true, "\r\n", false,
-                ManagedColumnScope.KNOWN, true);
+                ManagedColumnScope.BUSINESS, true, List.of());
 
         String text = CsvWriter.toText(options, List.of("A"), List.of(List.of("1")));
 
@@ -49,7 +49,7 @@ class CsvWriterTest {
     @Test
     void bomIsWrittenAtTheStart() {
         CsvFormatOptions options = new CsvFormatOptions(',', false, true, "\n", true,
-                ManagedColumnScope.KNOWN, true);
+                ManagedColumnScope.BUSINESS, true, List.of());
 
         assertThat(CsvWriter.toText(options, List.of("A"), List.of())).startsWith("\uFEFFA\n");
     }

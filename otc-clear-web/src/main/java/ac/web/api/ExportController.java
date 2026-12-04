@@ -7,6 +7,8 @@ import ac.core.service.export.ExportPrecheck;
 import ac.core.service.export.ExportRequest;
 import ac.core.service.export.ExportResult;
 import ac.core.service.export.ExportService;
+import ac.core.service.validation.ValidationService;
+import ac.domain.validation.ValidationOptions;
 import ac.web.config.TenantProvider;
 import ac.web.dto.ViewMapper;
 import java.nio.charset.StandardCharsets;
@@ -36,13 +38,16 @@ public class ExportController {
 
     private final ExportService exportService;
     private final ExportCompareService compareService;
+    private final ValidationService validationService;
     private final TenantProvider tenantProvider;
     private final ac.core.common.JsonSupport json;
 
     public ExportController(ExportService exportService, ExportCompareService compareService,
-            TenantProvider tenantProvider, ac.core.common.JsonSupport json) {
+            ValidationService validationService, TenantProvider tenantProvider,
+            ac.core.common.JsonSupport json) {
         this.exportService = exportService;
         this.compareService = compareService;
+        this.validationService = validationService;
         this.tenantProvider = tenantProvider;
         this.json = json;
     }
@@ -131,6 +136,23 @@ public class ExportController {
     @GetMapping("/{id}/preview")    public ExportService.ExportPreview preview(@PathVariable String id,
             @RequestParam(required = false, name = "limit", defaultValue = "100") int limit) {
         return exportService.preview(tenantProvider.tenantId(), id, limit);
+    }
+
+    /**
+     * Validates the rows of one stored export record against the field rules of its product; nothing is
+     * stored and nothing is blocked.
+     *
+     * @param row        1-based data row to check, omitted checks the whole record
+     * @param ignoreCase match values case-insensitively, default {@code false}
+     * @param skipBlank  leave blank values unchecked, default {@code true}
+     */
+    @GetMapping("/{id}/validation")
+    public ValidationService.Result validation(@PathVariable String id,
+            @RequestParam(required = false, name = "row") Integer row,
+            @RequestParam(required = false, defaultValue = "false") boolean ignoreCase,
+            @RequestParam(required = false, defaultValue = "true") boolean skipBlank) {
+        return validationService.validateExport(tenantProvider.tenantId(), id, row,
+                new ValidationOptions(ignoreCase, skipBlank));
     }
 
     @GetMapping("/{id}/download")

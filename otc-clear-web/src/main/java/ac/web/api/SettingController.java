@@ -40,6 +40,7 @@ public class SettingController {
         body.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
         body.put("bom", options.bom());
         body.put("managedColumns", options.managedColumns().name());
+        body.put("columns", options.columns());
         body.put("formulaAsValue", options.formulaAsValue());
         return body;
     }

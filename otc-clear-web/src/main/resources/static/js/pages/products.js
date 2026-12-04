@@ -627,10 +627,6 @@ function orderTaken(fields, order, selfId) {
   return (fields || []).some((item) => Number(item.sortOrder) === value && item.id !== selfId);
 }
 
-function nextOrder(fields) {
-  return (fields || []).reduce((max, item) => Math.max(max, Number(item.sortOrder) || 0), 0) + 1;
-}
-
 function openFieldEditor(field) {
   const base = state.base;
   if (!base) {
@@ -670,12 +666,13 @@ function openFieldEditor(field) {
         ${editing && !field.required
     ? `<div class="hint">${ui.escapeHtml(t('products.form.requiredTightenHint'))}</div>` : ''}
       </div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
-        <input id="ffOrder" type="number" min="1" value="${editing ? field.sortOrder : nextOrder(base.fields)}"></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.aliases'))}</label>
         <input id="ffAliases" type="text" value="${editing ? ui.escapeHtml(field.aliases.join(', ')) : ''}"></div>
+      ${editing ? `<div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
+        <input id="ffOrder" type="number" min="1" value="${field.sortOrder}"></div>` : ''}
     </div>
-    <div class="field" style="margin-bottom:10px"><label>${ui.escapeHtml(t('products.form.tags'))}</label>${tagSelector(tags)}</div>
+    ${editing ? `<div class="field" style="margin-bottom:10px">
+      <label>${ui.escapeHtml(t('products.form.tags'))}</label>${tagSelector(tags)}</div>` : ''}
     <div class="field"><label>${ui.escapeHtml(t('products.form.remark'))}</label>
       <textarea id="ffRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
   editing ? ui.escapeHtml(field.remark || '') : ''}</textarea></div>
@@ -713,8 +710,9 @@ function openFieldEditor(field) {
       ui.toast(t('products.toast.headerRequired'), 'error');
       return;
     }
-    const order = Number(modal.root.querySelector('#ffOrder').value) || null;
-    if (order !== null && orderTaken(base.fields, order, editing ? field.id : null)) {
+    // the position and the tags belong to the stored field only: a new field is appended untagged
+    const order = editing ? (Number(modal.root.querySelector('#ffOrder').value) || null) : null;
+    if (editing && order !== null && orderTaken(base.fields, order, field.id)) {
       ui.toast(t('products.toast.orderTaken', order), 'error');
       return;
     }
@@ -727,7 +725,7 @@ function openFieldEditor(field) {
       valueTypeId: typeSelect.value,
       format: format.value(),
       roleId: modal.root.querySelector('#ffRole').value,
-      tags: readSelectedTags(modal.root),
+      tags: editing ? readSelectedTags(modal.root) : [],
       required: modal.root.querySelector('#ffRequired').value === 'true',
       remark: modal.root.querySelector('#ffRemark').value.trim() || null,
       sortOrder: order,
@@ -1151,12 +1149,13 @@ function openOwnedFieldEditor(product, field) {
           <option value="true" ${editing && field.required ? 'selected' : ''}>${ui.escapeHtml(t('common.required'))}</option>
         </select>
       </div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
-        <input id="ofOrder" type="number" min="1" value="${editing ? field.sortOrder : nextOrder(state.productFields)}"></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.aliases'))}</label>
         <input id="ofAliases" type="text" value="${editing ? ui.escapeHtml(field.aliases.join(', ')) : ''}"></div>
+      ${editing ? `<div class="field"><label>${ui.escapeHtml(t('products.form.order'))}</label>
+        <input id="ofOrder" type="number" min="1" value="${field.sortOrder}"></div>` : ''}
     </div>
-    <div class="field" style="margin-bottom:10px"><label>${ui.escapeHtml(t('products.form.tags'))}</label>${tagSelector(tags)}</div>
+    ${editing ? `<div class="field" style="margin-bottom:10px">
+      <label>${ui.escapeHtml(t('products.form.tags'))}</label>${tagSelector(tags)}</div>` : ''}
     <div class="field"><label>${ui.escapeHtml(t('products.form.remark'))}</label>
       <textarea id="ofRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
   editing ? ui.escapeHtml(field.remark || '') : ''}</textarea></div>
@@ -1189,8 +1188,9 @@ function openOwnedFieldEditor(product, field) {
       ui.toast(t('products.toast.headerRequired'), 'error');
       return;
     }
-    const order = Number(modal.root.querySelector('#ofOrder').value) || null;
-    if (order !== null && orderTaken(state.productFields, order, editing ? field.id : null)) {
+    // the position and the tags belong to the stored field only: a new field is appended untagged
+    const order = editing ? (Number(modal.root.querySelector('#ofOrder').value) || null) : null;
+    if (editing && order !== null && orderTaken(state.productFields, order, field.id)) {
       ui.toast(t('products.toast.orderTaken', order), 'error');
       return;
     }
@@ -1202,7 +1202,7 @@ function openOwnedFieldEditor(product, field) {
       valueTypeId: typeSelect.value,
       format: format.value(),
       roleId: modal.root.querySelector('#ofRole').value,
-      tags: readSelectedTags(modal.root),
+      tags: editing ? readSelectedTags(modal.root) : [],
       required: modal.root.querySelector('#ofRequired').value === 'true',
       remark: modal.root.querySelector('#ofRemark').value.trim() || null,
       sortOrder: order,
@@ -2173,13 +2173,6 @@ async function openFieldCompare(leftSide) {
       <div class="field"><label>${ui.escapeHtml(t('products.compare.right'))}</label>
         <select id="fcRight">${options}</select></div>
     </div>
-    <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('products.compare.option.matchBy'))}</label>
-        <select id="fcMatch">
-          <option value="HEADER">${ui.escapeHtml(t('products.compare.matchBy.header'))}</option>
-          <option value="KEY">${ui.escapeHtml(t('products.compare.matchBy.key'))}</option>
-        </select></div>
-    </div>
     <div class="field">
       <label class="setting"><input type="checkbox" id="fcOrder">
         ${ui.escapeHtml(t('products.compare.option.order'))}</label>
@@ -2187,6 +2180,8 @@ async function openFieldCompare(leftSide) {
         ${ui.escapeHtml(t('products.compare.option.excludeManaged'))}</label>
       <label class="setting"><input type="checkbox" id="fcIgnoreCase" checked>
         ${ui.escapeHtml(t('products.compare.option.ignoreCase'))}</label>
+      <label class="setting"><input type="checkbox" id="fcIgnoreRequired" checked>
+        ${ui.escapeHtml(t('products.compare.option.ignoreRequired'))}</label>
     </div>`,
   `<button class="tool-btn" id="fcCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="fcStart">${ui.escapeHtml(t('products.compare.start'))}</button>`);
@@ -2233,7 +2228,7 @@ async function openFieldCompare(leftSide) {
         compareOrder: modal.root.querySelector('#fcOrder').checked,
         excludeManaged: modal.root.querySelector('#fcExcludeManaged').checked,
         ignoreCase: modal.root.querySelector('#fcIgnoreCase').checked,
-        matchBy: modal.root.querySelector('#fcMatch').value,
+        ignoreRequired: modal.root.querySelector('#fcIgnoreRequired').checked,
       });
       modal.close();
       renderFieldCompare(result);
@@ -2315,8 +2310,8 @@ function renderFieldCompare(result) {
     result.options.excludeManaged ? t('products.compare.option.excludeManaged') : '—',
     result.options.ignoreCase ? t('products.compare.caseIgnore')
       : t('products.compare.caseSensitive'),
-    result.options.matchBy === 'KEY' ? t('products.compare.matchBy.key')
-      : t('products.compare.matchBy.header'));
+    result.options.ignoreRequired ? t('products.compare.option.ignoreRequired') : '—',
+    t('products.compare.matchBy.header'));
   backdrop.innerHTML = `
     <div class="drawer wide cmp" role="dialog" aria-modal="true">
       <div class="drawer-head">

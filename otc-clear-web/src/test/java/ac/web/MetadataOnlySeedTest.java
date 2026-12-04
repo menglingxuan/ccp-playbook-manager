@@ -60,7 +60,8 @@ class MetadataOnlySeedTest {
                 case "$FIELD_VALUE_TYPE" -> assertThat(items).as(name).isEqualTo(8);
                 case "$FIELD_ROLE_TYPE" -> assertThat(items).as(name).isEqualTo(2);
                 // the value formats are metadata: the fields that may use them are missing
-                case "$FIELD_VALUE_FORMAT" -> assertThat(items).as(name).isEqualTo(48);
+                case "$FIELD_VALUE_FORMAT" -> assertThat(items).as(name)
+                        .isEqualTo(ac.core.service.meta.RequiredMeta.VALUE_FORMATS.size());
                 default -> assertThat(items).as(name).isZero();
             }
         }

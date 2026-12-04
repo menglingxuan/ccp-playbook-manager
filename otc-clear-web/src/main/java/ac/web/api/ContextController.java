@@ -53,6 +53,7 @@ public class ContextController {
         exportDefaults.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
         exportDefaults.put("bom", options.bom());
         exportDefaults.put("managedColumns", options.managedColumns().name());
+        exportDefaults.put("columns", options.columns());
         exportDefaults.put("formulaAsValue", options.formulaAsValue());
 
         return new ContextView(properties.getMode().name(), tenantId, properties.getUi().isShowTenant(),

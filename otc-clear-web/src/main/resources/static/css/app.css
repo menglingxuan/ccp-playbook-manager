@@ -940,6 +940,12 @@ td.rid { font-family: var(--mono); font-size: 11px; line-height: 1.45; word-brea
 }
 .cmp-section .setting { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: auto; }
 .drawer.cmp .table-wrap { max-height: none; overflow: visible; }
+/* the comparison and validation drawers scroll as a whole, so their sticky table headers need an
+   unpadded top edge: the first block brings the gap itself, otherwise rows show through it */
+.drawer.cmp .drawer-body,
+.drawer.vpanel .drawer-body { padding-top: 0; }
+.drawer.cmp .drawer-body > .cmp-summary,
+.drawer.vpanel .drawer-body > .cmp-summary { margin-top: 18px; }
 .cmp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .cmp-table th, .cmp-table td {
   padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap;
@@ -947,6 +953,9 @@ td.rid { font-family: var(--mono); font-size: 11px; line-height: 1.45; word-brea
 .cmp-table thead th { background: var(--surface-2); font-size: 11.5px; color: var(--muted); }
 .cmp-table tr[hidden] { display: none; }
 .cmp-table td.num, .cmp-table th.num { text-align: right; }
+/* the validation panel lists counts, so its numbers and their headers sit in the middle */
+.drawer.vpanel .cmp-table td.num,
+.drawer.vpanel .cmp-table th.num { text-align: center; }
 .cmp-table tr.cmp-case { cursor: pointer; }
 .cmp-table tr.cmp-case:hover td { background: var(--hover); }
 .cmp-table tr.cmp-same td { color: var(--muted); }
@@ -1838,7 +1847,48 @@ tr.row-open > td { background: var(--accent-bg); }
 /* the four CSV switches sit on one line, each label keeping its two line text; the row only wraps
    when the dialog becomes narrow */
 .exp-options { grid-column: 1 / -1; }
-.exp-option-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 18px; }
+/* precheck sample row: long and multi line values stay on one line, a click opens the whole text */
+.exp-precheck-table { width: 100%; }
+.exp-precheck-table th, .exp-precheck-table td { white-space: nowrap; }
+.exp-precheck-table .exp-pre-text {
+  display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.exp-precheck-table .exp-pre-more { display: none; color: var(--muted); }
+.exp-precheck-table td.exp-pre-cell.truncated:not(.open) .exp-pre-more.marked { display: inline; }
+.exp-precheck-table td.exp-pre-cell.truncated { cursor: pointer; }
+.exp-precheck-table td.exp-pre-cell.truncated:hover .exp-pre-text,
+.exp-precheck-table td.exp-pre-cell.truncated:hover .exp-pre-more { color: var(--accent); }
+.exp-precheck-table .exp-pre-text.open {
+  display: block; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.exp-precheck-table td.exp-pre-cell.open { vertical-align: top; }
+/* the precheck issue list reuses the import issue component, with its own small header */
+.exp-issues-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.exp-col-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 4px; }
+.exp-col-pane { border: 1px solid var(--border); border-radius: 6px; padding: 8px; min-width: 0; }
+.exp-col-title { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
+.exp-col-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 190px; overflow: auto; }
+.exp-col-chips .chip { cursor: pointer; }
+.exp-col-chips .chip:hover { border-color: var(--accent); color: var(--accent); }
+.exp-col-list { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; }
+.exp-col-item {
+  display: flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px;
+  cursor: grab;
+}
+.exp-col-item.dragging { opacity: .45; }
+.exp-col-item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.exp-col-item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.exp-col-no {
+  flex: 0 0 auto; min-width: 18px; text-align: right; color: var(--muted);
+  font-variant-numeric: tabular-nums; font-size: 11px;
+}
+.exp-col-grip { flex: 0 0 auto; color: var(--muted); font-size: 12px; line-height: 1; cursor: grab; }
+.exp-col-item .exp-col-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.exp-col-item .icon-btn { width: 22px; height: 22px; }
+.exp-col-item .exp-col-role { flex: 0 0 auto; font-size: 10.5px; padding: 1px 5px; }.exp-option-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 18px; }
 .exp-option-row .exp-option {
   display: inline-flex; align-items: flex-start; gap: 6px; margin: 0;
   font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer;

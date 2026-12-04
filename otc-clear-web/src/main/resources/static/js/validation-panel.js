@@ -36,11 +36,10 @@ function enumRows(mismatches) {
 
 function fieldRows(fields) {
   if (!fields.length) {
-    return `<tr><td colspan="7" class="empty">${ui.escapeHtml(t('validation.panel.noField'))}</td></tr>`;
+    return `<tr><td colspan="6" class="empty">${ui.escapeHtml(t('validation.panel.noField'))}</td></tr>`;
   }
   return fields.map((field) => `<tr class="${field.ruled ? (field.failed ? 'v-fail' : '') : 'v-unruled'}">
-      <td>${ui.escapeHtml(field.header)}</td>
-      <td class="mono-sm">${ui.escapeHtml(field.fieldKey)}</td>
+      <td title="${ui.escapeHtml(field.fieldKey)}">${ui.escapeHtml(field.header)}</td>
       <td>${field.scope === 'MANAGED'
     ? `<span class="chip muted">${ui.escapeHtml(t('validation.panel.managed'))}</span>` : '—'}</td>
       <td class="mono">${field.expression ? ui.escapeHtml(field.expression)
@@ -91,13 +90,16 @@ function panelHtml(result, options, settings) {
     ? `<span class="chip info">${ui.escapeHtml(t('validation.panel.skipBlank'))}</span>` : ''}
           ${result.truncated
     ? `<span class="chip warn">${ui.escapeHtml(t('validation.panel.truncated'))}</span>` : ''}
+          ${result.formulaCells
+    ? `<span class="chip info">${ui.escapeHtml(t('validation.panel.formulaSkipped', result.formulaCells))}</span>`
+    : ''}
           ${enumMismatches.length
     ? `<span class="chip warn" title="${ui.escapeHtml(t('validation.panel.enumHint'))}">${
       ui.escapeHtml(t('validation.panel.enumCount', enumMismatches.length))}</span>` : ''}
         </div>
         <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.failures'))}</h4>
         <div class="table-wrap"><table class="cmp-table" id="vFailures"><thead><tr>
-          <th>${ui.escapeHtml(t('validation.panel.col.row'))}</th>
+          <th class="num">${ui.escapeHtml(t('validation.panel.col.row'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.caseId'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.field'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.value'))}</th>
@@ -108,12 +110,11 @@ function panelHtml(result, options, settings) {
         <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.fieldStats'))}</h4>
         <div class="table-wrap"><table class="cmp-table" id="vFields"><thead><tr>
           <th>${ui.escapeHtml(t('validation.panel.col.field'))}</th>
-          <th>${ui.escapeHtml(t('validation.panel.col.fieldKey'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.scope'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.expression'))}</th>
-          <th>${ui.escapeHtml(t('validation.panel.col.checked'))}</th>
-          <th>${ui.escapeHtml(t('validation.panel.col.failed'))}</th>
-          <th>${ui.escapeHtml(t('validation.panel.col.blocked'))}</th>
+          <th class="num">${ui.escapeHtml(t('validation.panel.col.checked'))}</th>
+          <th class="num">${ui.escapeHtml(t('validation.panel.col.failed'))}</th>
+          <th class="num">${ui.escapeHtml(t('validation.panel.col.blocked'))}</th>
         </tr></thead><tbody>${fieldRows(result.fields)}</tbody></table></div>
         ${result.unruledFields.length ? `
           <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.unruledTitle'))}</h4>
@@ -123,7 +124,7 @@ function panelHtml(result, options, settings) {
         ${enumMismatches.length ? `
           <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.enumTitle'))}</h4>
           <div class="table-wrap"><table class="cmp-table" id="vEnum"><thead><tr>
-            <th>${ui.escapeHtml(t('validation.panel.col.row'))}</th>
+            <th class="num">${ui.escapeHtml(t('validation.panel.col.row'))}</th>
             <th>${ui.escapeHtml(t('validation.panel.col.caseId'))}</th>
             <th>${ui.escapeHtml(t('validation.panel.col.field'))}</th>
             <th>${ui.escapeHtml(t('validation.panel.col.value'))}</th>
@@ -157,26 +158,36 @@ export async function openValidationPanel(url, options) {
   });
   drawer.root.querySelector('.drawer').classList.add('vpanel');
   const order = ui.sequence();
+  const refreshButton = drawer.root.querySelector('#vRefresh');
+
+  function setBusy(busy) {
+    if (!refreshButton) {
+      return;
+    }
+    refreshButton.disabled = busy;
+    refreshButton.textContent = t(busy
+      ? 'validation.panel.refreshing' : 'validation.panel.refresh');
+  }
+
+  // bound once: the body is repainted on every refresh, the toolbar is not
+  refreshButton?.addEventListener('click', () => {
+    settings.ignoreCase = drawer.root.querySelector('#vIgnoreCase').checked;
+    settings.skipBlank = drawer.root.querySelector('#vSkipBlank').checked;
+    load(true);
+  });
 
   function paint() {
     drawer.body.innerHTML = panelHtml(result, { title, subtitle }, settings);
-    drawer.root.querySelector('#vRefresh').addEventListener('click', () => {
-      settings.ignoreCase = drawer.root.querySelector('#vIgnoreCase').checked;
-      settings.skipBlank = drawer.root.querySelector('#vSkipBlank').checked;
-      load(true);
-    });
   }
 
   async function load(busy) {
     const token = order.next();
-    const button = drawer.root.querySelector('#vRefresh');
-    if (busy && button) {
-      button.disabled = true;
-      button.textContent = t('validation.panel.refreshing');
-    }
+    setBusy(busy);
     try {
+      // a caller may already carry a query, such as the row of an export record
+      const separator = url.includes('?') ? '&' : '?';
       const loaded = await api.get(
-        `${url}?ignoreCase=${settings.ignoreCase}&skipBlank=${settings.skipBlank}`);
+        `${url}${separator}ignoreCase=${settings.ignoreCase}&skipBlank=${settings.skipBlank}`);
       if (!token()) {
         // a newer refresh is on its way; the older answer must not repaint the panel
         return;
@@ -186,11 +197,12 @@ export async function openValidationPanel(url, options) {
       settings.skipBlank = result.skipBlank === true;
       paint();
     } catch (error) {
-      if (button) {
-        button.disabled = false;
-        button.textContent = t('validation.panel.refresh');
-      }
       ui.showError(error);
+    } finally {
+      // a newer request owns the button while its token is the live one
+      if (token()) {
+        setBusy(false);
+      }
     }
   }
 

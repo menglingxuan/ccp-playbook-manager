@@ -2,6 +2,7 @@ package ac.core.service.export;
 
 import ac.domain.export.CsvFormatOptions;
 import ac.domain.export.ManagedColumnScope;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -17,11 +18,15 @@ import java.util.Locale;
  * @param includeHeader  write the header row
  * @param lineEnding     {@code "\n"} / {@code "LF"} or {@code "\r\n"} / {@code "CRLF"}
  * @param bom            write a UTF-8 byte order mark
- * @param managedColumns {@code KNOWN}, {@code ALL} or {@code NONE}
+ * @param managedColumns column scope: {@code ALL}, {@code MANAGED}, {@code BUSINESS} or {@code CUSTOM}
+ *                       (the values of the previous releases, {@code NONE} and {@code KNOWN}, still parse
+ *                       as {@code BUSINESS})
  * @param formulaAsValue export the cached value instead of the formula text
+ * @param columns        ordered field keys of {@code CUSTOM}, ignored for the other scopes
  */
 public record CsvOptionsPatch(String delimiter, Boolean quoteAll, Boolean includeHeader,
-        String lineEnding, Boolean bom, String managedColumns, Boolean formulaAsValue) {
+        String lineEnding, Boolean bom, String managedColumns, Boolean formulaAsValue,
+        List<String> columns) {
 
     /** Resolves this patch against the stored defaults. */
     public CsvFormatOptions merge(CsvFormatOptions defaults) {
@@ -34,7 +39,8 @@ public record CsvOptionsPatch(String delimiter, Boolean quoteAll, Boolean includ
                 lineEnding(lineEnding, base.lineEnding()),
                 bom == null ? base.bom() : bom,
                 scope(managedColumns, base.managedColumns()),
-                formulaAsValue == null ? base.formulaAsValue() : formulaAsValue);
+                formulaAsValue == null ? base.formulaAsValue() : formulaAsValue,
+                columns == null ? base.columns() : columns);
     }
 
     /** Only LF and CRLF are real record separators; anything else would break the file layout. */
@@ -53,13 +59,6 @@ public record CsvOptionsPatch(String delimiter, Boolean quoteAll, Boolean includ
     }
 
     private static ManagedColumnScope scope(String requested, ManagedColumnScope fallback) {
-        if (requested == null || requested.isBlank()) {
-            return fallback;
-        }
-        try {
-            return ManagedColumnScope.valueOf(requested.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Unsupported managed column scope: " + requested);
-        }
+        return ManagedColumnScope.parse(requested, fallback);
     }
 }

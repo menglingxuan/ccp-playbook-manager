@@ -31,7 +31,8 @@ app:
     default-quote-all: false
     default-line-ending: CRLF
     default-bom: false
-    default-managed-columns: KNOWN
+    # 导出列的默认作用域：ALL / MANAGED / BUSINESS / CUSTOM（旧值 NONE / KNOWN 仍按 BUSINESS 解析）
+    default-managed-columns: ALL
 
   audit:
     # the prod profile disables the entry; dev keeps the trail on

@@ -96,7 +96,15 @@ class ProductFieldCompareTest extends AbstractIntegrationTest {
                 api.toJson(tighten));
         assertThat(tightened.ok()).as(tightened.body()).isTrue();
 
-        JsonNode changed = compare("BASE", baseId, "PRODUCT", productId, Map.of());
+        // a required / optional difference is ignored by default, so the tightened copy still matches
+        JsonNode ignored = compare("BASE", baseId, "PRODUCT", productId, Map.of());
+        assertThat(ignored.get("options").get("ignoreRequired").asBoolean()).isTrue();
+        assertThat(ignored.get("summary").get("fieldsDifferent").asInt()).isZero();
+        assertThat(row(ignored, "Amount").get("status").asString()).isEqualTo("SAME");
+
+        // asking for the flag turns it back into a difference of that field
+        JsonNode changed = compare("BASE", baseId, "PRODUCT", productId,
+                Map.of("ignoreRequired", false));
         assertThat(changed.get("summary").get("fieldsDifferent").asInt()).isEqualTo(1);
         JsonNode amount = row(changed, "Amount");
         assertThat(amount.get("status").asString()).isEqualTo("DIFFERENT");
@@ -241,12 +249,8 @@ class ProductFieldCompareTest extends AbstractIntegrationTest {
         assertThat(result.get("summary").get("fieldsCompared").asInt()).isZero();
         assertThat(result.get("summary").get("fieldsLeftOnly").asInt()).isEqualTo(1);
         assertThat(result.get("summary").get("fieldsRightOnly").asInt()).isEqualTo(1);
-
-        // matching by field key pairs the two columns instead of listing them one by one
-        JsonNode byKey = compare("PRODUCT", leftProduct, "PRODUCT", rightProduct,
-                Map.of("matchBy", "KEY"));
-        assertThat(byKey.get("options").get("matchBy").asString()).isEqualTo("KEY");
-        assertThat(byKey.get("summary").get("fieldsCompared").asInt()).isZero();
+        // fields are only paired by column name, which the options echo back
+        assertThat(result.get("options").has("matchBy")).isFalse();
 
         assertThat(api.delete("/api/catalog/products/" + leftProduct).ok()).isTrue();
         assertThat(api.delete("/api/catalog/products/" + rightProduct).ok()).isTrue();

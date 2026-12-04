@@ -29,8 +29,8 @@ import org.springframework.stereotype.Service;
  * product can be compared with a product derived from it, with another base product or with a product of
  * another base product. Nothing is persisted.
  *
- * <p>Fields are matched by column name (ignoring surrounding whitespace and case) or by internal field
- * key. Duplicated column names are paired in declaration order, the same way an import tells them apart.
+ * <p>Fields are matched by column name, ignoring surrounding whitespace and the case. Duplicated column
+ * names are paired in declaration order, the same way an import tells them apart.
  */
 @Service
 public class ProductFieldCompareService {
@@ -49,25 +49,6 @@ public class ProductFieldCompareService {
     private static final String ATTR_ALIASES = "aliases";
     private static final String ATTR_REMARK = "remark";
     private static final String ATTR_VALIDATION = "validationExpr";
-
-    /** How the fields of the two sides are matched. */
-    public enum MatchBy {
-        /** Match by column name, ignoring surrounding whitespace and case. */
-        HEADER,
-        /** Match by internal field key. */
-        KEY;
-
-        static MatchBy of(String raw) {
-            if (raw == null || raw.isBlank()) {
-                return HEADER;
-            }
-            try {
-                return valueOf(raw.trim().toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException e) {
-                throw ApiException.invalid("Match by must be HEADER or KEY");
-            }
-        }
-    }
 
     /**
      * One comparable entry of the catalogue.
@@ -103,10 +84,10 @@ public class ProductFieldCompareService {
      * @param compareOrder   true when a different position counts as a difference
      * @param excludeManaged true when the managed columns are left out
      * @param ignoreCase     true when text attributes and column names compare case insensitively
-     * @param matchBy        {@code HEADER} or {@code KEY}
+     * @param ignoreRequired true when a required / optional difference is not reported
      */
     public record Options(boolean compareOrder, boolean excludeManaged, boolean ignoreCase,
-            String matchBy) {
+            boolean ignoreRequired) {
     }
 
     /**
@@ -123,7 +104,7 @@ public class ProductFieldCompareService {
     /**
      * One field of the union of both sides.
      *
-     * @param key           the matched key (header key or field key)
+     * @param key           the matched column key
      * @param leftFieldKey  field key on the left, {@code null} when the field is right only
      * @param rightFieldKey field key on the right, {@code null} when the field is left only
      * @param leftHeader    column header on the left, {@code null} when missing
@@ -230,11 +211,12 @@ public class ProductFieldCompareService {
         if (left.equals(right) && leftId.equals(rightId)) {
             throw ApiException.invalid("Choose two different definitions");
         }
-        MatchBy matchBy = MatchBy.of(request.matchBy());
         // ignoring case is the default: a column named "Trade ID" and "trade id" are the same column
         boolean ignoreCase = request.ignoreCase() == null || request.ignoreCase();
+        // a derived product may tighten required on its own, so that difference is ignored by default
+        boolean ignoreRequired = request.ignoreRequired() == null || request.ignoreRequired();
         Options options = new Options(Boolean.TRUE.equals(request.compareOrder()),
-                Boolean.TRUE.equals(request.excludeManaged()), ignoreCase, matchBy.name());
+                Boolean.TRUE.equals(request.excludeManaged()), ignoreCase, ignoreRequired);
 
         MetaLookup.Lookup lookup = metaLookup.load(tenantId);
         Loaded leftSide = load(tenantId, left, leftId);
@@ -242,10 +224,10 @@ public class ProductFieldCompareService {
 
         // one excluded column counts once even though it was dropped on both sides
         Set<String> excludedKeys = new LinkedHashSet<>();
-        List<SideField> leftFields = sideFields(leftSide, lookup, options.excludeManaged(), matchBy,
-                ignoreCase, excludedKeys);
-        List<SideField> rightFields = sideFields(rightSide, lookup, options.excludeManaged(), matchBy,
-                ignoreCase, excludedKeys);
+        List<SideField> leftFields = sideFields(leftSide, lookup, options.excludeManaged(), ignoreCase,
+                excludedKeys);
+        List<SideField> rightFields = sideFields(rightSide, lookup, options.excludeManaged(), ignoreCase,
+                excludedKeys);
 
         List<FieldRow> rows = new ArrayList<>();
         int compared = 0;
@@ -258,14 +240,14 @@ public class ProductFieldCompareService {
         // duplicated column names are paired in declaration order, so a repeated header stays aligned
         Map<String, Deque<SideField>> pending = new LinkedHashMap<>();
         for (SideField field : rightFields) {
-            pending.computeIfAbsent(field.matchKey(matchBy, ignoreCase), key -> new ArrayDeque<>())
+            pending.computeIfAbsent(field.matchKey(ignoreCase), key -> new ArrayDeque<>())
                     .add(field);
         }
         Set<SideField> matched = new LinkedHashSet<>();
         for (SideField field : leftFields) {
-            Deque<SideField> queue = pending.get(field.matchKey(matchBy, ignoreCase));
+            Deque<SideField> queue = pending.get(field.matchKey(ignoreCase));
             SideField counterpart = queue == null ? null : queue.poll();
-            String rowKey = field.matchKey(matchBy, ignoreCase);
+            String rowKey = field.matchKey(ignoreCase);
             if (counterpart == null) {
                 leftOnly++;
                 rows.add(new FieldRow(rowKey, field.key(), null, field.header(), null,
@@ -274,7 +256,8 @@ public class ProductFieldCompareService {
             }
             matched.add(counterpart);
             compared++;
-            List<AttributeDiff> attributes = differences(field, counterpart, ignoreCase);
+            List<AttributeDiff> attributes = differences(field, counterpart, ignoreCase,
+                    options.ignoreRequired());
             boolean orderDiffers = options.compareOrder() && field.index() != counterpart.index();
             String status;
             if (!attributes.isEmpty()) {
@@ -296,7 +279,7 @@ public class ProductFieldCompareService {
                 continue;
             }
             rightOnly++;
-            rows.add(new FieldRow(field.matchKey(matchBy, ignoreCase), null, field.key(), null,
+            rows.add(new FieldRow(field.matchKey(ignoreCase), null, field.key(), null,
                     field.header(), 0, field.index(), field.managed(), "RIGHT_ONLY", List.of()));
         }
 
@@ -316,10 +299,11 @@ public class ProductFieldCompareService {
      * @param excludeManaged true when the managed columns are left out
      * @param ignoreCase     true (default) when text attributes and column names compare case
      *                       insensitively; {@code null} keeps the default
-     * @param matchBy        {@code HEADER} (default) or {@code KEY}
+     * @param ignoreRequired true (default) when a required / optional difference is not reported;
+     *                       {@code null} keeps the default
      */
     public record Request(String leftType, String leftId, String rightType, String rightId,
-            Boolean compareOrder, Boolean excludeManaged, Boolean ignoreCase, String matchBy) {
+            Boolean compareOrder, Boolean excludeManaged, Boolean ignoreCase, Boolean ignoreRequired) {
     }
 
     /** One loaded side: the header shown in the panel plus the raw rows. */
@@ -361,27 +345,24 @@ public class ProductFieldCompareService {
             boolean managed) {
 
         /**
-         * Identity used to pair the field with its counterpart.
+         * Identity used to pair the field with its counterpart: the column name, optionally ignoring
+         * the surrounding whitespace and the case.
          *
-         * @param matchBy    {@code HEADER} pairs by column name, {@code KEY} by field key
          * @param ignoreCase true when the surrounding whitespace and the case are ignored
          */
-        String matchKey(MatchBy matchBy, boolean ignoreCase) {
-            if (matchBy == MatchBy.KEY) {
-                return key;
-            }
+        String matchKey(boolean ignoreCase) {
             return ignoreCase ? ColumnNames.key(header) : header.strip();
         }
     }
 
     private List<SideField> sideFields(Loaded side, MetaLookup.Lookup lookup, boolean excludeManaged,
-            MatchBy matchBy, boolean ignoreCase, Set<String> excludedKeys) {
+            boolean ignoreCase, Set<String> excludedKeys) {
         List<SideField> fields = new ArrayList<>();
         int index = 0;
         if (side.product() == null) {
             for (BaseFieldRow field : side.baseFields()) {
                 index++;
-                addSideField(fields, excludedKeys, matchBy, ignoreCase, excludeManaged,
+                addSideField(fields, excludedKeys, ignoreCase, excludeManaged,
                         sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                                 field.required(), field.aliases(), field.tags(), field.remark(),
                                 field.validationExpr(), field.formatHint(), index, lookup));
@@ -390,7 +371,7 @@ public class ProductFieldCompareService {
         }
         for (ProductFieldRow field : side.productFields()) {
             index++;
-            addSideField(fields, excludedKeys, matchBy, ignoreCase, excludeManaged,
+            addSideField(fields, excludedKeys, ignoreCase, excludeManaged,
                     sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                             field.required(), field.aliases(), field.tags(), field.remark(),
                             field.validationExpr(), field.formatHint(), index, lookup));
@@ -398,10 +379,10 @@ public class ProductFieldCompareService {
         return fields;
     }
 
-    private static void addSideField(List<SideField> fields, Set<String> excludedKeys, MatchBy matchBy,
+    private static void addSideField(List<SideField> fields, Set<String> excludedKeys,
             boolean ignoreCase, boolean excludeManaged, SideField field) {
         if (excludeManaged && field.managed()) {
-            excludedKeys.add(field.matchKey(matchBy, ignoreCase));
+            excludedKeys.add(field.matchKey(ignoreCase));
             return;
         }
         fields.add(field);
@@ -426,7 +407,8 @@ public class ProductFieldCompareService {
     }
 
     /** Attribute differences of a matched pair, in the order the panel shows them. */
-    private static List<AttributeDiff> differences(SideField left, SideField right, boolean ignoreCase) {
+    private static List<AttributeDiff> differences(SideField left, SideField right, boolean ignoreCase,
+            boolean ignoreRequired) {
         List<AttributeDiff> diffs = new ArrayList<>();
         add(diffs, ATTR_HEADER, left.header(), right.header(),
                 !sameHeader(left.header(), right.header(), ignoreCase));
@@ -436,8 +418,11 @@ public class ProductFieldCompareService {
                 !left.format().equals(right.format()));
         add(diffs, ATTR_ROLE, left.roleLabel(), right.roleLabel(),
                 !left.roleId().equals(right.roleId()));
-        add(diffs, ATTR_REQUIRED, yesNo(left.required()), yesNo(right.required()),
-                left.required() != right.required());
+        // a derived product may tighten required on its own, so the flag is optional in the diff
+        if (!ignoreRequired) {
+            add(diffs, ATTR_REQUIRED, yesNo(left.required()), yesNo(right.required()),
+                    left.required() != right.required());
+        }
         add(diffs, ATTR_TAGS, join(left.tagLabels()), join(right.tagLabels()),
                 !sameText(join(left.tagLabels()), join(right.tagLabels()), ignoreCase));
         add(diffs, ATTR_ALIASES, join(left.aliases()), join(right.aliases()),

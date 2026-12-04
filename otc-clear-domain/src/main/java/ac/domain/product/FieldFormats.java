@@ -36,6 +36,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@code BOOLEAN|true;false} — accepted texts for true and false, split by {@code ;}.</li>
  * </ul>
  *
+ * <p>A pattern that spells a two digit year ({@code yy}) resolves it into 2000–2099, the window of
+ * {@link DateTimeFormatter}; the normalized copy always keeps the full ISO year.
+ *
  * <p>Every type that stores a normalized copy has a format, so the parser is never guessed: the
  * value type offers a fixed list of formats and each of them names exactly one spelling. The first
  * format of a type is its default, which is what a field without a stored spec is read with. A blank
@@ -86,7 +89,12 @@ public final class FieldFormats {
                     new Definition("dd MMM yyyy", "DATE|dd MMM yyyy", "英文月份缩写"),
                     new Definition("MMM d, yyyy", "DATE|MMM d, yyyy", "英文月份缩写在前，逗号分隔"),
                     new Definition("dd.MM.yyyy", "DATE|dd.MM.yyyy", "欧式点分日期，日在前"),
-                    new Definition("yyyy年M月d日", "DATE|yyyy年M月d日", "中文年月日"))),
+                    new Definition("yyyy年M月d日", "DATE|yyyy年M月d日", "中文年月日"),
+                    new Definition("dd/MM/yy", "DATE|dd/MM/yy", "日/月/年，两位年份（= 20yy）"),
+                    new Definition("MM/dd/yy", "DATE|MM/dd/yy", "月/日/年，两位年份（= 20yy）"),
+                    new Definition("dd.MM.yy", "DATE|dd.MM.yy", "欧式点分日期，两位年份"),
+                    new Definition("yy-MM-dd", "DATE|yy-MM-dd", "短横日期，两位年份"),
+                    new Definition("yyMMdd", "DATE|yyMMdd", "紧凑六位日期，两位年份"))),
             new Group(FieldType.TIME, List.of(
                     new Definition("HH:mm:ss", "TIME|HH:mm:ss", "24 小时制到秒"),
                     new Definition("HH:mm:ss.SSS", "TIME|HH:mm:ss.SSS", "24 小时制到毫秒"),
@@ -121,7 +129,17 @@ public final class FieldFormats {
                     new Definition("yyyy-MM-dd'T'HH:mm:ss.SSSZ", "DATETIME|yyyy-MM-dd'T'HH:mm:ss.SSSZ",
                             "ISO 8601 到毫秒，带偏移（+0800），归一化副本换算成 UTC"),
                     new Definition("yyyy-MM-dd'T'HH:mm:ssXXX", "DATETIME|yyyy-MM-dd'T'HH:mm:ssXXX",
-                            "ISO 8601 带冒号偏移（+08:00 或 Z），归一化副本换算成 UTC"))),
+                            "ISO 8601 带冒号偏移（+08:00 或 Z），归一化副本换算成 UTC"),
+                    new Definition("dd/MM/yy HH:mm:ss", "DATETIME|dd/MM/yy HH:mm:ss",
+                            "日/月/年 时:分:秒，两位年份（= 20yy）"),
+                    new Definition("MM/dd/yy HH:mm:ss", "DATETIME|MM/dd/yy HH:mm:ss",
+                            "月/日/年 时:分:秒，两位年份"),
+                    new Definition("dd.MM.yy HH:mm:ss", "DATETIME|dd.MM.yy HH:mm:ss",
+                            "欧式点分日期 时:分:秒，两位年份"),
+                    new Definition("yy-MM-dd HH:mm:ss", "DATETIME|yy-MM-dd HH:mm:ss",
+                            "短横日期 时:分:秒，两位年份"),
+                    new Definition("yyMMddHHmmss", "DATETIME|yyMMddHHmmss",
+                            "紧凑十二位日期时间，两位年份"))),
             new Group(FieldType.TIMESTAMP, List.of(
                     new Definition("秒数", "TIMESTAMP|s", "1970-01-01T00:00:00Z 起的秒数"),
                     new Definition("毫秒数", "TIMESTAMP|ms", "1970-01-01T00:00:00Z 起的毫秒数"))),

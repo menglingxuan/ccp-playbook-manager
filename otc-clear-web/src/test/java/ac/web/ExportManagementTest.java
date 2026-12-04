@@ -159,13 +159,14 @@ class ExportManagementTest extends AbstractIntegrationTest {
 
         JsonNode stored = api.get("/api/exports?q=" + exportId).json().get("items").get(0).get("options");
         assertThat(stored.get("delimiter").asString()).isEqualTo(",");
-        assertThat(stored.get("managedColumns").asString()).isEqualTo("KNOWN");
+        assertThat(stored.get("managedColumns").asString()).isEqualTo("ALL");
         assertThat(stored.get("lineEnding").asString()).isEqualTo("LF");
         assertThat(stored.get("bom").asBoolean()).isFalse();
 
         String csv = new String(api.getBytes("/api/exports/" + exportId + "/download"),
                 StandardCharsets.UTF_8);
-        assertThat(csv).startsWith("Trade ID,").contains("EXPOPT-" + suffix);
+        // the default scope is ALL, so the file keeps the source column order of the batch
+        assertThat(csv).startsWith("_TestCaseId,").contains("EXPOPT-" + suffix);
         assertThat(csv.split("\n")).hasSize(3);
     }
 
@@ -188,6 +189,8 @@ class ExportManagementTest extends AbstractIntegrationTest {
         payload.put("batchId", batchId);
         payload.put("caseIds", List.of());
         payload.put("recalculateFormulas", false);
+        // the whole record, so the managed columns the file carried stay in the CSV
+        payload.put("options", Map.of("managedColumns", "ALL"));
         var response = api.post("/api/exports", api.toJson(payload));
         assertThat(response.ok()).as(response.body()).isTrue();
         return response.json().get("exportId").asString();

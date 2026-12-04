@@ -3,6 +3,7 @@ import * as ui from '../ui.js';
 import * as batchCard from '../batch-card.js';
 import { openExportRowCompare } from '../export-compare.js';
 import { openExportCompare } from '../export-record-compare.js';
+import { openValidationPanel } from '../validation-panel.js';
 import { bindRemarks, remarkHtml } from '../remark.js';
 import { parseScopedQuery, QUERY_HELP } from '../query.js';
 
@@ -15,10 +16,15 @@ const SORT_FIELDS = new Set(['created', 'rows', 'size']);
 const OPTION_LABELS = {
   delimiter: (value) => (value === '\t' ? 'TAB' : `“${value}”`),
   quoteAll: (value) => (value ? '全引号' : ''),
-  managedColumns: (value) => (value === 'ALL' ? '含未映射列' : '交易字段'),
+  managedColumns: (value) => ({
+    ALL: '全部列',
+    MANAGED: '仅管理字段',
+    BUSINESS: '仅业务字段',
+    CUSTOM: '自定义列',
+  }[value] || '仅业务字段'),
   bom: (value) => (value ? 'BOM' : ''),
   lineEnding: (value) => value,
-  forceFormulaErrors: (value) => (value ? '强制忽略公式错误' : ''),
+  forceFormulaErrors: (value) => (value ? '强制忽略公式重算错误' : ''),
 };
 
 /** Shared debounce; the page keeps its own default delay. */
@@ -145,6 +151,7 @@ function rowHtml(item) {
         <div class="row-actions">
           ${ui.iconButton('eye', '查看数据详情', 'sm', `data-detail="${ui.escapeHtml(item.id)}"`)}
           ${ui.iconButton('diff', '与其它导出记录对比', 'sm', `data-compare-export="${ui.escapeHtml(item.id)}"`)}
+          ${ui.iconButton('shield-check', '批量校验：按产品字段的校验规则检查这份导出的全部行', 'sm', `data-validate-export="${ui.escapeHtml(item.id)}"`)}
           ${download}
           ${ui.iconButton('trash', '删除导出记录', 'sm danger', `data-delete="${ui.escapeHtml(item.id)}"`)}
         </div>
@@ -331,7 +338,7 @@ function openExportVerticalDrawer(item, startRow = 0) {
           <div class="vcol-no" title="第 ${item.column + 1} 列">${item.column + 1}</div>
           <div class="vkey">${ui.escapeHtml(item.header)}${failure
     ? `<span class="exp-err-badge" title="${ui.escapeHtml(
-      `公式错误：${failure.error || '无法计算'}${failure.formula ? `\n公式：${failure.formula}` : ''}`)}">${
+      `公式重算错误：${failure.error || '无法计算'}${failure.formula ? `\n公式：${failure.formula}` : ''}`)}">${
       ui.icon('alert', 11)}</span>` : ''}</div>
           <div class="vval ${item.value === '' ? 'blank' : ''}">${item.value === '' ? '—' : ui.escapeHtml(item.value)}</div>
         </div>`;
@@ -344,7 +351,7 @@ function openExportVerticalDrawer(item, startRow = 0) {
         </div>` + rows.join('')
       : '<div class="muted">没有匹配的字段。</div>';
     $('#vertFieldCount').textContent = `显示 ${items.length} / ${preview.headers.length} 个字段${
-      rowErrors.size ? ` · 本行 ${rowErrors.size} 个公式错误` : ''}`;
+      rowErrors.size ? ` · 本行 ${rowErrors.size} 个公式重算错误` : ''}`;
   };
 
   const renderAll = () => {
@@ -419,7 +426,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
   const overrides = overridesOf(item);
   const formulaErrors = formulaErrorsOf(item);
   const formulaErrorBlock = formulaErrors.length
-    ? `<div class="exp-meta-item exp-meta-wide"><div class="k">公式错误</div>
+    ? `<div class="exp-meta-item exp-meta-wide"><div class="k">公式重算错误</div>
       <table class="exp-err-table"><thead><tr><th>行</th><th>字段</th><th>错误</th><th>公式</th></tr></thead>
       <tbody>${formulaErrors.map((error) => `<tr>
         <td class="mono">行 ${error.row}</td>
@@ -523,6 +530,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
             </svg>
           </button>
           ${ui.iconButton('diff', '与其它导出记录或已导入用例对比该行', 'sm', `data-compare-row="${entry.position}"`)}
+          ${ui.iconButton('shield-check', '校验该行的字段值', 'sm', `data-validate-row="${entry.position}"`)}
         </td>
         ${entry.row
     .map((cell) => `<td class="mono" title="${ui.escapeHtml(cell || '')}">${cell === '' ? '—' : ui.escapeHtml(cell)}</td>`)
@@ -541,6 +549,12 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     table.querySelectorAll('button[data-compare-row]').forEach((button) => {
       button.addEventListener('click', () => {
         openExportRowCompare(item, Number(button.dataset.compareRow));
+        close();
+      });
+    });
+    table.querySelectorAll('button[data-validate-row]').forEach((button) => {
+      button.addEventListener('click', () => {
+        openExportValidation(item, Number(button.dataset.validateRow) + 1);
         close();
       });
     });
@@ -578,6 +592,24 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     });
   }
   loadPreview(limit);
+}
+
+/**
+ * Runs the field rule validation of one export record, or of one of its rows, in the shared panel.
+ *
+ * <p>The rows come from the stored CSV, so a formula column is checked on the value the file carries.
+ *
+ * @param {object} item export record of the list
+ * @param {number|null} rowNo 1-based data row, {@code null} validates the whole record
+ */
+function openExportValidation(item, rowNo) {
+  const base = `/api/exports/${encodeURIComponent(item.id)}/validation`;
+  openValidationPanel(rowNo ? `${base}?row=${rowNo}` : base, {
+    title: rowNo ? '导出行字段值校验' : '导出记录字段值校验',
+    subtitle: rowNo
+      ? `导出 ${item.fileName} · 第 ${rowNo} 行`
+      : `导出 ${item.fileName} · ${item.rowCount} 行`,
+  });
 }
 
 function renderSortHeaders() {
@@ -645,6 +677,14 @@ async function load() {
         const item = result.items.find((entry) => entry.id === button.dataset.compareExport);
         if (item) {
           openExportCompare(item);
+        }
+      });
+    });
+    ui.byId('exportRows').querySelectorAll('[data-validate-export]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const item = result.items.find((entry) => entry.id === button.dataset.validateExport);
+        if (item) {
+          openExportValidation(item, null);
         }
       });
     });
