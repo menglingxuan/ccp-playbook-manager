@@ -101,7 +101,7 @@ class ProductKeyFieldTest extends AbstractIntegrationTest {
     void onlyTextTradeFieldsCanBeTheKey() {
         String baseId = createBaseProduct("CFETS", Map.of("name", "KEY TEXT " + suffix())).get("id").asString();
         String amount = addBaseField(baseId, "Notional", valueType("DECIMAL"), role("BUSINESS"), 1);
-        String managed = addBaseField(baseId, "_Remarks", valueType("TEXT"), role("MANAGED"), 2);
+        String managed = addBaseField(baseId, "Remark", valueType("TEXT"), role("MANAGED"), 2);
 
         var notText = setBaseKey(baseId, amount);
         assertThat(notText.status()).isEqualTo(400);

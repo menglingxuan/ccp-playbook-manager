@@ -17,7 +17,7 @@ import tools.jackson.databind.JsonNode;
 class ExportManagementTest extends AbstractIntegrationTest {
 
     private static final String CSV_TEMPLATE = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
             TC-1,first,%s,2026-01-02,2031-01-02,"1,500,000.00",USD,0.0325,BUY
             TC-2,second,%s-B,2026-02-03,2031-02-03,2000000,EUR,0.025,SELL
             """;
@@ -44,7 +44,7 @@ class ExportManagementTest extends AbstractIntegrationTest {
 
         // the file is only transferred when the user asks for it
         String csv = new String(api.getBytes("/api/exports/" + exportId + "/download"), StandardCharsets.UTF_8);
-        assertThat(csv).contains("_TestCaseId").contains("EXP-" + suffix);
+        assertThat(csv).contains("Case Id").contains("EXP-" + suffix);
         assertThat(csv.split("\r\n")).hasSize(3);
 
         // filters line up with the console
@@ -93,7 +93,7 @@ class ExportManagementTest extends AbstractIntegrationTest {
         assertThat(preview.get("truncated").asBoolean()).isFalse();
         List<String> headers = new ArrayList<>();
         preview.get("headers").forEach(node -> headers.add(node.asString()));
-        assertThat(headers).contains("_TestCaseId", "Trade ID", "Notional");
+        assertThat(headers).contains("Case Id", "Trade ID", "Notional");
         assertThat(preview.get("rows")).hasSize(2);
         int tradeIdColumn = headers.indexOf("Trade ID");
         assertThat(preview.get("rows").get(0).get(tradeIdColumn).asString()).isEqualTo("EXPV-" + suffix);
@@ -166,7 +166,7 @@ class ExportManagementTest extends AbstractIntegrationTest {
         String csv = new String(api.getBytes("/api/exports/" + exportId + "/download"),
                 StandardCharsets.UTF_8);
         // the default scope is ALL, so the file keeps the source column order of the batch
-        assertThat(csv).startsWith("_TestCaseId,").contains("EXPOPT-" + suffix);
+        assertThat(csv).startsWith("Case Id,").contains("EXPOPT-" + suffix);
         assertThat(csv.split("\n")).hasSize(3);
     }
 

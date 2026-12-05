@@ -33,7 +33,7 @@ class CaseEditTest extends AbstractIntegrationTest {
         var updated = api.patch("/api/cases/" + caseId, api.toJson(Map.of(
                 "version", version,
                 "values", Map.of("notional", "1234567.89", "tradeState", "CLEARED"),
-                "managed", Map.of("_Remarks", "edited"))));
+                "managed", Map.of("Remark", "edited"))));
         assertThat(updated.ok()).as(updated.body()).isTrue();
         assertThat(updated.json().get("version").asInt()).isEqualTo(version + 1);
         assertThat(updated.json().get("data").get("notional").decimalValue().toPlainString())
@@ -81,7 +81,7 @@ class CaseEditTest extends AbstractIntegrationTest {
         version = withValue.json().get("version").asInt();
 
         var managedFormula = api.patch("/api/cases/" + caseId, api.toJson(Map.of(
-                "version", version, "formulas", Map.of("_Remarks", "=A1"))));
+                "version", version, "formulas", Map.of("Remark", "=A1"))));
         assertThat(managedFormula.status()).isEqualTo(400);
 
         var keyFormula = api.patch("/api/cases/" + caseId, api.toJson(Map.of(

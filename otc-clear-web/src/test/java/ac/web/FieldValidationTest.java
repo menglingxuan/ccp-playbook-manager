@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 /** Validation rules: meta set CRUD, field binding, preview marking and the validation panels. */
 class FieldValidationTest extends AbstractIntegrationTest {
 
-    private static final String HEADER = "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional";
+    private static final String HEADER = "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional";
 
     private static final List<String> KEEP_FIELDS =
             List.of("testCaseId", "remarks", "tradeId", "tradeDate", "maturityDate", "notional");
@@ -84,8 +84,9 @@ class FieldValidationTest extends AbstractIntegrationTest {
         // the derived test case id identifies the failing row; the file column is only a field
         assertThat(failure.get("testCaseId").asString()).startsWith("TC-").hasSize(15);
         assertThat(failure.get("failures").get(0).get("fieldKey").asString()).isEqualTo("tradeId");
+        // the panels and messages show the readable rule label, never the generated id
         assertThat(failure.get("failures").get(0).get("failedRules").get(0).asString())
-                .isEqualTo(tradeRule);
+                .isEqualTo("TRADE_PREFIX");
         // fields without a rule are reported so a green result is never mistaken for full coverage
         assertThat(texts(batchResult.get("unruledFields"))).contains("Notional").doesNotContain("Trade ID");
 
@@ -95,7 +96,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(caseResult.get("rowsChecked").asInt()).isEqualTo(1);
         assertThat(caseResult.get("rowsFailed").asInt()).isEqualTo(1);
         assertThat(caseResult.get("failures").get(0).get("failures").get(0).get("expression").asString())
-                .isEqualTo(tradeRule);
+                .isEqualTo("TRADE_PREFIX");
 
         // the import itself records the failure as a warning instead of blocking it
         String taskId = api.get("/api/batches/" + batchId).json().get("taskId").asString();
@@ -115,7 +116,7 @@ class FieldValidationTest extends AbstractIntegrationTest {
         String setCode = createRuleSet();
         String refRule = createRule(setCode, "REF_PREFIX", "WILDCARD", "REF-*");
         String product = productWithFields("MW", "IRS", KEEP_FIELDS);
-        // _Remarks is an optional managed column, so its value may stay empty
+        // Remark is an optional managed column, so its value may stay empty
         bindRule(product, "remarks", refRule);
 
         String suffix = UUID.randomUUID().toString().substring(0, 6);
@@ -172,6 +173,109 @@ class FieldValidationTest extends AbstractIntegrationTest {
         assertThat(warnFields).contains("tradeId");
         // the preview stays valid: a rule failure is only a warning
         assertThat(preview.get("preview").get("valid").asBoolean()).isTrue();
+    }
+
+    @Test
+    void aFieldWithBothASetAndARuleIsCheckedByBoth() {
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String setCode = createMetaSet(Map.of("name", "ENUM_" + suffix, "type", "VALUE",
+                "asValueType", true));
+        String member = createMetaItem(setCode, Map.of("label", "CLEARED_" + suffix));
+        // a second member keeps the set non-empty after the first one is retired
+        createMetaItem(setCode, Map.of("label", "KEPT_" + suffix, "sortOrder", 2));
+        String rule = createRule(createRuleSet(), "PREFIX_" + suffix, "WILDCARD", "TD-*");
+
+        // the value type the field points at is the member linked from that set
+        String valueTypeId = null;
+        for (JsonNode item : api.get("/api/meta/options").json().get("valueTypes").get("items")) {
+            if (setCode.equals(item.path("refSetId").asString(null))) {
+                valueTypeId = item.get("id").asString();
+            }
+        }
+        assertThat(valueTypeId).isNotNull();
+
+        // an own product keeps the shared fixtures untouched
+        String baseId = createBaseProduct("MW", Map.of("name", "BOTH_" + suffix, "fieldMode", "STANDALONE"))
+                .get("id").asString();
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", "BOTH product " + suffix))).json().get("id").asString();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("header", "Amount");
+        payload.put("valueTypeId", valueTypeId);
+        payload.put("roleId", role("BUSINESS"));
+        payload.put("required", true);
+        payload.put("validationExpr", rule);
+        var created = api.post("/api/catalog/products/" + productId + "/fields", api.toJson(payload));
+        assertThat(created.ok()).as(created.body()).isTrue();
+        String batchId = null;
+        try {
+            // the member is allowed when the row is written, the rule already fails the value
+            batchId = importCsv(productId, "both_" + suffix,
+                    "Amount\nCLEARED_" + suffix + "\n");
+            String caseId = api.get("/api/batches/" + batchId + "/cases?size=1").json()
+                    .get("items").get(0).get("id").asString();
+
+            // retiring the member leaves the stored value outside the set
+            assertThat(api.delete("/api/meta/sets/" + setCode + "/items/" + member).ok()).isTrue();
+
+            JsonNode result = api.get("/api/cases/" + caseId + "/validation").json();
+            // the rule and the value type are checked side by side
+            assertThat(result.get("failures")).as(result.toString()).isNotEmpty();
+            assertThat(result.get("enumMismatches")).as(result.toString()).isNotEmpty();
+            assertThat(result.get("enumMismatches").get(0).get("setName").asString())
+                    .isEqualTo("ENUM_" + suffix);
+        } finally {
+            // the batch holds the case, so it goes before the product
+            if (batchId != null) {
+                api.delete("/api/batches/" + batchId);
+            }
+            api.delete("/api/catalog/products/" + productId);
+            api.delete("/api/catalog/base-products/" + baseId);
+            assertThat(api.delete("/api/meta/sets/" + setCode).ok()).isTrue();
+        }
+    }
+
+    @Test
+    void aStandaloneProductFieldLosesItsRuleWhenTheExpressionIsCleared() {
+        String setCode = createRuleSet();
+        String rule = createRule(setCode, "OWN_PREFIX", "WILDCARD", "TD-*");
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String baseId = createBaseProduct("MW", Map.of("name", "SA_" + suffix, "fieldMode", "STANDALONE"))
+                .get("id").asString();
+        String productId = api.post("/api/catalog/base-products/" + baseId + "/products",
+                api.toJson(Map.of("name", "SA product " + suffix))).json().get("id").asString();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("header", "Amount");
+        payload.put("valueTypeId", valueType("TEXT"));
+        payload.put("roleId", role("BUSINESS"));
+        payload.put("required", true);
+        payload.put("validationExpr", rule);
+        var created = api.post("/api/catalog/products/" + productId + "/fields", api.toJson(payload));
+        assertThat(created.ok()).as(created.body()).isTrue();
+        String fieldId = created.json().get("id").asString();
+        assertThat(created.json().get("validationExpr").asString()).isEqualTo(rule);
+
+        // an empty expression clears the rule: the product has no base field to inherit from
+        assertThat(api.patch("/api/catalog/products/" + productId + "/fields/" + fieldId,
+                api.toJson(Map.of("required", true, "sortOrder", 1, "validationExpr", ""))).ok()).isTrue();
+        JsonNode cleared = api.get("/api/catalog/products/" + productId).json().get("fields").get(0);
+        assertThat(cleared.get("validationExpr") == null || cleared.get("validationExpr").isNull()
+                || cleared.get("validationExpr").asString().isEmpty()).isTrue();
+
+        // and a null keeps the stored rule, which is how an untouched box travels
+        assertThat(api.patch("/api/catalog/products/" + productId + "/fields/" + fieldId,
+                api.toJson(Map.of("required", true, "sortOrder", 1, "validationExpr", rule))).ok()).isTrue();
+        Map<String, Object> untouched = new LinkedHashMap<>();
+        untouched.put("required", true);
+        untouched.put("sortOrder", 1);
+        untouched.put("validationExpr", null);
+        assertThat(api.patch("/api/catalog/products/" + productId + "/fields/" + fieldId,
+                api.toJson(untouched)).ok()).isTrue();
+        assertThat(api.get("/api/catalog/products/" + productId).json().get("fields").get(0)
+                .get("validationExpr").asString()).isEqualTo(rule);
+
+        assertThat(api.delete("/api/catalog/products/" + productId).ok()).isTrue();
+        assertThat(api.delete("/api/catalog/base-products/" + baseId).ok()).isTrue();
     }
 
     @Test

@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 class ImportFlowTest extends AbstractIntegrationTest {
 
     private static final String CSV_TEMPLATE = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
             TC-1,first,%s,2026-01-02,2031-01-02,"1,500,000.00",USD,0.0325,BUY,ref-1
             TC-2,second,%s-B,2026-02-03,2031-02-03,2000000,EUR,0.025,SELL,ref-2
             """;
@@ -139,7 +139,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
 
         String csvText = new String(api.getBytes("/api/exports/" + exportJson.get("exportId").asString()
                 + "/download"), StandardCharsets.UTF_8);
-        assertThat(csvText).startsWith("\"_TestCaseId\";");
+        assertThat(csvText).startsWith("\"Case Id\";");
         // the export writes the original cell text, not a type-normalized rendering
         assertThat(csvText).contains("\"1,500,000.00\"");
         assertThat(csvText.split("\r\n")).hasSize(3);
@@ -151,7 +151,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
                 "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
         String csv = """
-                _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
+                Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
                 AGAIN-%s,note,AGAIN-%s,2026-01-02,2031-01-02,1000000,USD,0.03,BUY,ref-1
                 """.formatted(suffix, suffix);
 
@@ -276,17 +276,17 @@ class ImportFlowTest extends AbstractIntegrationTest {
         String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
                 "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
         String csv = """
-                _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
+                Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
                 OPT-%s,note,OPT-%s,2026-01-02,2031-01-02,1000000,USD,0.03,BUY,ref-1
                 """.formatted(suffix, suffix);
 
         JsonNode withoutExtras = importCase(csv, "opt_" + suffix + ".csv", productCode, Map.of());
-        assertThat(withoutExtras.get("managed").get("_TestCaseId").asString()).isEqualTo("OPT-" + suffix);
+        assertThat(withoutExtras.get("managed").get("Case Id").asString()).isEqualTo("OPT-" + suffix);
         assertThat(withoutExtras.get("extras").size()).isZero();
 
         JsonNode withExtras = importCase(csv, "opt2_" + suffix + ".csv", productCode,
                 Map.of("includeUnmappedColumns", true));
-        assertThat(withExtras.get("managed").get("_Remarks").asString()).isEqualTo("note");
+        assertThat(withExtras.get("managed").get("Remark").asString()).isEqualTo("note");
         assertThat(withExtras.get("extras").get("Extra Ref").asString()).isEqualTo("ref-1");
 
         JsonNode withoutManaged = importCase(csv, "opt3_" + suffix + ".csv", productCode,
@@ -327,7 +327,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
                 "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
         String csv = """
-                _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
+                Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction,Extra Ref
                 ENDCOL-%s,note,ENDCOL-%s,2026-01-02,2031-01-02,1000000,USD,0.03,BUY,ref-1
                 """.formatted(suffix, suffix);
 
@@ -373,7 +373,7 @@ class ImportFlowTest extends AbstractIntegrationTest {
         String productCode = productWithFields("MW", "IRS", List.of("testCaseId", "remarks", "tradeId",
                 "tradeDate", "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction"));
         String csv = """
-                _Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+                Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
                 note,SPC-%s-1 ,2026-01-02,2031-01-02,1000,USD,0.03,BUY
                 note,SPC-%s-2,2026-01-02,2031-01-02, 2000,USD,0.03,BUY
                 """.formatted(suffix, suffix);

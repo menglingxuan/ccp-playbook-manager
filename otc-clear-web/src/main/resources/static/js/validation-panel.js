@@ -3,6 +3,13 @@ import * as ui from './ui.js';
 
 const t = ui.t;
 
+/**
+ * Characters shown before a long cell ends with an ellipsis; a wider allowance for the allowed-value
+ * list of an enum mismatch, which is a list of names rather than one value.
+ */
+const VALUE_LIMIT = 40;
+const ALLOWED_LIMIT = 60;
+
 function failureRows(rows) {
   if (!rows.length) {
     return `<tr><td colspan="7" class="empty">${ui.escapeHtml(t('validation.panel.noFailure'))}</td></tr>`;
@@ -13,9 +20,9 @@ function failureRows(rows) {
       <td class="mono">${ui.escapeHtml(row.testCaseId || '—')}</td>
       <td>${ui.escapeHtml(failure.header)}</td>
       <td class="mono val">${failure.value === null || failure.value === ''
-    ? '<span class="muted">（空）</span>' : ui.escapeHtml(failure.value)}</td>
-      <td class="mono">${ui.escapeHtml(failure.expression || '—')}</td>
-      <td class="mono">${ui.escapeHtml((failure.failedRules || []).join(', ') || '—')}</td>
+    ? '<span class="muted">（空）</span>' : ui.longTextCell(failure.value, VALUE_LIMIT)}</td>
+      <td class="mono">${ui.longTextCell(failure.expression, VALUE_LIMIT)}</td>
+      <td class="mono">${ui.longTextCell((failure.failedRules || []).join(', '), VALUE_LIMIT)}</td>
       <td>${failure.severity === 'ERROR'
     ? `<span class="chip fail">${ui.escapeHtml(t('validation.panel.severity.error'))}</span>`
     : `<span class="chip warn">${ui.escapeHtml(t('validation.panel.severity.warn'))}</span>`}</td>
@@ -28,9 +35,10 @@ function enumRows(mismatches) {
       <td class="num">${row.rowNo}</td>
       <td class="mono">${ui.escapeHtml(row.testCaseId || '—')}</td>
       <td>${ui.escapeHtml(row.header)}</td>
-      <td class="mono val">${ui.escapeHtml(row.value)}</td>
+      <td class="mono val">${row.value === null || row.value === ''
+    ? '<span class="muted">（空）</span>' : ui.longTextCell(row.value, VALUE_LIMIT)}</td>
       <td class="mono">${ui.escapeHtml(row.setName || '—')}</td>
-      <td class="mono">${ui.escapeHtml((row.allowed || []).join(' / ') || '—')}</td>
+      <td class="mono">${ui.longTextCell((row.allowed || []).join(' / '), ALLOWED_LIMIT)}</td>
     </tr>`).join('');
 }
 
@@ -61,7 +69,6 @@ function optionsBar(settings) {
       <label class="setting"><input type="checkbox" id="vSkipBlank"${settings.skipBlank
     ? ' checked' : ''}> ${ui.escapeHtml(t('validation.panel.skipBlank'))}</label>
       <button class="tool-btn" id="vRefresh" type="button">${ui.escapeHtml(t('validation.panel.refresh'))}</button>
-      <span class="muted v-switch-hint">${ui.escapeHtml(t('validation.panel.switchHint'))}</span>
     </div>`;
 }
 
@@ -178,6 +185,8 @@ export async function openValidationPanel(url, options) {
 
   function paint() {
     drawer.body.innerHTML = panelHtml(result, { title, subtitle }, settings);
+    // the value columns clip long or multi-line text; a click opens the full text
+    ui.bindLongText(drawer.body);
   }
 
   async function load(busy) {

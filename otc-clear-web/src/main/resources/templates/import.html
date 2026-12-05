@@ -45,9 +45,19 @@
         <div class="import-head">
           <div class="field import-product">
             <label for="productSelect"><span class="req-mark" aria-hidden="true">*</span><span th:text="#{common.product}">产品</span></label>
-            <select id="productSelect" aria-required="true">
-              <option value=""></option>
-            </select>
+            <div class="product-pick">
+              <select id="productSelect" aria-required="true">
+                <option value=""></option>
+              </select>
+              <button type="button" class="icon-btn" id="openProductDef" disabled
+                      th:title="#{page.import.productDefHint}" th:aria-label="#{page.import.productDef}">
+                <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                     stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                     stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 13.5l.9-3.2 7-7 2.3 2.3-7 7-3.2.9zM10.2 3.6l2.2 2.2"></path>
+                </svg>
+              </button>
+            </div>
             <div class="hint hidden" id="productValidityHint"></div>
           </div>
           <span class="v-sep" aria-hidden="true"></span>
@@ -110,11 +120,45 @@
           <span class="v-sep" aria-hidden="true"></span>
           <div class="field option-field">
             <label th:text="#{page.import.options}">导入选项</label>
-            <div class="setting-list">
-              <label class="setting"><input type="checkbox" id="includeManagedColumns" checked><span th:text="#{page.import.includeManaged}">导入管理列</span></label>
-              <label class="setting"><input type="checkbox" id="includeUnmappedColumns"><span th:text="#{page.import.includeUnmapped}">导入未映射列</span></label>
-              <label class="setting"><input type="checkbox" id="stopAtEmptyRow"><span th:text="#{page.import.stopAtEmptyRow}">空行前停止</span></label>
-              <label class="setting"><input type="checkbox" id="stopAtFirstError" checked><span th:text="#{page.import.stopAtFirstError}">错误行前停止</span></label>
+            <div class="setting-cols">
+              <div class="setting-col">
+                <label class="setting"><input type="checkbox" id="includeManagedColumns" checked><span th:text="#{page.import.includeManaged}">导入管理列</span></label>
+                <label class="setting"><input type="checkbox" id="includeUnmappedColumns"><span th:text="#{page.import.includeUnmapped}">导入未映射列</span></label>
+                <button type="button" class="link-btn setting-custom" id="customColumnsBtn"
+                        th:title="#{page.import.customColumnsHint}">
+                  <span th:text="#{page.import.customColumns}">自定义</span>
+                  <span class="chip muted hidden" id="customColumnsCount"></span>
+                </button>
+              </div>
+              <div class="setting-col">
+                <label class="setting"><input type="checkbox" id="continueOnEmptyRow" checked><span th:text="#{page.import.continueEmptyRow}">遇空行继续</span></label>
+                <label class="setting"><input type="checkbox" id="continueOnError" checked><span th:text="#{page.import.continueError}">遇错误继续</span></label>
+              </div>
+            </div>
+          </div>
+          <span class="v-sep csv-only hidden" aria-hidden="true"></span>
+          <div class="field option-field csv-only hidden" id="csvOptionsField">
+            <label th:text="#{page.import.csvOptions}">CSV 解析</label>
+            <div class="csv-options">
+              <label class="csv-option">
+                <span th:text="#{page.import.delimiter}">分隔符</span>
+                <select id="importDelimiter" th:aria-label="#{page.import.delimiter}">
+                  <option value="AUTO" th:text="#{page.import.delimiter.auto}">自动识别</option>
+                  <option value="," th:text="#{page.import.delimiter.comma}">逗号 ,</option>
+                  <option value=";" th:text="#{page.import.delimiter.semicolon}">分号 ;</option>
+                  <option value="\t" th:text="#{page.import.delimiter.tab}">制表符 TAB</option>
+                  <option value="|" th:text="#{page.import.delimiter.pipe}">竖线 |</option>
+                </select>
+              </label>
+              <label class="csv-option">
+                <span th:text="#{page.import.lineEnding}">换行符</span>
+                <select id="importLineEnding" th:aria-label="#{page.import.lineEnding}">
+                  <option value="AUTO" th:text="#{page.import.lineEnding.auto}">自动识别</option>
+                  <option value="CRLF" th:text="#{page.import.lineEnding.crlf}">CRLF</option>
+                  <option value="LF" th:text="#{page.import.lineEnding.lf}">LF</option>
+                  <option value="CR" th:text="#{page.import.lineEnding.cr}">CR</option>
+                </select>
+              </label>
             </div>
           </div>
         </div>

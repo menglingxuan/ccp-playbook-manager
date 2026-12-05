@@ -185,7 +185,7 @@ class ProductDefinitionTest extends AbstractIntegrationTest {
         }
         assertThat(managed).isEqualTo(4);
         assertThat(required).isEqualTo(50);
-        assertThat(fields.get(0).get("header").asString()).isEqualTo("_TestCaseId");
+        assertThat(fields.get(0).get("header").asString()).isEqualTo("Case Id");
     }
 
     @Test

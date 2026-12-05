@@ -12,7 +12,7 @@ import tools.jackson.databind.JsonNode;
 /** Core business record id: same recipe as the business record id, managed columns excluded. */
 class CoreBusinessRecordTest extends AbstractIntegrationTest {
 
-    private static final String HEADER = "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional";
+    private static final String HEADER = "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional";
 
     private static final List<String> KEEP_FIELDS =
             List.of("testCaseId", "remarks", "tradeId", "tradeDate", "maturityDate", "notional");
@@ -83,7 +83,7 @@ class CoreBusinessRecordTest extends AbstractIntegrationTest {
 
         var response = api.patch("/api/cases/" + caseId, api.toJson(Map.of(
                 "version", before.get("version").asInt(),
-                "managed", Map.of("_Remarks", "changed"))));
+                "managed", Map.of("Remark", "changed"))));
         assertThat(response.ok()).as(response.body()).isTrue();
         JsonNode after = response.json();
         assertThat(after.get("businessRecordId").asString())
@@ -98,7 +98,7 @@ class CoreBusinessRecordTest extends AbstractIntegrationTest {
         String product = productWithFields("MW", "IRS",
                 List.of("testCaseId", "remarks", "tradeDate", "maturityDate", "notional"));
         String suffix = UUID.randomUUID().toString().substring(0, 6);
-        String header = "_TestCaseId,_Remarks,Trade Date,Maturity Date,Notional\n";
+        String header = "Case Id,Remark,Trade Date,Maturity Date,Notional\n";
         String differentRemarks = importCsv(product, "core_dup_" + suffix, header + """
                 TC-1,first,2026-01-02,2031-01-02,1000
                 TC-2,second,2026-01-02,2031-01-02,1000

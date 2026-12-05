@@ -24,7 +24,7 @@ public class ProductController {
 
     @GetMapping
     public List<ProductView> list() {
-        return products.all(tenantProvider.tenantId()).stream().map(ProductView::of).toList();
+        return products.allWithBase(tenantProvider.tenantId()).stream().map(ProductView::of).toList();
     }
 
     @GetMapping("/{id}")

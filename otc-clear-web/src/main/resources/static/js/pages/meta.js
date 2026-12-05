@@ -84,8 +84,14 @@ function renderSetList() {
         : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
       const setKind = kindLabel(set.kind || set.type);
       const alias = set.nickName ? ` · ${set.nickName}` : '';
+      // a custom set switched on as a field value type is worth calling out: it also feeds the
+      // field editor's type dropdown, which the source / kind line alone does not tell
+      const valueBadge = !set.builtIn && set.valueTypeLinked
+        ? `<span class="item-tag" title="${ui.escapeHtml(t('meta.valueType'))}">${
+          ui.escapeHtml(t('meta.valueTypeBadge'))}</span>`
+        : '';
       return `<div class="item ${active}" data-set="${ui.escapeHtml(set.id)}">
-        <div class="item-id">${ui.escapeHtml(set.name)}</div>
+        <div class="item-id">${ui.escapeHtml(set.name)}${valueBadge}</div>
         <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(source)} · ${
   ui.escapeHtml(setKind)} · ${set.itemCount}</div>
       </div>`;
@@ -213,10 +219,14 @@ async function load() {
   renderSetPanel();
 }
 
-function setOptions(excludeSetId) {
+function setOptions(excludeSetId, kind) {
   return state.sets
-    // a system set never references another dictionary, and it cannot be referenced either
-    .filter((entry) => entry.set.id !== excludeSetId && entry.set.type !== 'SYSTEM')
+    // only a custom dictionary of the same kind can be referenced: a system set is read-only, a
+    // built-in one is composed into the value types or the catalogue by the application itself
+    .filter((entry) => entry.set.id !== excludeSetId
+      && entry.set.type !== 'SYSTEM'
+      && !entry.set.builtIn
+      && (!kind || (entry.set.kind || entry.set.type) === kind))
     .map((entry) => `<option value="${ui.escapeHtml(entry.set.id)}">${ui.escapeHtml(
       `${entry.set.name}`)}</option>`)
     .join('');
@@ -594,8 +604,8 @@ function openItemEditor(item) {
         <div class="hint">${ui.escapeHtml(t('meta.form.valueTypeRefHint'))}</div></div>` : `
       <div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
         <select id="miRef">
-          <option value="">${ui.escapeHtml(t('meta.form.noRef'))}</option>
-          ${setOptions(entry.set.id)}
+          <option value=""></option>
+          ${setOptions(entry.set.id, entry.set.kind || entry.set.type)}
         </select>
       </div>`}
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>

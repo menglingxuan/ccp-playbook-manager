@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 class BulkFieldUpdateTest extends AbstractIntegrationTest {
 
     private static final String CSV_TEMPLATE = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
             TC-1,first,%s-A,2026-01-02,2031-01-02,1500000.00,USD,0.0325,BUY
             TC-2,second,%s-B,2026-02-03,2031-02-03,1600000.00,EUR,0.0250,SELL
             TC-3,third,%s-C,2026-03-04,2031-03-04,1700000.00,USD,0.0275,BUY
@@ -53,9 +53,12 @@ class BulkFieldUpdateTest extends AbstractIntegrationTest {
             JsonNode detail = caseDetail(caseId);
             assertThat(detail.get("data").get("notional").decimalValue()).isEqualByComparingTo("2000000");
             assertThat(detail.get("version").asInt()).isPositive();
-            // the derived search text follows the new value
+            // the derived search text follows the new value; the batch case list only answers for the
+            // key column and the case id, so the global search proves the stored text was rewritten
             assertThat(api.get("/api/batches/" + batchId + "/cases?q=2000000&size=50")
-                    .json().get("total").asInt()).isEqualTo(3);
+                    .json().get("total").asInt()).isZero();
+            assertThat(api.get("/api/cases/search?q=2000000&size=50")
+                    .json().get("total").asInt()).isGreaterThanOrEqualTo(3);
         }
     }
 

@@ -1,9 +1,11 @@
+import { VALUE_MODES, matchesValueFilter } from './value-shape-rules.js';
+
 // Tag syntax shared by the filter boxes of the console and the case field lists.
-//
 // A query is a space separated list of conditions that all have to hold (AND). Every condition is
 // either a bare text (substring match), a tag with a value ("contains:abc"), a comparison on the
 // length ("length:>5"), a numeric comparison in symbolic form (">100") or a typed comparison
-// ("decimal:>1000.5", "date:>=2026-01-01"). Text matching ignores the case; values that contain
+// ("decimal:>1000.5", "date:>=2026-01-01"). Value shape tags ("empty:", "trim:", "tab:" …) test the
+// form of the text instead of comparing it. Text matching ignores the case; values that contain
 // spaces are wrapped in double quotes.
 
 const TEXT_TAGS = new Set(['contains', 'startswith', 'endswith', 'eq']);
@@ -11,6 +13,8 @@ const NUMERIC_TAGS = new Set(['gt', 'lt', 'gte', 'lte']);
 // typed comparisons: the literal and the cell text are read as that kind of value before comparing
 const TYPED_TAGS = new Set(['decimal', 'date', 'time', 'datetime', 'timestamp']);
 const SYMBOL_OPERATORS = ['>=', '<=', '!=', '>', '<', '='];
+// value shape tags: the predicates behind the "按值形态" filter, shared with the field lists
+const SHAPE_TAGS = new Set(VALUE_MODES.map(([code]) => code));
 
 /** Label shown by the help dialog, kept next to the parser so both stay in sync. */
 export const QUERY_HELP = [
@@ -18,7 +22,9 @@ export const QUERY_HELP = [
   ['contains: / startswith: / endswith:', '包含 / 前缀 / 后缀匹配，如 startswith:Counter'],
   ['eq: / =', '完全相等（两侧都是数字时按数值比较），如 eq:1000、=USD'],
   ['regex:', '正则匹配（忽略大小写），如 regex:^\\w+\\.\\d+$'],
-  ['empty: / blank:', '值为空 / 值为空白（只含空格），不写值即视为 true'],
+  ['empty: / blank:', '值为空 / 值为空白（只含空格），不写值即视为 true；取反写 !empty: 或 not:empty:'],
+  ['trim: / tab: / newline:', '值有首尾空白 / 含制表符 / 含换行符（LF 或 CR），与「按值形态」下拉同源'],
+  ['invisible: / punct: / fullwidth:', '含不可见字符（控制字符、零宽、BOM）/ 含标点符 / 含全角字符；同样不写值即视为 true'],
   ['length:', '按字符数比较，如 length:>8、length:5'],
   ['gt: / gte: / lt: / lte:', '数值比较，如 gt:1000'],
   ['> < >= <= = !=', '符号式数值比较，如 >1000、<=0.5、!=0'],
@@ -343,10 +349,10 @@ function buildCondition(token) {
       }
       return (value) => pattern.test(String(value ?? ''));
     }
-    if (tag === 'empty' || tag === 'blank') {
-      // "empty:false" flips the check, so an omitted value still means "is empty"
+    if (SHAPE_TAGS.has(tag)) {
+      // "empty:false" flips the check, so an omitted value still means "has that shape"
       const negate = String(expected).trim().toLowerCase() === 'false';
-      const check = compare(tag, '');
+      const check = (value) => matchesValueFilter(value, tag);
       return negate ? (value) => !check(value) : check;
     }
     if (tag === 'length') {

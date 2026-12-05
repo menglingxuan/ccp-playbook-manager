@@ -95,6 +95,41 @@ public final class RawTable {
         return -1;
     }
 
+    /**
+     * Returns a table that keeps only the selected columns, in the selected order.
+     *
+     * <p>Numbers the sheet does not have become blank cells, so the requested order always holds and
+     * the projected width stays equal to the selection size. Row counts are untouched.
+     *
+     * @param selection columns to keep, {@code null} or empty for the table itself
+     * @return the projected table
+     */
+    public RawTable selectColumns(ColumnSelection selection) {
+        if (selection == null || !selection.active()) {
+            return this;
+        }
+        Builder builder = builder(sheetName)
+                .columnCount(selection.size())
+                .declaredRowCount(declaredRowCount);
+        for (RawRow row : rows) {
+            String[] texts = new String[selection.size()];
+            String[] formulas = new String[selection.size()];
+            String[] errors = new String[selection.size()];
+            boolean withFormula = false;
+            for (int index = 0; index < selection.size(); index++) {
+                int source = selection.columns().get(index);
+                texts[index] = row.text(source);
+                formulas[index] = row.formula(source);
+                errors[index] = row.formulaError(source);
+                withFormula = withFormula || formulas[index] != null || errors[index] != null;
+            }
+            builder.addRow(withFormula
+                    ? new RawRow(texts, formulas, errors)
+                    : RawRow.plain(texts));
+        }
+        return builder.build();
+    }
+
     public static final class Builder {
 
         private final String sheetName;

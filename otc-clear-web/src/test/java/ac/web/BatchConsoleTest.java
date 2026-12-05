@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
 class BatchConsoleTest extends AbstractIntegrationTest {
 
     private static final String CSV_TEMPLATE = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
             TC-1,first,%s,2026-01-02,2031-01-02,"1,500,000.00",USD,0.0325,BUY
             TC-2,second,%s-B,2026-02-03,2031-02-03,2000000,EUR,0.025,SELL
             """;

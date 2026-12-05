@@ -1,6 +1,7 @@
 import { get, post, put, upload as uploadFile } from '../api.js';
 import * as issueList from '../issue-list.js';
 import * as ui from '../ui.js';
+import { openProductDefinitionPanel } from '../product-panel.js';
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -29,6 +30,8 @@ const state = {
   timer: null,
   /** Last row / column that carry data, cached per sheet and header row. */
   bounds: new Map(),
+  /** 1-based source columns the preview reads, in the order to show them; empty means every column. */
+  customColumns: [],
   /** Issues of the finished import, kept so the row aggregation toggle can repaint them. */
   resultIssues: [],
 };
@@ -45,7 +48,45 @@ function currentInputs() {
     tradeEndColumn: Number(ui.byId('tradeEndColumn').value || 0),
     dataStartRow: Number(ui.byId('dataStartRow').value || 0),
     dataEndRow: Number(ui.byId('dataEndRow').value || 0),
+    delimiter: ui.byId('importDelimiter')?.value || 'AUTO',
+    lineEnding: ui.byId('importLineEnding')?.value || 'AUTO',
+    columns: state.customColumns.slice(),
   };
+}
+
+/** Comma separated source columns of the custom preview list, {@code null} when every column is read. */
+function columnsValue() {
+  return state.customColumns.length ? state.customColumns.join(',') : null;
+}
+
+/** Query string tail carrying the custom preview columns of a GET request. */
+function columnsQuery() {
+  return state.customColumns.length ? `&columns=${state.customColumns.join(',')}` : '';
+}
+
+/** Delimited file options of the current form, only sent for a delimited source file. */
+function csvOptions() {
+  const inputs = currentInputs();
+  if (state.upload?.sourceType !== 'CSV') {
+    return { delimiter: null, lineEnding: null };
+  }
+  return {
+    delimiter: inputs.delimiter === 'AUTO' ? null : inputs.delimiter,
+    lineEnding: inputs.lineEnding === 'AUTO' ? null : inputs.lineEnding,
+  };
+}
+
+/** Query string tail carrying the delimited file options of a GET request. */
+function csvQuery() {
+  const options = csvOptions();
+  const parts = [];
+  if (options.delimiter) {
+    parts.push(`delimiter=${encodeURIComponent(options.delimiter)}`);
+  }
+  if (options.lineEnding) {
+    parts.push(`lineEnding=${encodeURIComponent(options.lineEnding)}`);
+  }
+  return parts.length ? `&${parts.join('&')}` : '';
 }
 
 function rememberParams() {
@@ -95,6 +136,23 @@ function renderSheets() {
     });
   });
   syncSheetSelection();
+}
+
+/**
+ * Keeps the sheet list in step with the current delimited file options: the row and column counts
+ * of a sheet depend on how its records are cut, so the sidebar must not keep the upload time values.
+ */
+function syncSheetMetadata(rowCount, columnCount) {
+  const sheet = (state.upload?.sheets || [])[state.sheetIndex];
+  if (!sheet || rowCount == null || columnCount == null) {
+    return;
+  }
+  if (sheet.rowCount === rowCount && sheet.columnCount === columnCount) {
+    return;
+  }
+  sheet.rowCount = rowCount;
+  sheet.columnCount = columnCount;
+  renderSheets();
 }
 
 /** Keeps the "import selected sheets" button in step with the ticked sheets. */
@@ -160,15 +218,21 @@ async function loadRawPreview() {
   state.loadingRows = true;
   renderPager();
   try {
-    const raw = await get(`${base}/raw?rows=${state.pageSize}&offset=${headerRow + state.offset}`);
+    const raw = await get(`${base}/raw?rows=${state.pageSize}&offset=${headerRow + state.offset}${csvQuery()}${columnsQuery()}`);
     if (!token()) {
       return false;
     }
     state.raw = raw;
+    const widths = (raw.rows || []).map((row) => (row.values || []).length);
+    // a custom column list only projects the preview: the sidebar keeps the width of the file
+    syncSheetMetadata(Number(raw.totalRows || 0),
+      state.customColumns.length ? null : (widths.length ? Math.max(...widths) : 0));
     // the window the wizard shows: columns from the start column to the end column, rows up to the
     // end row, so the raw preview follows the same range as the definition backed one
-    const from = Math.max(0, (inputs.tradeStartColumn || 1) - 1);
-    const to = inputs.tradeEndColumn > 0 ? inputs.tradeEndColumn : Number.MAX_SAFE_INTEGER;
+    const custom = state.customColumns.length > 0;
+    const from = custom ? 0 : Math.max(0, (inputs.tradeStartColumn || 1) - 1);
+    const to = custom ? Number.MAX_SAFE_INTEGER
+      : (inputs.tradeEndColumn > 0 ? inputs.tradeEndColumn : Number.MAX_SAFE_INTEGER);
     const clip = (values) => (values || []).slice(from, Math.min(to, (values || []).length));
     state.rows = (raw.rows || [])
       .filter((row) => !inputs.dataEndRow || row.row <= inputs.dataEndRow)
@@ -179,10 +243,12 @@ async function loadRawPreview() {
       total = Math.max(0, Math.min(total, inputs.dataEndRow - headerRow));
     }
     state.totalRows = total;
-    const headerKey = `${state.sheetIndex}:${headerRow}:${from}:${to}`;
+    // the drawn header depends on how the records are cut, so the parse options belong to the key
+    const options = csvOptions();
+    const headerKey = `${state.sheetIndex}:${headerRow}:${from}:${to}:${options.delimiter || ''}:${options.lineEnding || ''}:${columnsValue() || ''}`;
     if (state.rawHeaderKey !== headerKey) {
       // the header sits above the first page, so it is fetched once per sheet and layout
-      const head = await get(`${base}/raw?rows=1&offset=${headerRow - 1}`);
+      const head = await get(`${base}/raw?rows=1&offset=${headerRow - 1}${csvQuery()}${columnsQuery()}`);
       if (!token()) {
         return false;
       }
@@ -219,6 +285,8 @@ async function loadProductPreview(useDetectedValues = false) {
     dataEndRow: inputs.dataEndRow || null,
     sampleLimit: state.pageSize,
     sampleOffset: state.offset,
+    ...csvOptions(),
+    columns: columnsValue(),
   };
   try {
     const response = await post(`/api/uploads/${encodeURIComponent(state.upload.uploadId)}/preview`, body);
@@ -230,6 +298,10 @@ async function loadProductPreview(useDetectedValues = false) {
     state.raw = null;
     state.productId = response.productId;
     ui.byId('productSelect').value = response.productId;
+    const parsedSheet = (response.upload?.sheets || [])[state.sheetIndex];
+    if (parsedSheet) {
+      syncSheetMetadata(parsedSheet.rowCount, parsedSheet.columnCount);
+    }
     const layout = response.preview.layout;
     if (!layout) {
       // the window does not resolve (e.g. the end row sits above the start row): keep the reason on
@@ -314,6 +386,8 @@ async function loadPageRows() {
         dataEndRow: inputs.dataEndRow || null,
         sampleLimit: state.pageSize,
         sampleOffset: state.offset,
+        ...csvOptions(),
+        columns: columnsValue(),
       });
     if (!token()) {
       return false;
@@ -356,12 +430,12 @@ function goToPage(offset) {
 /** Last row and column that carry data of the current sheet, cached per sheet and header row. */
 async function sheetBounds() {
   const headerRow = Math.max(1, currentInputs().headerRow || 1);
-  const key = `${state.sheetIndex}:${headerRow}`;
+  const key = `${state.sheetIndex}:${headerRow}:${columnsValue() || ''}`;
   if (state.bounds.has(key)) {
     return state.bounds.get(key);
   }
   const url = `/api/uploads/${encodeURIComponent(state.upload.uploadId)}/sheets/${state.sheetIndex}`
-    + `/bounds?headerRow=${headerRow}`;
+    + `/bounds?headerRow=${headerRow}${csvQuery()}${columnsQuery()}`;
   const bounds = await get(url);
   state.bounds.set(key, bounds);
   return bounds;
@@ -469,11 +543,12 @@ function renderRawPreview() {
   ui.setHtml('previewBody', dataRows.length ? dataRows.map((row) => {
     const cells = [];
     for (let column = 0; column < columnCount; column++) {
-      cells.push(`<td class="mono">${ui.escapeHtml(row.values[column] || '')}${
+      cells.push(`<td class="mono">${ui.clipCell(row.values[column] || '')}${
         formulaFlag((row.formulas || [])[column])}</td>`);
     }
     return `<tr><td class="num">${row.row}</td>${cells.join('')}</tr>`;
   }).join('') : '<tr><td class="empty">没有数据行</td></tr>');
+  ui.bindClipCells(ui.byId('previewBody'));
 
   ui.byId('previewStats').textContent =
     `本页 ${dataRows.length} 行 · ${columnCount} 列 · 选择产品后按定义校验并导入`;
@@ -543,13 +618,15 @@ function renderPreview() {
       if (padded) {
         classes.push('num-space');
       }
+      // the cell keeps one line: the ellipsis and the click-through panel are the shared clip cell
       return `<td class="${classes.join(' ')}"${title}>${
-        ui.escapeHtml(text)}${formulaFlag(formulaOf(row, assignment))}</td>`;
+        ui.clipCell(text, hints.join(' / '))}${formulaFlag(formulaOf(row, assignment))}</td>`;
     });
     return `<tr><td class="num">${row.row}</td>${cells.join('')}</tr>`;
   });
   ui.setHtml('previewBody', body.length ? body.join('')
     : '<tr><td class="empty">没有数据行</td></tr>');
+  ui.bindClipCells(ui.byId('previewBody'));
 
   const stats = preview.stats || {};
   const pageInvalid = samples.filter((row) => row.valid === false).length;
@@ -647,6 +724,11 @@ function updateProductHint() {
     hint.classList.toggle('hidden', !invalid && hasProduct());
     hint.classList.toggle('error-hint', invalid);
   }
+  // the definition panel needs a product; the button sits right next to the dropdown
+  const defButton = ui.byId('openProductDef');
+  if (defButton) {
+    defButton.disabled = !hasProduct();
+  }
   updateSubmitState();
   syncSheetSelection();
 }
@@ -666,6 +748,8 @@ function updateSubmitState() {
 function selectSheet(index) {
   rememberParams();
   state.sheetIndex = index;
+  // the custom preview columns belong to one sheet: another sheet starts from every column again
+  resetCustomColumns();
   renderSheets();
   const remembered = state.params[index];
   const ids = ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'];
@@ -673,6 +757,268 @@ function selectSheet(index) {
     ui.byId(id).value = (remembered && remembered[id]) || '';
   });
   refreshPreview(true);
+}
+
+// ---------------------------------------------------------- custom columns
+
+/** Clears the custom preview column list and hides its badge. */
+function resetCustomColumns() {
+  state.customColumns = [];
+  syncCustomColumns();
+  state.rawHeaderKey = null;
+  state.bounds = new Map();
+}
+
+/** Keeps the custom column badge in step with the list. */
+function syncCustomColumns() {
+  const badge = ui.byId('customColumnsCount');
+  if (!badge) {
+    return;
+  }
+  const count = state.customColumns.length;
+  badge.textContent = count ? ui.t('page.import.customColumns.count', count) : '';
+  badge.classList.toggle('hidden', !count);
+}
+
+/**
+ * Opens the preview column picker: the columns of the header row on the left, the chosen ones in
+ * their reading order on the right, like the custom column list of the CSV export.
+ */
+async function openCustomColumns() {
+  if (!state.upload) {
+    ui.toast(ui.t('page.import.customColumns.none'), 'error');
+    return;
+  }
+  const headerRow = Math.max(1, currentInputs().headerRow || 1);
+  let headers = [];
+  try {
+    // the picker always lists every column of the header row, so removing a column never hides the
+    // way back to it
+    const head = await get(`/api/uploads/${encodeURIComponent(state.upload.uploadId)}/sheets/${state.sheetIndex}`
+      + `/raw?rows=1&offset=${headerRow - 1}${csvQuery()}`);
+    headers = (head.rows && head.rows[0] ? head.rows[0].values : []) || [];
+  } catch (error) {
+    ui.showError(error);
+    return;
+  }
+  if (!headers.length) {
+    ui.toast(ui.t('page.import.customColumns.none'), 'error');
+    return;
+  }
+  const roles = new Map();
+  ((state.preview && state.preview.layout && state.preview.layout.assignments) || [])
+    .forEach((assignment) => roles.set(assignment.column + 1, assignment.kind));
+  const candidates = headers.map((text, index) => ({
+    column: index + 1,
+    header: String(text || '').trim() || `列 ${index + 1}`,
+    kind: roles.get(index + 1) || '',
+  }));
+  const byColumn = new Map(candidates.map((column) => [column.column, column]));
+
+  let picked = state.customColumns.slice();
+  const modal = ui.openModal(ui.t('page.import.customColumns.title'), `
+    <div class="exp-col-cols with-transfer">
+      <div class="exp-col-pane">
+        <div class="exp-col-title">${ui.escapeHtml(ui.t('page.import.customColumns.available'))}
+          <span class="muted" id="importColAvailableCount"></span></div>
+        <div class="exp-col-chips" id="importColAvailable"></div>
+      </div>
+      <div class="exp-col-transfer">
+        <button type="button" class="icon-btn" id="importColAll"
+                title="${ui.escapeHtml(ui.t('page.import.customColumns.addAll'))}"
+                aria-label="${ui.escapeHtml(ui.t('page.import.customColumns.addAll'))}">
+          ${ui.icon('arrow-right', 14)}
+        </button>
+        <button type="button" class="icon-btn" id="importColNone"
+                title="${ui.escapeHtml(ui.t('page.import.customColumns.removeAll'))}"
+                aria-label="${ui.escapeHtml(ui.t('page.import.customColumns.removeAll'))}">
+          ${ui.icon('arrow-left', 14)}
+        </button>
+      </div>
+      <div class="exp-col-pane">
+        <div class="exp-col-title">${ui.escapeHtml(ui.t('page.import.customColumns.selected'))}
+          <span class="muted" id="importColCount"></span></div>
+        <ol class="exp-col-list" id="importColList"></ol>
+      </div>
+    </div>
+    <div class="muted" style="font-size:12px;margin-top:10px">${
+      ui.escapeHtml(ui.t('page.import.customColumns.note'))}</div>`,
+  `<button class="tool-btn primary" id="importColApply">${
+    ui.escapeHtml(ui.t('page.import.customColumns.apply'))}</button>`);
+
+  const root = modal.root;
+  const availableBox = root.querySelector('#importColAvailable');
+  const selectedList = root.querySelector('#importColList');
+
+  const roleLabel = (kind) => (kind === 'TRADE' ? ui.t('page.import.customColumns.roleTrade')
+    : kind === 'MANAGED' ? ui.t('page.import.customColumns.roleManaged')
+      : kind === 'UNMAPPED' ? ui.t('page.import.customColumns.roleUnmapped') : '');
+
+  const render = () => {
+    const chosen = new Set(picked);
+    const rest = candidates.filter((column) => !chosen.has(column.column));
+    availableBox.innerHTML = rest.length
+      ? rest.map((column) => `<button type="button" class="chip" data-col-add="${column.column}"
+          title="${ui.escapeHtml(ui.t('page.import.customColumns.add'))}">${
+        ui.escapeHtml(column.header)}</button>`).join('')
+      : '<span class="muted">—</span>';
+    selectedList.innerHTML = picked.length
+      ? picked.map((number, index) => {
+        const column = byColumn.get(number) || { header: `列 ${number}`, kind: '' };
+        const role = roleLabel(column.kind);
+        return `<li class="exp-col-item" draggable="true" data-col-index="${index}">
+          <span class="exp-col-no">${index + 1}</span>
+          <span class="exp-col-grip" aria-hidden="true">⠿</span>
+          ${role ? `<span class="exp-col-role chip muted">${ui.escapeHtml(role)}</span>` : ''}
+          <span class="exp-col-name" title="${ui.escapeHtml(column.header)}">${
+        ui.escapeHtml(column.header)}</span>
+          <button class="icon-btn sm" data-col-up="${index}" title="↑" ${index === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icon-btn sm" data-col-down="${index}" title="↓"
+            ${index === picked.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icon-btn sm danger" data-col-remove="${index}" title="×">×</button>
+        </li>`;
+      }).join('')
+      : `<li class="muted">${ui.escapeHtml(ui.t('page.import.customColumns.empty'))}</li>`;
+    root.querySelector('#importColAvailableCount').textContent = `（${rest.length}）`;
+    root.querySelector('#importColCount').textContent = picked.length
+      ? ui.t('page.import.customColumns.count', picked.length) : '';
+    // the transfer arrows only light up when there is something to move
+    root.querySelector('#importColAll').disabled = rest.length === 0;
+    root.querySelector('#importColNone').disabled = picked.length === 0;
+
+    availableBox.querySelectorAll('[data-col-add]').forEach((button) => {
+      button.addEventListener('click', () => {
+        picked.push(Number(button.dataset.colAdd));
+        render();
+      });
+    });
+    const move = (from, to) => {
+      if (to < 0 || to >= picked.length) {
+        return;
+      }
+      const [moved] = picked.splice(from, 1);
+      picked.splice(to, 0, moved);
+      render();
+    };
+    selectedList.querySelectorAll('[data-col-up]').forEach((button) => {
+      button.addEventListener('click', () => move(Number(button.dataset.colUp), Number(button.dataset.colUp) - 1));
+    });
+    selectedList.querySelectorAll('[data-col-down]').forEach((button) => {
+      button.addEventListener('click', () => move(Number(button.dataset.colDown), Number(button.dataset.colDown) + 1));
+    });
+    selectedList.querySelectorAll('[data-col-remove]').forEach((button) => {
+      button.addEventListener('click', () => {
+        picked.splice(Number(button.dataset.colRemove), 1);
+        render();
+      });
+    });
+  };
+
+  // the list is repainted on every change, so the drag handlers live on the list itself
+  let dragIndex = null;
+  const clearDropMarks = () => {
+    selectedList.querySelectorAll('.drop-before, .drop-after, .dragging')
+      .forEach((item) => item.classList.remove('drop-before', 'drop-after', 'dragging'));
+  };
+  selectedList.addEventListener('dragstart', (event) => {
+    const item = event.target.closest('li[data-col-index]');
+    if (!item) {
+      return;
+    }
+    dragIndex = Number(item.dataset.colIndex);
+    item.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    try {
+      event.dataTransfer.setData('text/plain', String(dragIndex));
+    } catch (error) {
+      // the index above already tracks the move
+    }
+  });
+  selectedList.addEventListener('dragover', (event) => {
+    if (dragIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const item = event.target.closest('li[data-col-index]');
+    selectedList.querySelectorAll('.drop-before, .drop-after')
+      .forEach((node) => node.classList.remove('drop-before', 'drop-after'));
+    if (!item || Number(item.dataset.colIndex) === dragIndex) {
+      return;
+    }
+    const rect = item.getBoundingClientRect();
+    item.classList.add(event.clientY - rect.top > rect.height / 2 ? 'drop-after' : 'drop-before');
+  });
+  selectedList.addEventListener('drop', (event) => {
+    if (dragIndex === null) {
+      return;
+    }
+    event.preventDefault();
+    const item = event.target.closest('li[data-col-index]');
+    const from = dragIndex;
+    dragIndex = null;
+    if (!item) {
+      clearDropMarks();
+      return;
+    }
+    const after = item.classList.contains('drop-after');
+    const to = Number(item.dataset.colIndex);
+    clearDropMarks();
+    if (to === from) {
+      return;
+    }
+    const [moved] = picked.splice(from, 1);
+    // the items after the dragged one shift left once it is removed
+    let target = to > from ? to - 1 : to;
+    if (after) {
+      target += 1;
+    }
+    picked.splice(target, 0, moved);
+    render();
+  });
+  selectedList.addEventListener('dragend', () => {
+    dragIndex = null;
+    clearDropMarks();
+  });
+
+  root.querySelector('#importColAll').addEventListener('click', () => {
+    // every remaining column joins the list in file order, the picks keep their place
+    const chosen = new Set(picked);
+    candidates.forEach((column) => {
+      if (!chosen.has(column.column)) {
+        picked.push(column.column);
+      }
+    });
+    render();
+  });
+  root.querySelector('#importColNone').addEventListener('click', () => {
+    picked = [];
+    render();
+  });
+  root.querySelector('#importColApply').addEventListener('click', async () => {
+    state.customColumns = picked.slice();
+    syncCustomColumns();
+    // the selection changes the column space, so cached headers and bounds are invalid
+    state.rawHeaderKey = null;
+    state.bounds = new Map();
+    // the old start / end column refer to the previous column space: let them be detected again
+    ['tradeStartColumn', 'tradeEndColumn'].forEach((id) => {
+      ui.byId(id).value = '';
+    });
+    modal.close();
+    await refreshPreview(true);
+  });
+  render();
+}
+
+/**
+ * Shows or hides the delimited file options: an Excel workbook has one fixed delimiter and record
+ * separator, so the two selects only make sense for a CSV upload.
+ *
+ * @param {boolean} visible true for a delimited source file
+ */
+function showCsvOptions(visible) {
+  document.querySelectorAll('.csv-only').forEach((node) => node.classList.toggle('hidden', !visible));
 }
 
 async function handleFile(file) {
@@ -695,6 +1041,8 @@ async function handleFile(file) {
     state.rawHeaderKey = null;
     state.bounds = new Map();
     state.resultIssues = [];
+    // the custom preview columns belong to the previous file
+    resetCustomColumns();
     ui.byId('wizardArea').classList.remove('hidden');
     ui.byId('resultPanel').classList.add('hidden');
     ui.byId('uploadInfo').innerHTML =
@@ -704,6 +1052,14 @@ async function handleFile(file) {
     ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => {
       ui.byId(id).value = '';
     });
+    // the delimited file options belong to the file, so a new upload starts from the detection again
+    if (ui.byId('importDelimiter')) {
+      ui.byId('importDelimiter').value = 'AUTO';
+    }
+    if (ui.byId('importLineEnding')) {
+      ui.byId('importLineEnding').value = 'AUTO';
+    }
+    showCsvOptions(view.sourceType === 'CSV');
     await refreshPreview(false);
   } catch (error) {
     ui.showError(error);
@@ -786,9 +1142,11 @@ async function runImport(sheets) {
       force: false,
       includeManagedColumns: ui.byId('includeManagedColumns').checked,
       includeUnmappedColumns: ui.byId('includeUnmappedColumns').checked,
-      stopAtEmptyRow: ui.byId('stopAtEmptyRow').checked,
-      stopAtFirstError: ui.byId('stopAtFirstError').checked,
+      // the labels read "continue", the request still carries the stop flags
+      stopAtEmptyRow: !ui.byId('continueOnEmptyRow').checked,
+      stopAtFirstError: !ui.byId('continueOnError').checked,
       taskName: (ui.byId('importTaskName').value || '').trim() || null,
+      ...csvOptions(),
     });
   } catch (error) {
     ui.showError(error);
@@ -862,6 +1220,8 @@ async function importSelected() {
           tradeStartColumn: params.tradeStartColumn || null,
           dataStartRow: params.dataStartRow || null,
           dataEndRow: params.dataEndRow || null,
+          // the custom column list belongs to the sheet the wizard shows
+          columns: sheetIndex === state.sheetIndex ? columnsValue() : null,
         });
       } catch (error) {
         blocking.push({ sheet: name, code: error.code || '', message: error.message || String(error) });
@@ -998,13 +1358,47 @@ function renderResult(result, failed) {
 
 // --------------------------------------------------------------------- init
 
+/**
+ * Options of the product dropdown, grouped by the base product each product derives from.
+ *
+ * <p>A product without a known base product stays a plain option at the end, so the wizard never
+ * hides a product.
+ *
+ * @param {Array<object>} products products of the runtime context
+ * @returns {string} option and optgroup markup
+ */
+function productOptions(products = []) {
+  const groups = new Map();
+  products.forEach((product) => {
+    const key = product.baseProductId || `product:${product.id}`;
+    if (!groups.has(key)) {
+      groups.set(key, { name: product.baseProductName || '', items: [] });
+    }
+    groups.get(key).items.push(product);
+  });
+  const option = (product) => `<option value="${ui.escapeHtml(product.id)}">${
+    ui.escapeHtml(product.name)}${product.definitionValid === false ? '（无效）' : ''}</option>`;
+  return [...groups.values()]
+    .sort((left, right) => {
+      // named base products first, alphabetical in the active language
+      if (!left.name || !right.name) {
+        return (left.name ? 0 : 1) - (right.name ? 0 : 1);
+      }
+      return left.name.localeCompare(right.name, ui.locale());
+    })
+    .map((group) => {
+      const options = group.items.map(option).join('');
+      return group.name
+        ? `<optgroup label="${ui.escapeHtml(group.name)}">${options}</optgroup>`
+        : options;
+    })
+    .join('');
+}
+
 async function init() {
   state.ctx = await ui.initShell();
   if (state.ctx) {
-    const options = state.ctx.products.map((product) =>
-      `<option value="${ui.escapeHtml(product.id)}">${ui.escapeHtml(product.name)}${
-        product.definitionValid === false ? '（无效）' : ''}</option>`).join('');
-    ui.byId('productSelect').innerHTML = `<option value=""></option>${options}`;
+    ui.byId('productSelect').innerHTML = `<option value=""></option>${productOptions(state.ctx.products)}`;
     state.productId = '';
     issueList.configure(state.ctx.ui);
     ui.byId('issueInlineLimit').value = String(issueList.inlineLimit());
@@ -1036,6 +1430,8 @@ async function init() {
     }, 400);
   };
   ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => ui.on(id, 'input', schedule));
+  // the delimited file options change what the file contains, so they re-read it right away
+  ['importDelimiter', 'importLineEnding'].forEach((id) => ui.on(id, 'change', () => refreshPreview(false)));
   ui.on('productSelect', 'change', (event) => {
     state.productId = event.target.value;
     // Another definition means the previous layout values are meaningless: let the server re-detect.
@@ -1046,6 +1442,17 @@ async function init() {
     refreshPreview(true);
   });
   ui.on('submitImportBtn', 'click', () => submit());
+  ui.on('openProductDef', 'click', () => {
+    if (!hasProduct()) {
+      return;
+    }
+    // the panel writes the definition, so the preview has to be rebuilt from the new schema
+    openProductDefinitionPanel({
+      productId: state.productId,
+      onSaved: () => refreshPreview(false),
+    });
+  });
+  ui.on('customColumnsBtn', 'click', () => openCustomColumns());
   ui.on('importSelectedBtn', 'click', () => importSelected());
   ui.on('selectAllSheets', 'click', (event) => {
     event.preventDefault();

@@ -23,27 +23,27 @@ class ProductStrictModeTest extends AbstractIntegrationTest {
     private static final int UNIQUE_TRADE_COLUMNS = 7;
 
     private static final String ORDERED_CSV = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Direction
             %s,note,TC-1,2026-01-02,2031-01-02,1000000,USD,0.03,0.04,BUY
             """;
 
     private static final String SWAPPED_CSV = """
-            _TestCaseId,_Remarks,Trade ID,Maturity Date,Trade Date,Notional,Notional Currency,Rate,Rate,Direction
+            Case Id,Remark,Trade ID,Maturity Date,Trade Date,Notional,Notional Currency,Rate,Rate,Direction
             %s,note,TC-1,2031-01-02,2026-01-02,1000000,USD,0.03,0.04,BUY
             """;
 
     private static final String MISSING_COLUMN_CSV = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate
             %s,note,TC-1,2026-01-02,2031-01-02,1000000,USD,0.03,0.04
             """;
 
     private static final String EXTRA_COLUMN_CSV = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Direction,Notes
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Direction,Notes
             %s,note,TC-1,2026-01-02,2031-01-02,1000000,USD,0.03,0.04,BUY,extra
             """;
 
     private static final String FOREIGN_COLUMN_CSV = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Bogus,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Bogus,Direction
             %s,note,TC-1,2026-01-02,2031-01-02,1000000,USD,0.03,0.04,BUY
             """;
 

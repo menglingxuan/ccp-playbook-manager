@@ -17,7 +17,7 @@ import tools.jackson.databind.JsonNode;
 class AuditTrailTest extends AbstractIntegrationTest {
 
     private static final String CSV_TEMPLATE = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
             TC-1,first,%s,2026-01-02,2031-01-02,1500000.00,USD,0.0325,BUY
             """;
 

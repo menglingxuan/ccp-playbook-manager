@@ -1,5 +1,6 @@
 package ac.web.dto;
 
+import ac.core.service.product.ProductCatalog;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
 import java.util.List;
@@ -14,6 +15,8 @@ import java.util.List;
  * @param duplicateHeaders  true when the product declares duplicated headers
  * @param definitionValid   true when imports can map every column of the definition
  * @param fields            ordered fields
+ * @param baseProductId     base product the product derives from, {@code null} when unknown
+ * @param baseProductName   display name of that base product, used to group product pickers
  */
 public record ProductView(
         String id,
@@ -22,10 +25,18 @@ public record ProductView(
         String schemaHash,
         boolean duplicateHeaders,
         boolean definitionValid,
-        List<FieldView> fields) {
+        List<FieldView> fields,
+        String baseProductId,
+        String baseProductName) {
 
     public ProductView {
         fields = List.copyOf(fields);
+    }
+
+    /** View without the owning base product, for callers that only need the definition. */
+    public ProductView(String id, String name, String description, String schemaHash,
+            boolean duplicateHeaders, boolean definitionValid, List<FieldView> fields) {
+        this(id, name, description, schemaHash, duplicateHeaders, definitionValid, fields, null, null);
     }
 
     /**
@@ -69,5 +80,14 @@ public record ProductView(
         return new ProductView(schema.id(), schema.name(), schema.description(), schema.schemaHash(),
                 schema.hasDuplicateHeaders(), schema.definitionValid(),
                 schema.fields().stream().map(FieldView::of).toList());
+    }
+
+    /** View of a product of the catalogue, including the base product it derives from. */
+    public static ProductView of(ProductCatalog.ProductWithBase entry) {
+        ProductSchema schema = entry.schema();
+        return new ProductView(schema.id(), schema.name(), schema.description(), schema.schemaHash(),
+                schema.hasDuplicateHeaders(), schema.definitionValid(),
+                schema.fields().stream().map(FieldView::of).toList(),
+                entry.baseProductId(), entry.baseProductName());
     }
 }

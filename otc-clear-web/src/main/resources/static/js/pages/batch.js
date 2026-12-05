@@ -3,6 +3,7 @@ import * as ui from '../ui.js';
 import * as issueList from '../issue-list.js';
 import { openCaseDrawer } from './case-drawer.js';
 import { openValidationPanel } from '../validation-panel.js';
+import { openCaseQueryHelp } from '../case-query-help.js';
 
 const batchId = document.body.dataset.batchId;
 const state = {
@@ -132,7 +133,16 @@ function loadColumns() {
   if (state.columns.secondary && !known.has(state.columns.secondary)) {
     state.columns.secondary = fallback.secondary;
   }
-  state.columns.preview = state.columns.preview.filter((token) => known.has(token));
+  /*
+   * The second column belongs to the product key: an older layout that left the slot empty (or one
+   * whose key was only picked later) binds the key column again, unless the first column shows it.
+   */
+  if (!state.columns.secondary && fallback.secondary && state.columns.primary !== fallback.secondary) {
+    state.columns.secondary = fallback.secondary;
+  }
+  const shown = new Set([state.columns.primary, state.columns.secondary].filter(Boolean));
+  state.columns.preview = state.columns.preview
+    .filter((token) => known.has(token) && !shown.has(token));
 }
 
 /** Remembers the layout per product, so the next visit opens with the same columns. */
@@ -343,9 +353,16 @@ async function loadCases() {
           ? ui.escapeHtml(cell.value) : '';
         return `${value}${cell && cell.formula ? '<span class="formula-flag" title="含公式">ƒ</span>' : ''}`;
       };
-      const preview = state.columns.preview.map((token) => `
+      const preview = state.columns.preview.map((token) => {
+        const cell = cellOf(token);
+        const raw = cell && cell.value !== null && cell.value !== undefined ? String(cell.value) : '';
+        // a long or multi line value keeps one line; a click shows the whole text in a panel
+        const value = raw ? ui.clipCell(raw, '', 'mono') : '';
+        const flag = cell && cell.formula ? '<span class="formula-flag" title="含公式">ƒ</span>' : '';
+        return `
         <div class="preview-line"><span class="preview-label">${ui.escapeHtml(tokenLabel(token))}</span>
-        <span class="preview-value mono">${line(token)}</span></div>`).join('');
+        <span class="preview-value">${value}${flag}</span></div>`;
+      }).join('');
       return `
         <tr data-id="${ui.escapeHtml(item.id)}" class="${state.selected.has(item.id) ? 'selected' : ''}">
           <td class="checkbox-cell"><input type="checkbox" data-select="${ui.escapeHtml(item.id)}"
@@ -353,9 +370,9 @@ async function loadCases() {
           <td class="num">${item.rowNo}</td>
           <td class="mono">${line(state.columns.primary)}</td>
           <td class="mono">${line(state.columns.secondary)}</td>
-          <td class="mono rid" title="${ui.escapeHtml(item.originalRecordId || '')}">${ui.escapeHtml(item.originalRecordId || '—')}</td>
-          <td class="mono rid" title="${ui.escapeHtml(item.businessRecordId || '')}">${ui.escapeHtml(item.businessRecordId || '—')}${dupMark('business', item.businessRecordId)}</td>
-          <td class="mono rid" title="${ui.escapeHtml(item.coreBusinessRecordId || '')}">${ui.escapeHtml(item.coreBusinessRecordId || '—')}${dupMark('core', item.coreBusinessRecordId)}</td>
+          <td class="mono rid" title="${ui.escapeHtml(item.originalRecordId || '')}">${ui.escapeHtml(item.originalRecordId || '')}</td>
+          <td class="mono rid" title="${ui.escapeHtml(item.businessRecordId || '')}">${ui.escapeHtml(item.businessRecordId || '')}${dupMark('business', item.businessRecordId)}</td>
+          <td class="mono rid" title="${ui.escapeHtml(item.coreBusinessRecordId || '')}">${ui.escapeHtml(item.coreBusinessRecordId || '')}${dupMark('core', item.coreBusinessRecordId)}</td>
           <td class="mono" style="font-size:11px">${preview || '<span class="muted">—</span>'}</td>
           <td class="num">${item.formulaCount}</td>
           <td><div class="row-actions">
@@ -369,6 +386,8 @@ async function loadCases() {
     ui.setHtml('caseRows', rows.length ? rows.join('')
       : '<tr><td colspan="10" class="empty">没有匹配的用例</td></tr>');
     bindRowActions();
+    // the preview lines clip their long values; a click then opens the whole text
+    ui.bindClipCells(ui.byId('caseRows'));
     syncSelectAll();
     ui.renderPager('casePager', result.page, result.totalPages, result.total, (page) => {
       state.page = page;
@@ -460,7 +479,8 @@ function bindRowActions() {
 }
 
 function updateSelectionInfo() {
-  ui.byId('selectionInfo').textContent = state.selected.size ? `已选 ${state.selected.size} 条` : '未选择';
+  // an empty counter keeps the toolbar quiet until something is actually selected
+  ui.byId('selectionInfo').textContent = state.selected.size ? `已选 ${state.selected.size} 条` : '';
   ui.byId('bulkDeleteBtn').disabled = state.selected.size === 0;
   ui.byId('cloneBtn').disabled = state.selected.size === 0;
   ui.byId('exportBtn').disabled = false;
@@ -641,10 +661,16 @@ function openExportPanel() {
       </div>
       <div class="field exp-options" id="expColumnsBox" hidden>
         <label>自定义导出列</label>
-        <div class="exp-col-cols">
+        <div class="exp-col-cols with-transfer">
           <div class="exp-col-pane">
             <div class="exp-col-title">可选字段 <span class="muted" id="expColAvailableCount"></span></div>
             <div class="exp-col-chips" id="expColAvailable"></div>
+          </div>
+          <div class="exp-col-transfer">
+            <button type="button" class="icon-btn" id="expColAll" title="添加全部字段到右侧"
+                    aria-label="添加全部字段到右侧">${ui.icon('arrow-right', 14)}</button>
+            <button type="button" class="icon-btn" id="expColNone" title="移除右侧全部字段"
+                    aria-label="移除右侧全部字段">${ui.icon('arrow-left', 14)}</button>
           </div>
           <div class="exp-col-pane">
             <div class="exp-col-title">已选字段（按此顺序导出）<span class="muted" id="expColCount"></span></div>
@@ -717,6 +743,9 @@ function openExportPanel() {
     root.querySelector('#expColCount').textContent = customColumns.length
       ? ` · ${customColumns.length} 列` : '';
     root.querySelector('#expColAvailableCount').textContent = `（${options.length}）`;
+    // the transfer arrows only light up when there is something to move
+    root.querySelector('#expColAll').disabled = options.length === 0;
+    root.querySelector('#expColNone').disabled = customColumns.length === 0;
 
     availableBox.querySelectorAll('button[data-col-add]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -748,6 +777,25 @@ function openExportPanel() {
       });
     });
   };
+
+  // the two arrows are static markup, so they are wired once and only their state is repainted
+  root.querySelector('#expColAll').addEventListener('click', () => {
+    if (!fieldCatalog) {
+      return;
+    }
+    // every remaining field joins the list in catalogue order, the picks keep their place
+    const chosen = new Set(customColumns);
+    fieldCatalog.filter((field) => !chosen.has(field.fieldKey))
+      .forEach((field) => customColumns.push(field.fieldKey));
+    renderColumns();
+    invalidatePreview();
+  });
+  root.querySelector('#expColNone').addEventListener('click', () => {
+    // keep the array itself: the request reads it on every export
+    customColumns.length = 0;
+    renderColumns();
+    invalidatePreview();
+  });
 
   // the items are repainted on every change, so the drag handlers live on the list itself
   let dragIndex = null;
@@ -1349,6 +1397,7 @@ const TYPE_HINTS = {
   DATE: 'YYYY-MM-DD',
   TIME: 'HH:mm 或 HH:mm:ss',
   DATETIME: 'YYYY-MM-DDTHH:mm:ss',
+  TIMESTAMP: '秒数或毫秒数，例如 1764892800',
   INTEGER: '整数，例如 1500000',
   DECIMAL: '小数，例如 0.0325',
   BOOLEAN: 'true / false',
@@ -1399,13 +1448,14 @@ function bulkSelectedField(root, fields) {
   return fields.find((field) => field.key === key) || fields[0] || null;
 }
 
-/** Fills the set dropdown with the sets matching the current mode. */
+/** Fills the set dropdown with the custom sets matching the current mode. */
 function renderBulkSets(root, sets, mode) {
   const select = root.querySelector('#bulkSet');
   const wanted = mode === 'FORMULA' ? 'FORMULA' : 'VALUE';
   const previous = select.value;
-  const options = ['<option value="">不指定（自由输入）</option>'];
-  sets.filter((set) => (set.type || 'VALUE') === wanted).forEach((set) => {
+  // the built-in sets carry internal keys, so only the custom ones are offered here
+  const options = ['<option value=""></option>'];
+  sets.filter((set) => !set.builtIn && (set.type || 'VALUE') === wanted).forEach((set) => {
     options.push(`<option value="${ui.escapeHtml(set.id)}">${ui.escapeHtml(set.name)}`
       + ` · ${set.itemCount}</option>`);
   });
@@ -1657,7 +1707,7 @@ async function openBulkFieldPanel(options = {}) {
             </select>
           </label>
           <label class="field" id="bulkSetRow"><span>集合类型</span>
-            <select id="bulkSet"><option value="">不指定（自由输入）</option></select>
+            <select id="bulkSet"><option value=""></option></select>
           </label>
         </div>
         <div class="bulk-config-split">
@@ -1827,6 +1877,7 @@ async function init() {
     state.page = 1;
     loadCases();
   }));
+  ui.on('caseSearchHelp', 'click', openCaseQueryHelp);
   ui.on('onlyFormula', 'change', (event) => {
     state.hasFormula = event.target.checked;
     state.page = 1;

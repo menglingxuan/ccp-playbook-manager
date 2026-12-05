@@ -3,7 +3,6 @@ package ac.core.service.batch;
 import ac.core.common.ApiException;
 import ac.core.common.ErrorCode;
 import ac.core.common.Notes;
-import ac.core.common.PageQuery;
 import ac.core.common.PageResult;
 import ac.core.common.TimeProvider;
 import ac.core.persistence.BatchFilter;
@@ -52,9 +51,33 @@ public class BatchService {
     }
 
     public PageResult<ImportBatchRow> search(String tenantId, BatchFilter filter) {
+        BatchQuery query = BatchQuery.parse(filter.query());
+        if (query.advanced()) {
+            List<ImportBatchRow> matched = matchingRows(tenantId, filter.withQuery(null), query);
+            int size = filter.page().size();
+            int from = Math.min(filter.page().offset(), matched.size());
+            int to = Math.min(from + size, matched.size());
+            return new PageResult<>(matched.subList(from, to), filter.page().page(), size, matched.size());
+        }
         var items = batchRepository.search(tenantId, filter);
         long total = batchRepository.count(tenantId, filter);
         return new PageResult<>(items, filter.page().page(), filter.page().size(), total);
+    }
+
+    /**
+     * Rows matching a scoped expression. The conditions span several columns, so the batch is read
+     * once (with every other filter applied by SQL) and filtered here; batches per tenant are few,
+     * and the repository keeps the requested order, so the page slice is a plain subList.
+     *
+     * @param tenantId bound tenant
+     * @param filter   filters and sort without the expression
+     * @param query    parsed expression
+     * @return matching rows in the requested order
+     */
+    private List<ImportBatchRow> matchingRows(String tenantId, BatchFilter filter, BatchQuery query) {
+        return batchRepository.listAll(tenantId, filter).stream()
+                .filter(row -> query.matches(BatchQuery.of(row)))
+                .toList();
     }
 
     /**
@@ -62,6 +85,10 @@ public class BatchService {
      * applied, so the numbers always add up to the list the user would get by clicking them.
      */
     public BatchFacets facets(String tenantId, BatchFilter filter) {
+        BatchQuery query = BatchQuery.parse(filter.query());
+        if (query.advanced()) {
+            return scopedFacets(tenantId, filter.withQuery(null), query);
+        }
         BatchFilter unpolarized = filter.withFavorite(null).withPinned(null);
         long total = batchRepository.count(tenantId, unpolarized);
         long favorite = batchRepository.count(tenantId, unpolarized.withFavorite(Boolean.TRUE));
@@ -71,6 +98,34 @@ public class BatchService {
         List<FacetCount> statuses = toCounts(batchRepository.countByColumn(tenantId, filter, "status"));
         List<FacetCount> tags = tagCounts(batchRepository.tagColumn(tenantId, filter));
         return new BatchFacets(total, favorite, pinned, products, kinds, statuses, tags);
+    }
+
+    /** Facet counters of a scoped expression: the same dimensions, counted over the matching rows. */
+    private BatchFacets scopedFacets(String tenantId, BatchFilter base, BatchQuery query) {
+        BatchFilter unpolarized = base.withFavorite(null).withPinned(null);
+        long total = matchingRows(tenantId, unpolarized, query).size();
+        long favorite = matchingRows(tenantId, unpolarized.withFavorite(Boolean.TRUE), query).size();
+        long pinned = matchingRows(tenantId, unpolarized.withPinned(Boolean.TRUE), query).size();
+        List<FacetCount> products = toCounts(countBy(matchingRows(tenantId, base.withProduct(null), query),
+                ImportBatchRow::productName));
+        List<FacetCount> kinds = toCounts(countBy(matchingRows(tenantId, base.withKind(null), query),
+                ImportBatchRow::kind));
+        List<FacetCount> statuses = toCounts(countBy(matchingRows(tenantId, base.withStatus(null), query),
+                ImportBatchRow::status));
+        List<FacetCount> tags = tagCounts(matchingRows(tenantId, base.withTags(null), query).stream()
+                .map(ImportBatchRow::tags).toList());
+        return new BatchFacets(total, favorite, pinned, products, kinds, statuses, tags);
+    }
+
+    /** Counts of one text column over the given rows, same order rules as the SQL facet query. */
+    private static Map<String, Long> countBy(List<ImportBatchRow> rows,
+            java.util.function.Function<ImportBatchRow, String> column) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (ImportBatchRow row : rows) {
+            String value = column.apply(row);
+            counts.merge(value == null ? "" : value, 1L, Long::sum);
+        }
+        return counts;
     }
 
     /** Batches of the dock chips: pinned ones first, then the most recent ones. */
@@ -122,12 +177,11 @@ public class BatchService {
 
     /** Case counters of one batch, used by the sidebar summary. */    public Map<String, Object> caseSummary(String tenantId, String batchId, String query, Boolean hasFormula) {
         require(tenantId, batchId);
-        PageQuery probe = PageQuery.of(1, 1);
-        long total = caseService.search(tenantId, new CaseFilter(batchId, query, false, "row", probe)).total();
-        long withFormula = caseService.search(tenantId, new CaseFilter(batchId, query, true, "row", probe)).total();
+        // the counters describe the same window the case list shows, evaluated with its expression
+        Map<String, Long> counts = caseService.caseCounters(tenantId, batchId, query);
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("total", total);
-        summary.put("withFormula", withFormula);
+        summary.put("total", counts.get("total"));
+        summary.put("withFormula", counts.get("withFormula"));
         return summary;
     }
 

@@ -86,15 +86,18 @@ public class BatchController {
     }
 
     /**
-     * Console list: filters by product, kind, status, tag, favorite, pinned and creation date, sorted
-     * by {@code created|name|rows|invalid|product} with an optional {@code _asc}/{@code _desc} suffix.
+     * Console list: filters by product, kind, status, tags, favorite, pinned and creation date, sorted
+     * by {@code created|rows} with an optional {@code _asc}/{@code _desc} suffix. The search box takes
+     * bare text or scoped conditions ({@code name:}, {@code file:}, {@code sheet:}, {@code desc:}).
      */
     @GetMapping
     public Map<String, Object> list(@RequestParam(required = false) String product,
             @RequestParam(required = false, name = "q") String query,
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String tags,
+            @RequestParam(required = false, name = "tag") String legacyTag,
+            @RequestParam(required = false) String tagMode,
             @RequestParam(required = false) Boolean favorite,
             @RequestParam(required = false) Boolean pinned,
             @RequestParam(required = false) String from,
@@ -105,8 +108,9 @@ public class BatchController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         PageQuery pageQuery = PageQuery.of(page, size);
-        BatchFilter filter = new BatchFilter(product, query, kind, status, tag, favorite, pinned,
-                parseDate(from), parseDate(to), sort, includeDeleted, includeExternal, pageQuery);
+        BatchFilter filter = new BatchFilter(product, query, kind, status, joinTags(tags, legacyTag), tagMode,
+                favorite, pinned, parseDate(from), parseDate(to), sort, includeDeleted, includeExternal,
+                pageQuery);
         var result = batchService.search(tenantProvider.tenantId(), filter);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("items", result.items().stream().map(this::view).toList());
@@ -123,17 +127,36 @@ public class BatchController {
             @RequestParam(required = false, name = "q") String query,
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String tags,
+            @RequestParam(required = false, name = "tag") String legacyTag,
+            @RequestParam(required = false) String tagMode,
             @RequestParam(required = false) Boolean favorite,
             @RequestParam(required = false) Boolean pinned,
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to,
             @RequestParam(required = false, defaultValue = "false") boolean includeDeleted,
             @RequestParam(required = false, defaultValue = "false") boolean includeExternal) {
-        BatchFilter filter = new BatchFilter(product, query, kind, status, tag, favorite, pinned,
-                parseDate(from), parseDate(to), "created", includeDeleted, includeExternal,
+        BatchFilter filter = new BatchFilter(product, query, kind, status, joinTags(tags, legacyTag), tagMode,
+                favorite, pinned, parseDate(from), parseDate(to), "created", includeDeleted, includeExternal,
                 PageQuery.of(1, 1));
         return batchService.facets(tenantProvider.tenantId(), filter);
+    }
+
+    /**
+     * Tag filter value of a request: the console sends {@code tags=a,b}, older callers a single
+     * {@code tag}. Both spellings are accepted and merged.
+     *
+     * @param tags      comma separated tags, may be {@code null}
+     * @param legacyTag single tag from the older query spelling, may be {@code null}
+     * @return comma separated tags, blank when neither is set
+     */
+    private static String joinTags(String tags, String legacyTag) {
+        String left = tags == null ? "" : tags.trim();
+        String right = legacyTag == null ? "" : legacyTag.trim();
+        if (left.isEmpty()) {
+            return right;
+        }
+        return right.isEmpty() ? left : left + "," + right;
     }
 
     /** Recent and pinned batches of the dock. */
@@ -227,8 +250,9 @@ public class BatchController {
             @RequestParam(required = false) Integer size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         String tenantId = tenantProvider.tenantId();
-        var result = batchService.cases(tenantId, id, new CaseFilter(id, query, hasFormula, sort, pageQuery),
-                columnTokens(columns));
+        // the console searches the key column the product declares, plus the case id it shows
+        var result = batchService.cases(tenantId, id,
+                new CaseFilter(id, query, hasFormula, sort, pageQuery).byKeyOnly(), columnTokens(columns));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("items", result.items());
         body.put("page", result.page());

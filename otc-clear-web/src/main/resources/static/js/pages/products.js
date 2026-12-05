@@ -45,7 +45,9 @@ const metaLabel = (setId, id) => {
     return id || '—';
   }
   const refName = metaSetName(item.refSetId);
-  return refName ? `${item.label} · ${refName}` : item.label;
+  // a linked custom value type already carries the set name, so the reference adds nothing
+  const repeats = refName.toLowerCase() === String(item.label || '').toLowerCase();
+  return refName && !repeats ? `${item.label} · ${refName}` : item.label;
 };
 
 /** Name of a meta set, used to describe an enumeration reference in the field editor. */
@@ -616,7 +618,8 @@ function openKeyFieldDialog({ kind, ownerId, fields, onSaved }) {
     </div>`;
   const modal = ui.openModal(t('products.key.title'), body,
     `<button class="tool-btn" id="kfCancel">${ui.escapeHtml(t('common.cancel'))}</button>
-     <button class="tool-btn primary" id="kfSave">${ui.escapeHtml(t('common.save'))}</button>`);
+     <button class="tool-btn primary" id="kfSave">${ui.escapeHtml(t('common.save'))}</button>`,
+    { compact: true });
   modal.root.querySelector('#kfCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#kfSave').addEventListener('click', async () => {
     const picked = modal.root.querySelector('input[name="keyPick"]:checked');
@@ -1027,7 +1030,7 @@ function renderDrawer(detail) {
               </svg>
             </button>
             ${lockButtonHtml(state.drawerLocked)}
-            ${standalone ? `<button class="icon-btn" id="pdKeyField"
+            ${standalone ? `<button class="icon-btn key" id="pdKeyField"
                 title="${ui.escapeHtml(t('products.btn.keyField'))}"
                 aria-label="${ui.escapeHtml(t('products.btn.keyField'))}">
               ${ui.icon('key')}
@@ -1294,7 +1297,8 @@ function openOwnedFieldEditor(product, field) {
       required: modal.root.querySelector('#ofRequired').value === 'true',
       remark: modal.root.querySelector('#ofRemark').value.trim() || null,
       sortOrder: order,
-      validationExpr: validation.expression(),
+      // an emptied box has to travel as an empty string: null means "keep the stored expression"
+      validationExpr: validation.expression() ?? '',
     };
     if (!(await validation.validate())) {
       ui.toast(t('validation.toast.invalidExpr'), 'error');
@@ -1996,7 +2000,8 @@ function openProductFieldEditor(product, field) {
       sortOrder: order,
       tags: readSelectedTags(modal.root),
       remark: modal.root.querySelector('#pfRemark').value.trim() || null,
-      validationExpr: validation.expression(),
+      // an emptied box has to travel as an empty string: null means "keep the stored expression"
+      validationExpr: validation.expression() ?? '',
     };
     if (!(await validation.validate())) {
       ui.toast(t('validation.toast.invalidExpr'), 'error');

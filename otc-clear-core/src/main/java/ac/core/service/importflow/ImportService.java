@@ -158,7 +158,8 @@ public class ImportService {
             }
             try {
                 ProductSchema schema = products.requireImportable(tenantId, selection.productId());
-                RawTable table = previewService.loadFullSheet(tenantId, upload, sheetIndex);
+                RawTable table = previewService.loadFullSheet(tenantId, upload, sheetIndex,
+                        request.csvOptions());
                 PreviewOptions options = new PreviewOptions(selection.headerRowOrAuto(),
                         selection.tradeStartColumnOrAuto(), selection.tradeEndColumnOrAuto(),
                         selection.dataStartRowOrAuto(), selection.dataEndRowOrAuto());

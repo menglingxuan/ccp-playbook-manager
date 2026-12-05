@@ -3,6 +3,7 @@ package ac.core.service.cases;
 import ac.core.common.ApiException;
 import ac.core.common.ErrorCode;
 import ac.core.common.JsonSupport;
+import ac.core.common.PageQuery;
 import ac.core.common.PageResult;
 import ac.core.common.TimeProvider;
 import ac.core.config.AppProperties;
@@ -78,6 +79,10 @@ public class CaseService {
      *                case id, {@code f:<fieldKey>} for a product field; unknown tokens are ignored
      */
     public PageResult<CaseSummary> search(String tenantId, CaseFilter filter, List<String> columns) {
+        CaseQuery query = CaseQuery.parse(filter.query());
+        if (filter.keySearch() && query.advanced()) {
+            return searchByQuery(tenantId, filter, columns, query);
+        }
         List<TestCaseRecord> records = repository.page(tenantId, filter);
         long total = repository.count(tenantId, filter);
         List<CaseSummary> items = new ArrayList<>(records.size());
@@ -88,6 +93,299 @@ public class CaseService {
             items.add(toSummary(record, schema, columns));
         }
         return new PageResult<>(items, filter.page().page(), filter.page().size(), total);
+    }
+
+    /**
+     * One page of the advanced search: the expression spans the stored JSON payloads, so the batch is
+     * read once, filtered, sorted and sliced here instead of by SQL.
+     *
+     * @param tenantId bound tenant
+     * @param filter   batch scope, sort, page and the expression in {@code query}
+     * @param columns  column tokens of the case table
+     * @param query    already parsed expression
+     * @return matching page plus the total number of matches
+     */
+    private PageResult<CaseSummary> searchByQuery(String tenantId, CaseFilter filter, List<String> columns,
+            CaseQuery query) {
+        String batchId = filter.batchId();
+        if (batchId == null || batchId.isBlank()) {
+            throw ApiException.invalid("The advanced search needs a batch scope");
+        }
+        if (filter.page() == null) {
+            throw ApiException.invalid("The advanced search needs a page request");
+        }
+        List<TestCaseRecord> rows = repository.listForBatch(tenantId, batchId,
+                Boolean.TRUE.equals(filter.hasFormula()));
+        ProductSchema schema = batchSchema(tenantId, batchId, rows);
+        RowIndex index = indexOf(schema, rows, query);
+        List<TestCaseRecord> matched = filterRows(rows, query, index, Integer.MAX_VALUE);
+        sortRecords(matched, filter.sort());
+        int size = filter.page().size();
+        int from = Math.min(filter.page().offset(), matched.size());
+        int to = Math.min(from + size, matched.size());
+        List<CaseSummary> items = new ArrayList<>(to - from);
+        for (TestCaseRecord record : matched.subList(from, to)) {
+            items.add(toSummary(record, schema, columns));
+        }
+        return new PageResult<>(items, filter.page().page(), size, matched.size());
+    }
+
+    /**
+     * Case counters of one batch for the given expression: how many cases match, and how many of the
+     * matches carry a formula. An expression that needs the rows is evaluated once for both numbers.
+     *
+     * @param tenantId  bound tenant
+     * @param batchId   batch scope
+     * @param queryText search expression, may be blank
+     * @return {@code total} and {@code withFormula}
+     */
+    public Map<String, Long> caseCounters(String tenantId, String batchId, String queryText) {
+        CaseQuery query = CaseQuery.parse(queryText);
+        Map<String, Long> counts = new LinkedHashMap<>();
+        if (query.advanced()) {
+            List<TestCaseRecord> rows = repository.listForBatch(tenantId, batchId, null);
+            ProductSchema schema = batchSchema(tenantId, batchId, rows);
+            RowIndex index = indexOf(schema, rows, query);
+            List<TestCaseRecord> matched = filterRows(rows, query, index, Integer.MAX_VALUE);
+            counts.put("total", (long) matched.size());
+            counts.put("withFormula", matched.stream().filter(row -> row.formulaCount() > 0).count());
+            return counts;
+        }
+        PageQuery probe = PageQuery.of(1, 1);
+        counts.put("total", repository.count(tenantId,
+                new CaseFilter(batchId, queryText, false, "row", probe).byKeyOnly()));
+        counts.put("withFormula", repository.count(tenantId,
+                new CaseFilter(batchId, queryText, true, "row", probe).byKeyOnly()));
+        return counts;
+    }
+
+    /**
+     * Builds the field lookup of one batch and rejects a field name the product does not have, so a
+     * typo answers an error instead of an empty list.
+     *
+     * @param schema product schema of the batch, may be null for an empty batch
+     * @param rows   rows of the batch
+     * @param query  parsed expression
+     * @return name to key lookup
+     */
+    private RowIndex indexOf(ProductSchema schema, List<TestCaseRecord> rows, CaseQuery query) {
+        RowIndex index = new RowIndex(schema, rows, codec);
+        List<String> unknown = query.fieldNames().stream()
+                .filter(name -> !index.known(name))
+                .toList();
+        if (!unknown.isEmpty()) {
+            throw ApiException.invalid("Unknown field in the search: " + String.join(", ", unknown));
+        }
+        return index;
+    }
+
+    /**
+     * Rows of one batch that satisfy the expression, in natural row order.
+     *
+     * @param rows rows of the batch
+     * @param query parsed expression
+     * @param index field lookup of the batch
+     * @param cap   stop after that many matches
+     * @return matching rows
+     */
+    private List<TestCaseRecord> filterRows(List<TestCaseRecord> rows, CaseQuery query, RowIndex index,
+            int cap) {
+        List<TestCaseRecord> matched = new ArrayList<>();
+        for (TestCaseRecord record : rows) {
+            if (query.matches(new RecordRow(record, index))) {
+                matched.add(record);
+                if (matched.size() >= cap) {
+                    break;
+                }
+            }
+        }
+        return matched;
+    }
+
+    /** Product schema of a batch, taken from its rows or, for an empty batch, from its product id. */
+    private ProductSchema batchSchema(String tenantId, String batchId, List<TestCaseRecord> rows) {
+        if (!rows.isEmpty()) {
+            return products.require(tenantId, rows.get(0).productId());
+        }
+        return repository.productIdOfBatch(tenantId, batchId)
+                .map(productId -> products.require(tenantId, productId))
+                .orElse(null);
+    }
+
+    /**
+     * Applies the sort of the case list in memory, mirroring the SQL order: the field, then the row
+     * number as the tiebreak.
+     *
+     * @param rows rows to sort in place
+     * @param sort {@code row|key|formulas|updated}, optionally with {@code _asc}/{@code _desc}
+     */
+    private static void sortRecords(List<TestCaseRecord> rows, String sort) {
+        String key = sort == null || sort.isBlank() ? "row" : sort.trim().toLowerCase(java.util.Locale.ROOT);
+        boolean ascending = key.endsWith("_asc");
+        boolean descending = key.endsWith("_desc");
+        String field = ascending ? key.substring(0, key.length() - 4)
+                : descending ? key.substring(0, key.length() - 5) : key;
+        boolean up = ascending || (!descending && "row".equals(field));
+        java.util.Comparator<TestCaseRecord> byField = switch (field) {
+            case "key" -> java.util.Comparator.comparing(
+                    (TestCaseRecord row) -> row.keyValue() == null ? "" : row.keyValue(),
+                    String.CASE_INSENSITIVE_ORDER);
+            case "formulas" -> java.util.Comparator.comparingInt(TestCaseRecord::formulaCount);
+            case "updated" -> java.util.Comparator.comparing(
+                    (TestCaseRecord row) -> row.updatedAt() == null ? LocalDateTime.MIN : row.updatedAt());
+            default -> java.util.Comparator.comparingInt(TestCaseRecord::rowNo);
+        };
+        rows.sort((up ? byField : byField.reversed()).thenComparingInt(TestCaseRecord::rowNo));
+    }
+
+    /**
+     * Name to field key lookup of one batch: the internal key, the header, its display form, the
+     * aliases and the keys of the managed columns and unmapped columns all answer.
+     */
+    private static final class RowIndex {
+
+        private final Map<String, String> keys = new LinkedHashMap<>();
+
+        RowIndex(ProductSchema schema, List<TestCaseRecord> rows, CaseJsonCodec codec) {
+            if (schema != null) {
+                // a managed column is stored under its header, not under its field key
+                Map<String, String> storage = ManagedColumnKeys.storageKeys(schema.fields());
+                for (FieldDef field : schema.fields()) {
+                    String key = field.isManaged() ? storage.getOrDefault(field.key(), field.key()) : field.key();
+                    register(field.key(), key);
+                    register(field.header(), key);
+                    register(field.displayHeader(), key);
+                    field.aliases().forEach(alias -> register(alias, key));
+                }
+            }
+            for (TestCaseRecord record : rows) {
+                codec.rawTexts(record.rawJson()).managed().keySet().forEach(key -> register(key, key));
+                codec.managedFormulas(record.formulaJson()).keySet().forEach(key -> register(key, key));
+            }
+        }
+
+        private void register(String name, String key) {
+            if (name != null && !name.isBlank()) {
+                keys.putIfAbsent(name.trim().toLowerCase(java.util.Locale.ROOT), key);
+            }
+        }
+
+        boolean known(String name) {
+            return keys.containsKey(name.trim().toLowerCase(java.util.Locale.ROOT));
+        }
+
+        /** Every internal key of the batch, so the {@code value:} scope can walk all fields. */
+        java.util.Set<String> keySet() {
+            return new java.util.LinkedHashSet<>(keys.values());
+        }
+
+        String key(String name) {
+            return keys.get(name.trim().toLowerCase(java.util.Locale.ROOT));
+        }
+    }
+
+    /** One stored row seen through the expression language; payloads are parsed on first use. */
+    private final class RecordRow implements CaseQuery.Row {
+
+        private final TestCaseRecord record;
+        private final RowIndex index;
+        private CellTexts texts;
+        private Map<String, Object> normalized;
+        private Map<String, String> extras;
+        private Collection<String> keys;
+        private List<String> formulas;
+
+        RecordRow(TestCaseRecord record, RowIndex index) {
+            this.record = record;
+            this.index = index;
+        }
+
+        @Override
+        public String testCaseId() {
+            return record.testCaseId();
+        }
+
+        @Override
+        public String keyValue() {
+            return record.keyValue();
+        }
+
+        @Override
+        public String value(String fieldKey) {
+            CellTexts current = texts();
+            String trade = current.trade(fieldKey);
+            if (trade != null) {
+                return trade;
+            }
+            String managed = current.managedValue(fieldKey);
+            return managed != null ? managed : extras().get(fieldKey);
+        }
+
+        @Override
+        public String normalized(String fieldKey) {
+            Object value = normalized().get(fieldKey);
+            return value == null ? null : String.valueOf(value);
+        }
+
+        @Override
+        public String formula(String fieldKey) {
+            String trade = codec.tradeFormulas(record.formulaJson()).get(fieldKey);
+            return trade != null ? trade : codec.managedFormulas(record.formulaJson()).get(fieldKey);
+        }
+
+        @Override
+        public Collection<String> fieldKeys() {
+            if (keys == null) {
+                java.util.LinkedHashSet<String> collected = new java.util.LinkedHashSet<>(index.keySet());
+                collected.addAll(texts().data().keySet());
+                collected.addAll(texts().managed().keySet());
+                collected.addAll(extras().keySet());
+                keys = collected;
+            }
+            return keys;
+        }
+
+        @Override
+        public Collection<String> formulas() {
+            if (formulas == null) {
+                List<String> collected = new ArrayList<>(codec.tradeFormulas(record.formulaJson()).values());
+                collected.addAll(codec.managedFormulas(record.formulaJson()).values());
+                formulas = collected;
+            }
+            return formulas;
+        }
+
+        @Override
+        public String resolveField(String name) {
+            return index.key(name);
+        }
+
+        private CellTexts texts() {
+            if (texts == null) {
+                texts = codec.texts(record);
+            }
+            return texts;
+        }
+
+        private Map<String, Object> normalized() {
+            if (normalized == null) {
+                normalized = json.toMap(record.dataJson());
+            }
+            return normalized;
+        }
+
+        private Map<String, String> extras() {
+            if (extras == null) {
+                Map<String, String> parsed = new LinkedHashMap<>();
+                json.toMapOrEmpty(record.extrasJson()).forEach((key, value) -> {
+                    if (value != null) {
+                        parsed.put(key, String.valueOf(value));
+                    }
+                });
+                extras = parsed;
+            }
+            return extras;
+        }
     }
 
     public TestCaseRecord require(String tenantId, String caseId) {
@@ -414,8 +712,20 @@ public class CaseService {
             }
             return selected;
         }
-        List<TestCaseRecord> rows = repository.listForBulkUpdate(tenantId, batchId, request.query(),
-                request.hasFormula(), limit + 1);
+        // the same expression the case list uses, so "current filter results" means the visible rows
+        CaseQuery query = CaseQuery.parse(request.query());
+        List<TestCaseRecord> rows;
+        if (query.isEmpty()) {
+            rows = repository.listForBatch(tenantId, batchId, request.hasFormula());
+            if (rows.size() > limit) {
+                throw ApiException.limit("This scope matches more than " + limit
+                        + " cases, narrow it with a search or a selection");
+            }
+            return rows;
+        }
+        List<TestCaseRecord> candidates = repository.listForBatch(tenantId, batchId, request.hasFormula());
+        RowIndex index = indexOf(batchSchema(tenantId, batchId, candidates), candidates, query);
+        rows = filterRows(candidates, query, index, limit + 1);
         if (rows.size() > limit) {
             throw ApiException.limit("This scope matches more than " + limit
                     + " cases, narrow it with a search or a selection");

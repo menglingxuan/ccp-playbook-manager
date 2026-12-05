@@ -126,6 +126,34 @@ public class TestCaseRepository {
     }
 
     /**
+     * Every active case of one batch in natural row order: the row source of the advanced search,
+     * which filters and pages in memory because the expression spans the stored JSON payloads.
+     *
+     * @param tenantId   bound tenant
+     * @param batchId    batch scope
+     * @param hasFormula only cases with formulas when true
+     * @return matching rows ordered by row number
+     */
+    public List<TestCaseRecord> listForBatch(String tenantId, String batchId, Boolean hasFormula) {
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("tenantId", tenantId);
+        appendFilters(sql, params, new CaseFilter(batchId, null, hasFormula, "row", null));
+        sql.append(" ORDER BY c.row_no");
+        return jdbc.sql(sql.toString()).params(params).query(this::map).list();
+    }
+
+    /** Product of a batch, read from its active cases: one batch always holds one product. */
+    public java.util.Optional<String> productIdOfBatch(String tenantId, String batchId) {
+        return jdbc.sql("""
+                        SELECT c.product_id FROM test_case c
+                        WHERE c.tenant_id = :tenantId AND c.batch_id = :batchId AND c.status = 'ACTIVE'
+                        ORDER BY c.row_no LIMIT 1
+                        """)
+                .param("tenantId", tenantId).param("batchId", batchId).query(String.class).optional();
+    }
+
+    /**
      * Rewrites one case row.
      *
      * @param expectedVersion optimistic lock version, {@code null} to overwrite unconditionally
@@ -161,25 +189,6 @@ public class TestCaseRepository {
             spec = spec.param("expectedVersion", expectedVersion);
         }
         return spec.update();
-    }
-
-    /**
-     * Active cases of one batch matching the optional filter, capped by {@code limit}.
-     *
-     * @param batchId    batch scope
-     * @param query      free text matched against the search text, may be {@code null}
-     * @param hasFormula only cases with formulas when true
-     * @param limit      maximum number of rows returned
-     */
-    public List<TestCaseRecord> listForBulkUpdate(String tenantId, String batchId, String query,
-            Boolean hasFormula, int limit) {
-        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + FROM + " WHERE c.tenant_id = :tenantId");
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("tenantId", tenantId);
-        appendFilters(sql, params, new CaseFilter(batchId, query, hasFormula, "row", null));
-        sql.append(" ORDER BY c.row_no LIMIT :limit");
-        params.put("limit", limit);
-        return jdbc.sql(sql.toString()).params(params).query(this::map).list();
     }
 
     /**
@@ -462,9 +471,15 @@ public class TestCaseRepository {
             sql.append(" AND c.formula_count > 0");
         }
         if (filter.query() != null && !filter.query().isBlank()) {
-            // free text matches the stored field values and the displayed case id; the unique key
-            // field ("trade id") is just another field value, it gets no special treatment
-            sql.append(" AND (LOWER(c.search_text) LIKE :query OR LOWER(c.test_case_id) LIKE :query)");
+            if (filter.keySearch()) {
+                // the case list searches the product key column and the shown case id only: a product
+                // without a key field leaves key_value empty, so only the id answers
+                sql.append(" AND (LOWER(c.key_value) LIKE :query OR LOWER(c.test_case_id) LIKE :query)");
+            } else {
+                // free text matches the stored field values and the displayed case id; the unique key
+                // field ("trade id") is just another field value, it gets no special treatment
+                sql.append(" AND (LOWER(c.search_text) LIKE :query OR LOWER(c.test_case_id) LIKE :query)");
+            }
             params.put("query", "%" + filter.query().trim().toLowerCase(java.util.Locale.ROOT) + "%");
         }
     }

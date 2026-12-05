@@ -13,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 class ListNoteTest extends AbstractIntegrationTest {
 
     private static final String CSV = """
-            _TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
+            Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction
             TC-1,first,%s,2026-01-02,2031-01-02,1000000,USD,0.0325,BUY
             """;
 

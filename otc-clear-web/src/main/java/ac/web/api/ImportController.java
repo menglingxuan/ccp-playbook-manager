@@ -11,6 +11,8 @@ import ac.core.service.importflow.PreviewService;
 import ac.core.service.importflow.StoredUpload;
 import ac.core.service.importflow.UploadStore;
 import ac.core.service.importflow.UploadView;
+import ac.domain.table.ColumnSelection;
+import ac.domain.table.CsvParseOptions;
 import ac.web.config.TenantProvider;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -84,8 +86,12 @@ public class ImportController {
     @GetMapping("/uploads/{uploadId}/sheets/{sheetIndex}/raw")
     public Map<String, Object> raw(@PathVariable String uploadId, @PathVariable int sheetIndex,
             @RequestParam(defaultValue = "20") int rows,
-            @RequestParam(defaultValue = "0") int offset) {
-        var table = previewService.rawSheetPage(tenantProvider.tenantId(), uploadId, sheetIndex, offset, rows);
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(required = false) String delimiter,
+            @RequestParam(required = false) String lineEnding,
+            @RequestParam(required = false) String columns) {
+        var table = previewService.rawSheetPage(tenantProvider.tenantId(), uploadId, sheetIndex, offset,
+                rows, CsvParseOptions.of(delimiter, lineEnding), columnSelection(columns));
         List<Map<String, Object>> data = new ArrayList<>();
         for (int rowIndex = 0; rowIndex < table.rowCount(); rowIndex++) {
             var row = table.row(rowIndex);
@@ -109,8 +115,21 @@ public class ImportController {
 
     @GetMapping("/uploads/{uploadId}/sheets/{sheetIndex}/bounds")
     public PreviewService.SheetBounds bounds(@PathVariable String uploadId, @PathVariable int sheetIndex,
-            @RequestParam(defaultValue = "0") int headerRow) {
-        return previewService.bounds(tenantProvider.tenantId(), uploadId, sheetIndex, headerRow);
+            @RequestParam(defaultValue = "0") int headerRow,
+            @RequestParam(required = false) String delimiter,
+            @RequestParam(required = false) String lineEnding,
+            @RequestParam(required = false) String columns) {
+        return previewService.bounds(tenantProvider.tenantId(), uploadId, sheetIndex, headerRow,
+                CsvParseOptions.of(delimiter, lineEnding), columnSelection(columns));
+    }
+
+    /** Custom preview columns of a request; unsupported numbers are rejected as a bad request. */
+    private static ColumnSelection columnSelection(String columns) {
+        try {
+            return ColumnSelection.parse(columns);
+        } catch (IllegalArgumentException e) {
+            throw ApiException.invalid(e.getMessage());
+        }
     }
 
     @PostMapping("/imports")

@@ -1,5 +1,6 @@
 package ac.core.service.importflow;
 
+import ac.domain.table.CsvParseOptions;
 import java.util.List;
 
 /**
@@ -15,13 +16,30 @@ import java.util.List;
  * @param taskName               optional task name or task id: an existing task is looked up by id
  *                               first, then by name, and receives the new batches; otherwise a task
  *                               with that name is created; blank keeps the default task naming
+ * @param delimiter              field separator of a delimited file, blank or {@code AUTO} to detect it
+ * @param lineEnding             record separator of a delimited file, blank or {@code AUTO} for any
  */
 public record ImportCommitRequest(String uploadId, List<ImportSelection> sheets, boolean force,
         Boolean includeManagedColumns, Boolean includeUnmappedColumns, Boolean stopAtEmptyRow,
-        Boolean stopAtFirstError, String taskName) {
+        Boolean stopAtFirstError, String taskName, String delimiter, String lineEnding) {
 
     public ImportCommitRequest {
         sheets = sheets == null ? List.of() : List.copyOf(sheets);
+        delimiter = delimiter == null || delimiter.isBlank() ? null : delimiter;
+        lineEnding = lineEnding == null || lineEnding.isBlank() ? null : lineEnding;
+    }
+
+    /** Backwards compatible constructor without the delimited file options. */
+    public ImportCommitRequest(String uploadId, List<ImportSelection> sheets, boolean force,
+            Boolean includeManagedColumns, Boolean includeUnmappedColumns, Boolean stopAtEmptyRow,
+            Boolean stopAtFirstError, String taskName) {
+        this(uploadId, sheets, force, includeManagedColumns, includeUnmappedColumns, stopAtEmptyRow,
+                stopAtFirstError, taskName, null, null);
+    }
+
+    /** Delimited file options of this submission, defaults when the wizard sent none. */
+    public CsvParseOptions csvOptions() {
+        return CsvParseOptions.of(delimiter, lineEnding);
     }
 
     public boolean managedColumnsEnabled() {

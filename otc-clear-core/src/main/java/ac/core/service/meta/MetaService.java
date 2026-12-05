@@ -352,7 +352,7 @@ public class MetaService {
                     "Nickname '" + nick + "' is already used by another item of this set");
         }
         String id = Ids.newId();
-        String ref = normalizeRef(tenantId, refSetId, setId);
+        String ref = normalizeRef(tenantId, refSetId, set);
         requireLinkableValueType(set, ref);
         String itemContent = requireContent(set, content);
         String type = requireRuleType(set, itemContent, ruleType);
@@ -485,7 +485,7 @@ public class MetaService {
             throw new ApiException(ErrorCode.CONFLICT,
                     "Nickname '" + nick + "' is already used by another item of this set");
         }
-        String ref = normalizeRef(tenantId, refSetId, setId);
+        String ref = normalizeRef(tenantId, refSetId, set);
         requireLinkableValueType(set, ref);
         int order = sortOrder == null || sortOrder <= 0 ? row.sortOrder() : sortOrder;
         requireFreeOrder(tenantId, setId, order, itemId);
@@ -888,21 +888,80 @@ public class MetaService {
             String validationExpr) {
     }
 
-    private String normalizeRef(String tenantId, String refSetId, String ownSetId) {
+    /**
+     * Validates the set a member points at: the reference has to be a custom dictionary of the same
+     * kind, and adding it must not close a loop between dictionaries.
+     *
+     * @param tenantId tenant of both sets
+     * @param refSetId requested reference, may be blank for "no reference"
+     * @param ownSet   set holding the member
+     * @return the trimmed reference, or null when the member references nothing
+     * @throws ApiException invalid when the set does not exist, is a system or built-in one, is the
+     *                      member's own set, or holds another kind of members; conflict when the
+     *                      reference would create a cycle
+     */
+    private String normalizeRef(String tenantId, String refSetId, MetaRepository.MetaSetRow ownSet) {
         if (refSetId == null || refSetId.isBlank()) {
             return null;
         }
         String ref = refSetId.trim();
-        if (ref.equals(ownSetId)) {
+        if (ref.equals(ownSet.id())) {
             throw ApiException.invalid("A meta item cannot reference its own set");
         }
-        if (!meta.setExists(tenantId, ref)) {
-            throw ApiException.invalid("Referenced meta set does not exist");
-        }
-        if (meta.set(tenantId, ref).map(MetaService::isSystemSet).orElse(false)) {
+        MetaRepository.MetaSetRow target = meta.set(tenantId, ref)
+                .orElseThrow(() -> ApiException.invalid("Referenced meta set does not exist"));
+        if (isSystemSet(target)) {
             throw ApiException.invalid("A system meta set cannot be referenced by another set");
         }
+        if (isBuiltInSet(target)) {
+            throw ApiException.invalid("A built-in meta set cannot be referenced by another set");
+        }
+        requireSameType(ownSet, target);
+        requireAcyclicReference(tenantId, ownSet.id(), ref);
         return ref;
+    }
+
+    /**
+     * A reference only makes sense inside one kind of dictionary: a value member points at a value set,
+     * a rule member at a rule set. Anything else would offer values of the wrong shape.
+     *
+     * @throws ApiException invalid when the two sets hold different kinds of members
+     */
+    private static void requireSameType(MetaRepository.MetaSetRow ownSet, MetaRepository.MetaSetRow target) {
+        if (!ownSet.setType().equals(target.setType())) {
+            throw ApiException.invalid("A meta set can only reference a set of the same kind: '"
+                    + ownSet.name() + "' holds " + ownSet.setType() + " members while '" + target.name()
+                    + "' holds " + target.setType());
+        }
+    }
+
+    /**
+     * Refuses a reference that would close a loop: a dictionary may point at another one, but the
+     * referenced chain must never come back to the starting set.
+     *
+     * @throws ApiException conflict when the target already reaches the referencing set
+     */
+    private void requireAcyclicReference(String tenantId, String fromSetId, String toSetId) {
+        Map<String, List<String>> edges = new LinkedHashMap<>();
+        for (MetaRepository.MetaItemRow item : meta.allItems(tenantId)) {
+            if (item.refSetId() != null && !item.refSetId().isBlank()) {
+                edges.computeIfAbsent(item.setId(), key -> new ArrayList<>()).add(item.refSetId());
+            }
+        }
+        List<String> pending = new ArrayList<>(edges.getOrDefault(toSetId, List.of()));
+        Set<String> visited = new LinkedHashSet<>();
+        while (!pending.isEmpty()) {
+            String next = pending.remove(pending.size() - 1);
+            if (!visited.add(next)) {
+                continue;
+            }
+            if (next.equals(fromSetId)) {
+                throw new ApiException(ErrorCode.CONFLICT,
+                        "Circular reference: the target set already points back to this one",
+                        Map.of("setId", fromSetId, "refSetId", toSetId));
+            }
+            pending.addAll(edges.getOrDefault(next, List.of()));
+        }
     }
 
     /** Tells whether the set is one of the dictionaries the application maintains itself. */

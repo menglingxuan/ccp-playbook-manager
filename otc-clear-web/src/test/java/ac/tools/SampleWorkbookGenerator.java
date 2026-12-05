@@ -56,7 +56,7 @@ public final class SampleWorkbookGenerator {
 
     /** IRS sample: two managed columns, the complete 24 business columns and one unmapped column. */
     private static final String IRS_CSV = """
-            _TestCaseId,_Remarks,Report Timestamp,Trade ID,Trade Date,Effective Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Fixed Frequency,Floating Frequency,Day Count,BDC,Calendar,Clearing House,Clearing Member,Account,Counterparty,Direction,UPI,Reporting Party,Trade State,Novation Date,Portfolio,US Person,Extra Ref
+            Case Id,Remark,Report Timestamp,Trade ID,Trade Date,Effective Date,Maturity Date,Notional,Notional Currency,Rate,Rate,Fixed Frequency,Floating Frequency,Day Count,BDC,Calendar,Clearing House,Clearing Member,Account,Counterparty,Direction,UPI,Reporting Party,Trade State,Novation Date,Portfolio,US Person,Extra Ref
             TC-IRS-0001,imported from csv,2026-11-09T20:34:00.970,IRS-1001,2026-01-05,2026-01-07,2031-01-05,"1,500,000.00",USD,0.0325,0.0425,ANNUAL,SEMI,ACT/360,MODIFIED FOLLOWING,TARGET,HKEX OTC CLEAR,CM-001,ACC-10001,CP-001,BUY,UPI-1001,PARTY-A,CLEARED,2026-01-12,PF-01,N,REF-A
             TC-IRS-0002,imported from csv,2026-11-09T20:35:00.12,IRS-1002,2026-02-10,2026-02-12,2031-02-10,2000000,EUR,0.0250,0.0350,ANNUAL,QUARTERLY,ACT/360,MODIFIED FOLLOWING,TARGET,HKEX OTC CLEAR,CM-002,ACC-10002,CP-002,SELL,UPI-1002,PARTY-B,CLEARED,2026-02-17,PF-02,Y,REF-B
             TC-IRS-0003,imported from csv,2026-11-09T20:36:00.45,IRS-1003,2026-03-15,2026-03-17,2031-03-15,750000,GBP,0.0180,0.0280,SEMI,SEMI,ACT/365,MODIFIED FOLLOWING,LONDON,HKEX OTC CLEAR,CM-003,ACC-10003,CP-003,BUY,UPI-1003,PARTY-A,CLEARED,2026-03-20,PF-03,N,REF-C
@@ -70,7 +70,7 @@ public final class SampleWorkbookGenerator {
             """;
 
     /** Management columns placed left of the IRS trade block. */
-    private static final String[] WIDE_LEFT_MANAGED = {"_TestCaseId", "_Remarks", "Scenario Group", "Priority"};
+    private static final String[] WIDE_LEFT_MANAGED = {"Case Id", "Remark", "Scenario Group", "Priority"};
 
     /** Sheet that mirrors the whole MW/IRS definition, trade block included. */
     public static final String STANDARD_SHEET_NAME = "IRS.Standard";
@@ -104,7 +104,7 @@ public final class SampleWorkbookGenerator {
             "Notional Check", "Audit Trail Ref"};
 
     /** CCSIRS management columns placed left of the trade block. */
-    private static final String[] CSV_LEFT_MANAGED = {"_TestCaseId", "_Remarks", "Scenario Group", "Priority"};
+    private static final String[] CSV_LEFT_MANAGED = {"Case Id", "Remark", "Scenario Group", "Priority"};
 
     /** CCSIRS trade columns in schema order; the first 50 columns are the required ones. */
     private static final String[] CSV_TRADE_HEADERS = {
@@ -172,8 +172,8 @@ public final class SampleWorkbookGenerator {
         Sheet sheet = workbook.createSheet(STANDARD_SHEET_NAME);
         Row header = sheet.createRow(0);
         int column = 0;
-        header.createCell(column++).setCellValue("_TestCaseId");
-        header.createCell(column++).setCellValue("_Remarks");
+        header.createCell(column++).setCellValue("Case Id");
+        header.createCell(column++).setCellValue("Remark");
         header.createCell(column++).setCellValue(REPORT_TIMESTAMP_HEADER);
         for (String name : WIDE_TRADE_HEADERS) {
             header.createCell(column++).setCellValue(name);
@@ -231,7 +231,7 @@ public final class SampleWorkbookGenerator {
         sheet.createRow(0).createCell(0).setCellValue("IRS test cases - 2026 batch");
         sheet.createRow(1).createCell(0).setCellValue("Prepared for regression");
 
-        String[] headers = {"_TestCaseId", "_Remarks", "Trade ID", "Trade Date", "Maturity Date", "Notional",
+        String[] headers = {"Case Id", "Remark", "Trade ID", "Trade Date", "Maturity Date", "Notional",
                 "Notional Currency", "Rate", "Rate", "Direction", "Extra Ref"};
         Row header = sheet.createRow(2);
         for (int index = 0; index < headers.length; index++) {

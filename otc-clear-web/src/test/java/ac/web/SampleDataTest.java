@@ -65,7 +65,7 @@ class SampleDataTest extends AbstractIntegrationTest {
         JsonNode sample = sheetPreview.get("sampleRows").get(0);
         assertThat(sample.get("rawTexts").get("data").get("tradeId").asString()).isEqualTo("IRS-W-0001");
         assertThat(sample.get("formulas").get("notional").asString()).isEqualTo("=1012500.00*1");
-        assertThat(sample.get("managed").get("_Remarks").asString()).isNotEmpty();
+        assertThat(sample.get("managed").get("Remark").asString()).isNotEmpty();
         // columns outside the product definition never become managed columns
         assertThat(sample.get("extras").get("Booking System").asString()).isNotEmpty();
 
@@ -114,7 +114,7 @@ class SampleDataTest extends AbstractIntegrationTest {
         assertThat(sample.get("values").get("tradeDate").asString()).matches("\\d{4}-\\d{2}-\\d{2}");
         assertThat(sample.get("formulas").get("reportTimestamp").asString()).isEqualTo("=NOW()");
         assertThat(sample.get("formulas").get("tradeDate").asString()).isEqualTo("=TODAY()");
-        assertThat(sample.get("managed").get("_Remarks").asString()).isEqualTo("standard row 1");
+        assertThat(sample.get("managed").get("Remark").asString()).isEqualTo("standard row 1");
         assertThat(sample.get("extras").get("Extra Ref").asString()).isEqualTo("REF-A");
     }
 

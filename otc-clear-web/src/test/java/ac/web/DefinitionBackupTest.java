@@ -157,7 +157,7 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
     void productDefinitionsRoundTripThroughTheWorkbook() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         String baseId = createBaseProduct("MW", Map.of("name", "BKP_" + suffix)).get("id").asString();
-        addField(baseId, "testCaseId", "_TestCaseId", "TEXT", "MANAGED", true);
+        addField(baseId, "testCaseId", "Case Id", "TEXT", "MANAGED", true);
         addField(baseId, "tradeId", "Trade ID", "TEXT", "BUSINESS", true);
         String productId = api.post("/api/catalog/base-products/" + baseId + "/products", api.toJson(Map.of(
                 "name", "BKPP_" + suffix))).json().get("id").asString();

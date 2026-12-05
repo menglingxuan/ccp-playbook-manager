@@ -29,7 +29,10 @@
         <span class="side-nav" id="caseNav"></span>
       </div>
       <div class="side-filters">
-        <input type="search" id="caseSearch" th:placeholder="#{page.batches.caseSearch}" th:aria-label="#{page.batches.caseSearch}">
+        <div class="side-search">
+          <input type="search" id="caseSearch" th:placeholder="#{page.batches.caseSearch}" th:aria-label="#{page.batches.caseSearch}">
+          <button class="df-help" id="caseSearchHelp" type="button" th:text="#{common.searchSyntax}">语法</button>
+        </div>
         <div class="side-filter-row">
           <select id="caseSort">
             <option value="row" th:text="#{page.cases.orderRow}">原始顺序</option>

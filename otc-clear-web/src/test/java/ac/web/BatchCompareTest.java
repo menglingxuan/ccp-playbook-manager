@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 class BatchCompareTest extends AbstractIntegrationTest {
 
     private static final String HEADER =
-            "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
+            "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
 
     private static final List<String> KEEP_FIELDS = List.of("testCaseId", "remarks", "tradeId", "tradeDate",
             "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction");
@@ -115,10 +115,10 @@ class BatchCompareTest extends AbstractIntegrationTest {
         Map<String, JsonNode> values = new LinkedHashMap<>();
         row.get("values").forEach(value -> values.put(value.get("fieldKey").asString(), value));
         // managed columns live in managed_json and take part in the comparison
-        assertThat(values).containsKeys("_TestCaseId", "_Remarks");
-        assertThat(values.get("_Remarks").get("leftValue").asString()).isEqualTo("first");
-        assertThat(values.get("_Remarks").get("rightValue").asString()).isEqualTo("second");
-        assertThat(values.get("_TestCaseId").get("leftValue").asString()).isEqualTo("TC-1");
+        assertThat(values).containsKeys("Case Id", "Remark");
+        assertThat(values.get("Remark").get("leftValue").asString()).isEqualTo("first");
+        assertThat(values.get("Remark").get("rightValue").asString()).isEqualTo("second");
+        assertThat(values.get("Case Id").get("leftValue").asString()).isEqualTo("TC-1");
         // values are compared as exact text, so a different decimal scale is a difference
         assertThat(values).containsKeys("notional", "fixedRate");
         assertThat(values.get("notional").get("leftValue").asString()).isEqualTo("1000");

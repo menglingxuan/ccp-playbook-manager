@@ -73,7 +73,7 @@ public final class CsvTableReader {
 
     private static RawTable read(Path file, int maxRows, String sheetName, TableLimits limits,
             boolean failOnOverflow) {
-        return readWindow(file, 0, maxRows, sheetName, limits, failOnOverflow);
+        return readWindow(file, 0, maxRows, sheetName, limits, failOnOverflow, CsvParseOptions.DEFAULT);
     }
 
     /**
@@ -85,11 +85,45 @@ public final class CsvTableReader {
      */
     public static RawTable readPage(Path file, int skipRows, int keepRows, String sheetName,
             TableLimits limits) {
-        return readWindow(file, Math.max(skipRows, 0), keepRows, sheetName, limits, false);
+        return readPage(file, skipRows, keepRows, sheetName, limits, CsvParseOptions.DEFAULT);
+    }
+
+    /** Window read with explicit delimiter and record separator. */
+    public static RawTable readPage(Path file, int skipRows, int keepRows, String sheetName,
+            TableLimits limits, CsvParseOptions options) {
+        return readWindow(file, Math.max(skipRows, 0), keepRows, sheetName, limits, false,
+                options == null ? CsvParseOptions.DEFAULT : options);
+    }
+
+    /** Preview read with explicit delimiter and record separator. */
+    public static RawTable readPreview(Path file, int keepRows, String sheetName, TableLimits limits,
+            CsvParseOptions options) {
+        return readWindow(file, 0, keepRows, sheetName, limits, false,
+                options == null ? CsvParseOptions.DEFAULT : options);
+    }
+
+    /** Truncating read with explicit delimiter and record separator. */
+    public static RawTable readLimited(Path file, int maxRows, TableLimits limits,
+            CsvParseOptions options) {
+        return readWindow(file, 0, maxRows, null, limits, false,
+                options == null ? CsvParseOptions.DEFAULT : options);
+    }
+
+    /** Full read with explicit delimiter and record separator; overflow is an error. */
+    public static RawTable read(Path file, int maxRows, String sheetName, TableLimits limits,
+            CsvParseOptions options) {
+        return readWindow(file, 0, maxRows, sheetName, limits, true,
+                options == null ? CsvParseOptions.DEFAULT : options);
     }
 
     private static RawTable readWindow(Path file, int skipRows, int keepRows, String sheetName,
             TableLimits limits, boolean failOnOverflow) {
+        return readWindow(file, skipRows, keepRows, sheetName, limits, failOnOverflow,
+                CsvParseOptions.DEFAULT);
+    }
+
+    private static RawTable readWindow(Path file, int skipRows, int keepRows, String sheetName,
+            TableLimits limits, boolean failOnOverflow, CsvParseOptions options) {
         if (file == null || !Files.isRegularFile(file)) {
             throw new TableReadException("The source file is no longer available");
         }
@@ -97,8 +131,10 @@ public final class CsvTableReader {
         Charset charset = CharsetDetector.detect(file);
         String name = sheetName == null || sheetName.isBlank() ? sheetName(file) : sheetName;
         try (BufferedReader reader = open(file, charset)) {
-            char delimiter = detectDelimiter(readHead(file, charset));
-            return parseReader(reader, delimiter, name, skipRows, keepRows, guards, failOnOverflow);
+            char delimiter = options.delimiter() == null
+                    ? detectDelimiter(readHead(file, charset)) : options.delimiter();
+            return parseReader(reader, delimiter, name, skipRows, keepRows, guards, failOnOverflow,
+                    options.separator());
         } catch (IOException e) {
             throw new TableReadException("Cannot read the delimited file: " + e.getMessage(), e);
         }
@@ -113,13 +149,20 @@ public final class CsvTableReader {
      * @return {@code [rows, columns]}, both zero for an empty file
      */
     public static int[] bounds(Path file, TableLimits limits) {
+        return bounds(file, limits, CsvParseOptions.DEFAULT);
+    }
+
+    /** Bounds with explicit delimiter and record separator, so the window matches the parsing. */
+    public static int[] bounds(Path file, TableLimits limits, CsvParseOptions options) {
         if (file == null || !Files.isRegularFile(file)) {
             throw new TableReadException("The source file is no longer available");
         }
+        CsvParseOptions parse = options == null ? CsvParseOptions.DEFAULT : options;
         TableLimits guards = limits == null ? TableLimits.DEFAULT : limits;
         Charset charset = CharsetDetector.detect(file);
         try (BufferedReader reader = open(file, charset)) {
-            char delimiter = detectDelimiter(readHead(file, charset));
+            char delimiter = parse.delimiter() == null
+                    ? detectDelimiter(readHead(file, charset)) : parse.delimiter();
             CSVFormat format = CSVFormat.Builder.create()
                     .setDelimiter(delimiter)
                     .setQuote('"')
@@ -127,6 +170,18 @@ public final class CsvTableReader {
                     .setAllowMissingColumnNames(true)
                     .setRecordSeparator('\n')
                     .get();
+            if (parse.fixedLineEnding()) {
+                int[] size = new int[]{0, 0};
+                StringBuilder buffer = new StringBuilder();
+                String record;
+                while ((record = nextRecord(reader, parse.separator(), buffer)) != null) {
+                    size[0]++;
+                    int columns = splitFields(record, delimiter).length;
+                    size[1] = Math.max(size[1], columns);
+                    guards.checkColumns(sheetName(file), size[0], columns);
+                }
+                return size;
+            }
             try (CSVParser parser = CSVParser.parse(reader, format)) {
                 int records = 0;
                 int columns = 0;
@@ -163,6 +218,18 @@ public final class CsvTableReader {
 
     private static RawTable parseReader(BufferedReader reader, char delimiter, String sheetName,
             int skipRows, int keepRows, TableLimits limits, boolean failOnOverflow) {
+        return parseReader(reader, delimiter, sheetName, skipRows, keepRows, limits, failOnOverflow,
+                null);
+    }
+
+    /**
+     * Parses one reader into rows.
+     *
+     * @param separator record separator to split at; {@code null} lets the CSV parser decide, which is
+     *                  the fast streaming path and what every file written by this application uses
+     */
+    private static RawTable parseReader(BufferedReader reader, char delimiter, String sheetName,
+            int skipRows, int keepRows, TableLimits limits, boolean failOnOverflow, String separator) {
         CSVFormat format = CSVFormat.Builder.create()
                 .setDelimiter(delimiter)
                 .setQuote('"')
@@ -170,6 +237,10 @@ public final class CsvTableReader {
                 .setAllowMissingColumnNames(true)
                 .setRecordSeparator('\n')
                 .get();
+        if (separator != null) {
+            return parseWithSeparator(reader, delimiter, separator, sheetName, skipRows, keepRows,
+                    limits, failOnOverflow);
+        }
         try (CSVParser parser = CSVParser.parse(reader, format)) {
             RawTable.Builder builder = RawTable.builder(sheetName);
             int records = 0;
@@ -205,6 +276,148 @@ public final class CsvTableReader {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             throw new TableReadException("Cannot parse CSV content: " + cause.getMessage(), cause);
         }
+    }
+
+    /**
+     * Parses a file whose record separator is fixed: only that separator ends a record, so a line
+     * break of the other kind stays inside the cell. The record is then split into fields here, because
+     * the CSV parser would treat that line break as the end of the record.
+     */
+    private static RawTable parseWithSeparator(BufferedReader reader, char delimiter,
+            String separator, String sheetName, int skipRows, int keepRows, TableLimits limits,
+            boolean failOnOverflow) {
+        RawTable.Builder builder = RawTable.builder(sheetName);
+        StringBuilder buffer = new StringBuilder();
+        int records = 0;
+        int kept = 0;
+        try {
+            String record;
+            while ((record = nextRecord(reader, separator, buffer)) != null) {
+                records++;
+                if (records <= skipRows) {
+                    continue;
+                }
+                if (kept >= keepRows) {
+                    if (failOnOverflow) {
+                        throw new TableReadException(
+                                "File has more than " + (skipRows + keepRows) + " rows");
+                    }
+                    continue;
+                }
+                String[] texts = splitFields(record, delimiter);
+                limits.checkColumns(sheetName, records, texts.length);
+                for (int column = 0; column < texts.length; column++) {
+                    limits.checkCell(sheetName, records, column + 1, texts[column]);
+                }
+                builder.addRow(RawRow.plain(texts));
+                kept++;
+            }
+            return builder.declaredRowCount(records).build();
+        } catch (IOException e) {
+            throw new TableReadException("Cannot parse CSV content: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Splits one record at the delimiter, honouring double quotes and their {@code ""} escape.
+     *
+     * <p>The quote characters themselves are not part of the value, so a quoted cell keeps whatever it
+     * holds, including the delimiter and line breaks of the other kind.
+     */
+    static String[] splitFields(String record, char delimiter) {
+        List<String> fields = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean quoted = false;
+        for (int index = 0; index < record.length(); index++) {
+            char c = record.charAt(index);
+            if (c == '"') {
+                if (quoted && index + 1 < record.length() && record.charAt(index + 1) == '"') {
+                    field.append('"');
+                    index++;
+                    continue;
+                }
+                quoted = !quoted;
+                continue;
+            }
+            if (c == delimiter && !quoted) {
+                fields.add(field.toString());
+                field.setLength(0);
+                continue;
+            }
+            field.append(c);
+        }
+        fields.add(field.toString());
+        return fields.toArray(String[]::new);
+    }
+
+    /**
+     * Reads the next record, ending it only at {@code separator} seen outside double quotes.
+     *
+     * <p>A {@code CR} left in front of a {@code LF} separator (and the other way round) is dropped, so
+     * choosing {@code LF} for a {@code CRLF} file still reads the values without a stray carriage
+     * return, while a line break of the other kind inside a cell is kept.
+     *
+     * @return record text without its separator, {@code null} at the end of the stream
+     */
+    private static String nextRecord(BufferedReader reader, String separator, StringBuilder buffer)
+            throws IOException {
+        buffer.setLength(0);
+        boolean quoted = false;
+        while (true) {
+            int read = reader.read();
+            if (read < 0) {
+                return buffer.isEmpty() ? null : buffer.toString();
+            }
+            char c = (char) read;
+            if (c == '"') {
+                // a doubled quote is part of the value; toggling twice leaves the state unchanged
+                quoted = !quoted;
+                buffer.append(c);
+                continue;
+            }
+            if (!quoted && startsWith(reader, separator, c)) {
+                return trimRemnant(buffer, separator);
+            }
+            buffer.append(c);
+        }
+    }
+
+    /** True when {@code first} plus the following characters spell the separator. */
+    private static boolean startsWith(BufferedReader reader, String separator, char first)
+            throws IOException {
+        if (separator.charAt(0) != first) {
+            return false;
+        }
+        if (separator.length() == 1) {
+            return true;
+        }
+        reader.mark(separator.length());
+        StringBuilder seen = new StringBuilder().append(first);
+        for (int index = 1; index < separator.length(); index++) {
+            int read = reader.read();
+            if (read < 0) {
+                reader.reset();
+                return false;
+            }
+            seen.append((char) read);
+        }
+        if (seen.toString().equals(separator)) {
+            return true;
+        }
+        reader.reset();
+        return false;
+    }
+
+    /** Drops the newline that belongs to the separator but has the other kind. */
+    private static String trimRemnant(StringBuilder buffer, String separator) {
+        if (buffer.isEmpty()) {
+            return "";
+        }
+        char last = buffer.charAt(buffer.length() - 1);
+        if (("\n".equals(separator) && last == '\r') || ("\r".equals(separator) && last == '\n')) {
+            buffer.setLength(buffer.length() - 1);
+        }
+        return buffer.toString();
     }
 
     /** Opens the file and skips a leading byte order mark. */

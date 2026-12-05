@@ -164,6 +164,21 @@ public class ImportBatchRepository {
                 .query(Long.class).single();
     }
 
+    /**
+     * Every batch matching the filter, in the requested order and without a page window: the row
+     * source of the scoped search, which filters in memory because a condition spans several columns.
+     *
+     * @param tenantId bound tenant
+     * @param filter   filters and sort; the query text itself is ignored, the caller applies it
+     * @return matching rows
+     */
+    public List<ImportBatchRow> listAll(String tenantId, BatchFilter filter) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        String where = whereClause(tenantId, filter, params, null);
+        return jdbc.sql("SELECT " + COLUMNS + FROM + where + orderBy(filter.sort()))
+                .params(params).query(this::map).list();
+    }
+
     /** Batches of the dock: pinned ones first, then the most recent ones. */
     public List<ImportBatchRow> dock(String tenantId, int limit, boolean includeDeleted) {
         Map<String, Object> params = new LinkedHashMap<>();
@@ -232,9 +247,22 @@ public class ImportBatchRepository {
             sql.append(" AND (LOWER(p.name) = LOWER(:product) OR b.product_id = :product)");
             params.put("product", filter.product().trim());
         }
-        if (!"tags".equals(skipColumn) && filter.tag() != null && !filter.tag().isBlank()) {
-            sql.append(" AND LOWER(b.tags) LIKE :tag");
-            params.put("tag", "%," + filter.tag().trim().toLowerCase(java.util.Locale.ROOT) + ",%");
+        if (!"tags".equals(skipColumn)) {
+            java.util.List<String> wanted = filter.tagList();
+            if (!wanted.isEmpty()) {
+                // tags are stored as ",a,b,"; "ANY" keeps one hit, "ALL" requires every tag
+                String joiner = filter.tagsRequireAll() ? " AND " : " OR ";
+                StringBuilder group = new StringBuilder(" AND (");
+                for (int index = 0; index < wanted.size(); index++) {
+                    if (index > 0) {
+                        group.append(joiner);
+                    }
+                    group.append("LOWER(b.tags) LIKE :tag").append(index);
+                    params.put("tag" + index, "%," + wanted.get(index).toLowerCase(java.util.Locale.ROOT) + ",%");
+                }
+                group.append(')');
+                sql.append(group);
+            }
         }
         if (!"favorite".equals(skipColumn) && filter.favorite() != null) {
             sql.append(" AND b.favorite = :favorite");
@@ -274,10 +302,7 @@ public class ImportBatchRepository {
                 : key.endsWith("_desc") ? key.substring(0, key.length() - 5) : key;
         String direction = ascending ? " ASC" : " DESC";
         return switch (field) {
-            case "name" -> " ORDER BY b.pinned DESC, LOWER(b.source_filename)" + direction + ", b.created_at DESC";
             case "rows" -> " ORDER BY b.pinned DESC, b.total_rows" + direction + ", b.created_at DESC";
-            case "invalid" -> " ORDER BY b.pinned DESC, b.invalid_rows" + direction + ", b.created_at DESC";
-            case "product" -> " ORDER BY b.pinned DESC, LOWER(p.name)" + direction + ", b.created_at DESC";
             default -> " ORDER BY b.pinned DESC, b.created_at" + direction + ", b.id";
         };
     }

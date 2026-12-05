@@ -405,6 +405,7 @@ public class DefinitionImportService {
             }
         }
         validateKeyFlags(rows, bundle, snapshot);
+        validateMetaReferenceCycles(rows, bundle, snapshot);
         List<PlanItem> items = rows.stream().map(Classified::item).toList();
         int invalid = (int) items.stream().filter(item -> item.status() == Status.INVALID).count();
         if (bundle.rows(DefinitionTable.BASE_FIELD).isEmpty()
@@ -461,6 +462,61 @@ public class DefinitionImportService {
             case PRODUCT_FIELD -> "PRODUCT_FIELD/" + row.row().get("product_id");
             default -> null;
         };
+    }
+
+    /**
+     * Refuses imports that would leave a loop between dictionaries.
+     *
+     * <p>The file wins over the stored rows, so the planned graph is the stored one with every
+     * {@code META_ITEM} row of the file replacing or adding its own reference. Rows whose reference
+     * takes part in a loop are marked invalid, which keeps an imported bundle from storing a state the
+     * meta editor itself refuses.
+     */
+    private void validateMetaReferenceCycles(List<Classified> rows, DefinitionBundle bundle,
+            Snapshot snapshot) {
+        Map<String, String> planned = new LinkedHashMap<>();
+        snapshot.items().forEach((key, item) -> planned.put(key, item.refSetId()));
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.META_ITEM)) {
+            planned.put(row.get("set_id") + "/" + row.get("id"), row.get("ref_set_id"));
+        }
+        Map<String, Set<String>> edges = new LinkedHashMap<>();
+        planned.forEach((key, ref) -> {
+            if (ref != null && !ref.isBlank()) {
+                int slash = key.indexOf('/');
+                edges.computeIfAbsent(key.substring(0, slash), code -> new LinkedHashSet<>()).add(ref);
+            }
+        });
+        for (int index = 0; index < rows.size(); index++) {
+            Classified row = rows.get(index);
+            if (row.item().status() == Status.INVALID || row.table() != DefinitionTable.META_ITEM) {
+                continue;
+            }
+            String from = row.row().get("set_id");
+            String to = row.row().get("ref_set_id");
+            if (to == null || to.isBlank() || from == null) {
+                continue;
+            }
+            if (reaches(edges, to, from)) {
+                rows.set(index, invalid(row, "引用集合不能形成循环引用（" + from + " → " + to + " 会绕回 "
+                        + from + "）"));
+            }
+        }
+    }
+
+    /** Tells whether {@code from} reaches {@code target} by following the reference edges. */
+    private static boolean reaches(Map<String, Set<String>> edges, String from, String target) {
+        List<String> pending = new ArrayList<>(edges.getOrDefault(from, Set.of()));
+        Set<String> visited = new LinkedHashSet<>();
+        while (!pending.isEmpty()) {
+            String next = pending.remove(pending.size() - 1);
+            if (next.equals(target)) {
+                return true;
+            }
+            if (visited.add(next)) {
+                pending.addAll(edges.getOrDefault(next, Set.of()));
+            }
+        }
+        return false;
     }
 
     private static boolean isValueTypeSet(String setId) {
@@ -680,6 +736,18 @@ public class DefinitionImportService {
         }
         if (refSet != null && refSet.equals(setCode)) {
             problems.add("取值不能引用自己所在的集合");
+        }
+        // only a custom dictionary can be referenced; the application owns the system and built-in ones
+        MetaRepository.MetaSetRow refTarget = refSet == null ? null : snapshot.sets().get(refSet);
+        if (refTarget != null && ("SYSTEM".equals(refTarget.setType()) || refTarget.builtIn()
+                || RequiredMeta.isFixedSet(refTarget.id()))) {
+            problems.add("只能引用自定义集合：" + refTarget.name() + " 不是自定义集合");
+        }
+        // and the two dictionaries must hold the same kind of members
+        String ownType = setTypes.get(setCode);
+        String refType = setTypes.get(refSet);
+        if (refSet != null && ownType != null && refType != null && !ownType.equals(refType)) {
+            problems.add("引用集合必须是同类型集合：" + setCode + " 是 " + ownType + "，" + refSet + " 是 " + refType);
         }
         requireRule(row, setTypes.get(setCode), ruleOwners, problems);
         // a value type of the built-in set must not reuse a name of another value type

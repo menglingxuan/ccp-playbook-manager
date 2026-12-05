@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 class CaseCompareTest extends AbstractIntegrationTest {
 
     private static final String HEADER =
-            "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
+            "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
 
     private static final List<String> WIDE_FIELDS = List.of("testCaseId", "remarks", "tradeId", "tradeDate",
             "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction");
@@ -33,7 +33,7 @@ class CaseCompareTest extends AbstractIntegrationTest {
         assertThat(caseIds).hasSize(2);
 
         JsonNode result = compare(caseIds.get(0), caseIds.get(1));
-        // the test case id is derived from the business identity, not from the _TestCaseId column
+        // the test case id is derived from the business identity, not from the Case Id column
         assertThat(result.get("left").get("testCaseId").asString()).startsWith("TC-").hasSize(15);
         assertThat(result.get("right").get("testCaseId").asString()).startsWith("TC-").hasSize(15)
                 .isNotEqualTo(result.get("left").get("testCaseId").asString());
@@ -49,7 +49,7 @@ class CaseCompareTest extends AbstractIntegrationTest {
         JsonNode tradeId = fieldOf(result, "tradeId");
         assertThat(tradeId.get("leftValue").asString()).isEqualTo("CC-" + suffix + "-1");
         assertThat(tradeId.get("rightValue").asString()).isEqualTo("CC-" + suffix + "-2");
-        assertThat(fieldOf(result, "_Remarks").get("scope").asString()).isEqualTo("MANAGED");
+        assertThat(fieldOf(result, "Remark").get("scope").asString()).isEqualTo("MANAGED");
     }
 
     @Test

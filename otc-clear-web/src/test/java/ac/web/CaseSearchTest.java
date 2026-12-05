@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 class CaseSearchTest extends AbstractIntegrationTest {
 
     private static final String HEADER =
-            "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
+            "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
 
     private static final List<String> KEEP_FIELDS = List.of("testCaseId", "remarks", "tradeId", "tradeDate",
             "maturityDate", "notional", "notionalCurrency", "fixedRate", "direction");
@@ -125,6 +125,42 @@ class CaseSearchTest extends AbstractIntegrationTest {
                 + internalDataId.toLowerCase()).json();
         assertThat(list.get("items")).hasSize(1);
         assertThat(list.get("items").get(0).get("testCaseId").asString()).isEqualTo(internalDataId);
+    }
+
+    @Test
+    void theBatchCaseListSearchesTheKeyColumnAndTheCaseIdOnly() {
+        String product = productWithFields("MW", "IRS", KEEP_FIELDS);
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        // the managed column values carry letters that never appear in a hex case id, so a zero
+        // result cannot come from an accidental substring of the generated id
+        String batchId = importBatch(product, "search_key_" + suffix, """
+                ZZ-1,note-%s,SK-%s-1,2026-01-02,2031-01-02,1000,USD,0.03,BUY
+                ZZ-2,second,SK-%s-2,2026-01-03,2031-01-02,2000,USD,0.04,SELL
+                """.formatted(suffix, suffix, suffix));
+        JsonNode item = api.get("/api/batches/" + batchId + "/cases?size=10").json().get("items").get(0);
+        // the product declares the trade id as its key, so the list can search it
+        assertThat(item.get("keyValue").asString()).isEqualTo("SK-" + suffix + "-1");
+        String internalDataId = item.get("testCaseId").asString();
+
+        assertThat(batchCases(batchId, "SK-" + suffix + "-1").get("total").asInt()).isEqualTo(1);
+        assertThat(batchCases(batchId, internalDataId).get("total").asInt()).isEqualTo(1);
+        // a value of another column is no longer part of the case list search, the global one still
+        // looks at every stored value (both tokens only exist in this batch)
+        JsonNode byRemark = batchCases(batchId, "note-" + suffix);
+        assertThat(byRemark.get("total").asInt()).as("remark search: %s", byRemark).isZero();
+        JsonNode byManaged = batchCases(batchId, "ZZ-1");
+        assertThat(byManaged.get("total").asInt()).as("managed search: %s", byManaged).isZero();
+        assertThat(search("note-" + suffix).get("total").asInt()).isEqualTo(1);
+    }
+
+    private JsonNode batchCases(String batchId, String query) {
+        var response = api.get("/api/batches/" + batchId + "/cases?size=10&q="
+                + URLEncoder.encode(query, StandardCharsets.UTF_8));
+        assertThat(response.ok()).as(response.body()).isTrue();
+        JsonNode body = response.json();
+        // the counters of the panel describe the same window
+        assertThat(body.get("summary").get("total").asInt()).isEqualTo(body.get("total").asInt());
+        return body;
     }
 
     private JsonNode search(String query) {

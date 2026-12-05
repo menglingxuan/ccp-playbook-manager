@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
  */
 class ExportColumnsTest extends AbstractIntegrationTest {
 
-    private static final String HEADER = "_TestCaseId,_Remarks,Trade ID,Trade Date,Notional";
+    private static final String HEADER = "Case Id,Remark,Trade ID,Trade Date,Notional";
 
     private final List<String> createdExports = new ArrayList<>();
 
@@ -40,12 +40,12 @@ class ExportColumnsTest extends AbstractIntegrationTest {
         String batchId = probeBatch("cols_custom");
 
         JsonNode precheck = precheck(batchId, "CUSTOM", List.of("notional", "tradeId", "remarks"));
-        assertThat(headers(precheck.get("headers"))).containsExactly("Notional", "Trade ID", "_Remarks");
+        assertThat(headers(precheck.get("headers"))).containsExactly("Notional", "Trade ID", "Remark");
         assertThat(precheck.get("valid").asBoolean()).isTrue();
 
         String exportId = exportRecord(batchId, "CUSTOM", List.of("notional", "tradeId", "remarks"));
         JsonNode preview = api.get("/api/exports/" + exportId + "/preview").json();
-        assertThat(headers(preview.get("headers"))).containsExactly("Notional", "Trade ID", "_Remarks");
+        assertThat(headers(preview.get("headers"))).containsExactly("Notional", "Trade ID", "Remark");
         // the first data row keeps the value of every chosen column
         assertThat(preview.get("rows").get(0).get(0).asString()).isEqualTo("1000");
         assertThat(preview.get("rows").get(0).get(1).asString()).startsWith("TC-");
@@ -62,7 +62,7 @@ class ExportColumnsTest extends AbstractIntegrationTest {
 
         String managed = exportRecord(batchId, "MANAGED", List.of());
         assertThat(headers(api.get("/api/exports/" + managed + "/preview").json().get("headers")))
-                .containsExactly("_TestCaseId", "_Remarks");
+                .containsExactly("Case Id", "Remark");
 
         String business = exportRecord(batchId, "BUSINESS", List.of());
         assertThat(headers(api.get("/api/exports/" + business + "/preview").json().get("headers")))

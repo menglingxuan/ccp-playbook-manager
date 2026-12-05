@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
 class PreviewPaginationTest extends AbstractIntegrationTest {
 
     private static final String CSV_HEADER =
-            "_TestCaseId,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
+            "Case Id,Trade ID,Trade Date,Maturity Date,Notional,Notional Currency,Rate,Direction";
     private static final List<String> FIELDS = List.of("testCaseId", "tradeId", "tradeDate", "maturityDate",
             "notional", "notionalCurrency", "fixedRate", "direction");
     private static final int ROWS = 45;

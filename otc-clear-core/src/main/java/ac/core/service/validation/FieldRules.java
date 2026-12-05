@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
@@ -30,6 +32,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class FieldRules {
+
+    /** Characters of one rule reference inside an expression, matching {@code RuleExpression}. */
+    private static final Pattern RULE_CODE = Pattern.compile("[A-Za-z0-9_.-]+");
 
     private final ProductRepository products;
     private final MetaService metaService;
@@ -52,6 +57,11 @@ public class FieldRules {
         /** True when the coverage comes from the value type referencing a meta set. */
         public boolean implicit() {
             return expression == null && ruleSet != null;
+        }
+
+        /** True when the value type references a meta set, whether or not a rule is bound as well. */
+        public boolean typeChecked() {
+            return ruleSet != null;
         }
 
         /** Expression text shown by the panels. */
@@ -96,7 +106,8 @@ public class FieldRules {
         List<EnumMismatch> mismatches = new ArrayList<>();
         Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(schema.fields());
         for (Binding binding : plan.bindings()) {
-            if (!binding.implicit()) {
+            // a field may both reference a set and carry a rule expression; the type check stays
+            if (!binding.typeChecked()) {
                 continue;
             }
             FieldDef field = schema.byKey().get(binding.fieldKey());
@@ -158,8 +169,8 @@ public class FieldRules {
         List<String> unruled = new ArrayList<>();
         for (FieldDef field : schema.fields()) {
             String expression = expressions.get(field.key());
+            String ruleSet = ruleSets.get(field.key());
             if (expression == null) {
-                String ruleSet = ruleSets.get(field.key());
                 if (ruleSet != null) {
                     // the value type validates the value against that set, so the field is covered
                     bindings.add(new Binding(field.key(), field.header(), null, ruleSet));
@@ -175,7 +186,8 @@ public class FieldRules {
                     unruled.add(field.key());
                     continue;
                 }
-                bindings.add(new Binding(field.key(), field.header(), parsed, null));
+                // the set stays attached: a field may offer a set of allowed values and a rule at once
+                bindings.add(new Binding(field.key(), field.header(), parsed, ruleSet));
             } catch (RuleSyntaxException e) {
                 unruled.add(field.key());
             }
@@ -206,6 +218,36 @@ public class FieldRules {
             }
         }
         return true;
+    }
+
+    /**
+     * Rewrites the rule codes of an expression into their labels, because the screens and the import
+     * messages show it to a person: an expression stores generated ids, which mean nothing to a reader.
+     *
+     * @param expression stored expression text, may be {@code null} or a {@code SET:} marker
+     * @param rules      rules of the tenant, keyed by id
+     * @return the same expression with each known code replaced by the rule label
+     */
+    private static String readableExpression(String expression, Map<String, ValidationRule> rules) {
+        if (expression == null || expression.startsWith("SET:")) {
+            return expression;
+        }
+        return RULE_CODE.matcher(expression)
+                .replaceAll(match -> Matcher.quoteReplacement(label(match.group(), rules)));
+    }
+
+    /** Labels of the failed rules, in expression order; an unknown code keeps its id. */
+    private static List<String> labels(List<String> codes, Map<String, ValidationRule> rules) {
+        List<String> labels = new ArrayList<>(codes.size());
+        for (String code : codes) {
+            labels.add(label(code, rules));
+        }
+        return List.copyOf(labels);
+    }
+
+    private static String label(String code, Map<String, ValidationRule> rules) {
+        ValidationRule rule = rules.get(code);
+        return rule == null || rule.label() == null || rule.label().isBlank() ? code : rule.label();
     }
 
     /**
@@ -273,14 +315,16 @@ public class FieldRules {
             if (binding.implicit()) {
                 byKey.put(binding.fieldKey(), new Check(binding.fieldKey(), binding.header(),
                         managedField ? "MANAGED" : "TRADE", value, true,
-                        binding.expressionText(), true, List.of(), ValidationSeverity.WARN));
+                        readableExpression(binding.expressionText(), plan.rules()), true, List.of(),
+                        ValidationSeverity.WARN));
                 continue;
             }
             ValidationOutcome outcome =
                     ValidationOutcome.evaluate(binding.expression(), value, plan.rules(), options);
             byKey.put(binding.fieldKey(), new Check(binding.fieldKey(), binding.header(),
-                    managedField ? "MANAGED" : "TRADE", value, outcome.applied(), outcome.expression(),
-                    false, outcome.failedRules(), outcome.severity()));
+                    managedField ? "MANAGED" : "TRADE", value, outcome.applied(),
+                    readableExpression(outcome.expression(), plan.rules()), false,
+                    labels(outcome.failedRules(), plan.rules()), outcome.severity()));
         }
         for (String unruled : plan.unruled()) {
             FieldDef field = schema.byKey().get(unruled);

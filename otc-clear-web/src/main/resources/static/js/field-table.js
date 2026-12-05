@@ -69,7 +69,10 @@ export function createFieldTable(config) {
       return id || '—';
     }
     const refName = item.refSetId ? setName(item.refSetId) : '';
-    return refName ? `${item.label} · ${refName}` : item.label;
+    // a linked custom value type carries the set name as its own label, so printing the
+    // referenced set again would only repeat the same text
+    const repeats = refName.toLowerCase() === String(item.label || '').toLowerCase();
+    return refName && !repeats ? `${item.label} · ${refName}` : item.label;
   };
 
   // ------------------------------------------------------------ filter model
@@ -347,7 +350,7 @@ export function createFieldTable(config) {
             ui.escapeHtml(t('products.dup.badge'))}</span>`
           : '';
         const keyBadge = field.keyField
-          ? ` <span class="badge info key-badge" title="${ui.escapeHtml(t('products.key.badgeHint'))}">${
+          ? ` <span class="badge key-badge" title="${ui.escapeHtml(t('products.key.badgeHint'))}">${
             ui.escapeHtml(t('products.key.badge'))}</span>`
           : '';
         const baseOrderCell = showBaseOrder

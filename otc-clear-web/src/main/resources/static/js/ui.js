@@ -168,6 +168,35 @@ export function setLocale(code) {
 
 // ---------------------------------------------------------------------- icons
 
+/**
+ * Chinese names of the value types a field row can carry, shared by the batch console and the case
+ * drawer so a type is called the same thing everywhere.
+ */
+export const TYPE_LABELS = {
+  TEXT: '文本',
+  INTEGER: '整数',
+  DECIMAL: '数值',
+  DATE: '日期',
+  TIME: '时间',
+  DATETIME: '日期时间',
+  TIMESTAMP: '秒/毫秒数',
+  BOOLEAN: '布尔',
+  ENUM: '枚举',
+};
+
+/**
+ * Display name of a value type: the known ones get a Chinese name, anything else is shown as stored.
+ *
+ * @param {string} value value type code of a field, e.g. {@code TIMESTAMP}
+ * @returns {string} label for the UI
+ */
+export function typeLabel(value) {
+  if (!value) {
+    return '';
+  }
+  return TYPE_LABELS[value] || value;
+}
+
 const ICONS = {
   plus: 'M8 3v10M3 8h10',
   edit: 'M2.5 13.5l.9-3.2 7-7 2.3 2.3-7 7-3.2.9zM10.2 3.6l2.2 2.2',
@@ -213,6 +242,9 @@ const ICONS = {
   'shield-check': 'M8 2.3l4.5 1.7v3.4c0 2.9-1.9 5.1-4.5 6.2-2.6-1.1-4.5-3.3-4.5-6.2V4L8 2.3zM5.8 7.9l1.6 1.6 2.8-3.1',
   // key field: a bow with a toothed shaft, marks the column that identifies a row
   key: 'M5.5 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM8.1 8h5.6M10.9 8v2M13.3 8v2',
+  // transfer arrows of the custom column picker
+  'arrow-right': 'M3.2 8h9.2M8.8 4.4L12.4 8l-3.6 3.6',
+  'arrow-left': 'M12.8 8H3.6M7.2 4.4L3.6 8l3.6 3.6',
 };
 
 /** Returns an inline SVG icon that inherits the current text color. */
@@ -525,9 +557,10 @@ function trapFocus(backdrop, entry) {
  * @param title      dialog title
  * @param bodyHtml   dialog body
  * @param footerHtml optional footer
- * @param options    {@code wide} widens the dialog, {@code help} places a help button next to the close
- *                   button: either {@code {title, body}} or a function returning it, so a page can build
- *                   the document lazily
+ * @param options    {@code wide} widens the dialog, {@code compact} narrows it for a single short
+ *                   question, {@code help} places a help button next to the close button: either
+ *                   {@code {title, body}} or a function returning it, so a page can build the
+ *                   document lazily
  */
 export function openModal(title, bodyHtml, footerHtml = '', options = {}) {
   const host = byId('modalHost') || document.body;
@@ -538,7 +571,8 @@ export function openModal(title, bodyHtml, footerHtml = '', options = {}) {
                aria-label="${escapeHtml(t('common.help'))}">${icon('help')}</button>`
     : '';
   backdrop.innerHTML = `
-    <div class="modal${options.wide ? ' modal-wide' : ''}" role="dialog" aria-modal="true"
+    <div class="modal${options.wide ? ' modal-wide' : ''}${options.compact ? ' modal-compact' : ''}"
+         role="dialog" aria-modal="true"
          aria-labelledby="modalTitle${modalStack.length}">
       <div class="modal-head">
         <h3 id="modalTitle${modalStack.length}">${escapeHtml(title)}</h3>
@@ -740,12 +774,16 @@ export function bindLongText(container) {
  * floating text panel, the same one the long remark cells of the other tables use.
  *
  * @param {string} text cell value as the file holds it
+ * @param {string} hint optional tooltip (issue message, stray space warning) shown on the cell
+ * @param {string} className optional extra class on the clip cell, for example a font style
  * @returns {string} cell markup
  */
-export function clipCell(text) {
+export function clipCell(text, hint = '', className = '') {
   const raw = String(text ?? '');
   const single = raw.replace(/\s+/g, ' ').trim();
-  return `<span class="clip-cell" title="${escapeHtml(raw)}">`
+  // the full text travels in its own attribute so a tooltip can show something else
+  return `<span class="clip-cell${className ? ` ${className}` : ''}" title="${escapeHtml(hint || raw)}"`
+    + ` data-clip-full="${escapeHtml(raw)}">`
     + `<span class="clip-text">${escapeHtml(single)}</span>`
     + '<span class="clip-more">…</span></span>';
 }
@@ -766,7 +804,7 @@ export function bindClipCells(scope) {
     if (!text) {
       return;
     }
-    const raw = cell.getAttribute('title') || '';
+    const raw = cell.getAttribute('data-clip-full') ?? cell.getAttribute('title') ?? '';
     const multiline = /[\r\n]/.test(raw);
     const overflow = text.scrollWidth > text.clientWidth + 1;
     if (!multiline && !overflow) {

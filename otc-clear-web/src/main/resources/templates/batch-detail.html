@@ -11,7 +11,7 @@
       <div class="page-sub" id="batchSubtitle"></div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="backToListBtn" th:text="#{page.batchDetail.browse}">浏览模式</button>
+      <button class="tool-btn" id="backToListBtn" th:text="#{page.batchDetail.browse}">高级浏览</button>
       <button class="tool-btn" id="backBtn" th:text="#{page.batchDetail.backToTasks}">返回任务</button>
       <button class="tool-btn" id="cloneBtn" th:text="#{page.batchDetail.clone}">克隆</button>
       <button class="tool-btn" id="exportBtn" th:text="#{page.batchDetail.exportCsv}">导出 CSV</button>
@@ -23,17 +23,13 @@
     <input type="search" id="caseSearch"
            th:placeholder="#{page.batchDetail.search}"
            th:aria-label="#{page.batchDetail.searchShort}">
+    <button class="df-help" id="caseSearchHelp" type="button" th:text="#{common.searchSyntax}">语法</button>
     <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
       <input type="checkbox" id="onlyFormula"> <span th:text="#{page.cases.onlyFormula}">仅含公式</span>
     </label>
-    <select id="pageSize">
-      <option value="25" th:text="#{pager.pageSize(25)}">25 / 页</option>
-      <option value="50" selected th:text="#{pager.pageSize(50)}">50 / 页</option>
-      <option value="100" th:text="#{pager.pageSize(100)}">100 / 页</option>
-    </select>
     <div class="spacer"></div>
     <span class="muted" id="dupInfo" hidden></span>
-    <span class="muted" id="selectionInfo" th:text="#{page.cases.notSelected}">未选择</span>
+    <span class="muted" id="selectionInfo"></span>
     <button class="tool-btn" id="bulkFieldBtn" th:text="#{page.cases.bulkUpdate}">批量更新字段</button>
     <button class="tool-btn" id="validateBatchBtn" th:text="#{page.cases.bulkValidate}">批量校验</button>
     <button class="tool-btn" id="bulkDeleteBtn" disabled th:text="#{page.cases.bulkDelete}">批量删除</button>
@@ -63,8 +59,13 @@
         <tbody id="caseRows"></tbody>
       </table>
     </div>
-    <div class="panel-body">
+    <div class="panel-body pager-row">
       <div class="pagination" id="casePager"></div>
+      <select id="pageSize" class="pager-size">
+        <option value="25" th:text="#{pager.pageSize(25)}">25 / 页</option>
+        <option value="50" selected th:text="#{pager.pageSize(50)}">50 / 页</option>
+        <option value="100" th:text="#{pager.pageSize(100)}">100 / 页</option>
+      </select>
     </div>
   </section>
 </main>

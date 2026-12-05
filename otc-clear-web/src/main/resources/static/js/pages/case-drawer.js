@@ -1,6 +1,7 @@
 import { get, patch } from '../api.js';
 import * as ui from '../ui.js';
 import { parseScopedQuery, QUERY_HELP } from '../query.js';
+import { bindValueShapeHover, hideValuePopover, matchesValueFilter, valueModeOptionsHtml } from '../value-shape.js';
 
 const ADV_MODES = [
   ['KEEP', '不修改'],
@@ -73,11 +74,12 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         <input type="search" id="fieldSearch" placeholder="搜索字段名 / 值 / 公式…（支持标签语法）"
                title="支持 field:/value:/formula: 三级标签语法，点右侧「语法」查看" style="flex:1 1 180px">
         <button class="tool-btn small" id="fieldSearchHelp" title="筛选语法">语法</button>
+        <select id="fieldValueFilter" aria-label="按值筛选" title="按值的形态筛选字段，命中后把鼠标移到值上会弹出小浮层，画出命中形态的字符">
+          ${valueModeOptionsHtml()}
+        </select>
+        <select id="fieldTypeFilter" aria-label="按字段类型筛选" title="按字段值的类型筛选"></select>
         <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
           <input type="checkbox" id="onlyFormula"> 仅公式
-        </label>
-        <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
-          <input type="checkbox" id="onlyEmpty"> 仅空值
         </label>
       </div>
       <div class="drawer-body" id="drawerBody"></div>
@@ -90,19 +92,31 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   let editing = false;
   let advanced = false;
 
-  const close = () => backdrop.remove();
+  const close = () => {
+    hideValuePopover();
+    backdrop.remove();
+  };
   backdrop.querySelector('#drawerClose').addEventListener('click', close);
   backdrop.addEventListener('click', (event) => {
     if (event.target === backdrop) {
       close();
     }
   });
+  // the popover points at a cell, so scrolling the drawer has to take it away
+  backdrop.querySelector('#drawerBody').addEventListener('scroll', () => hideValuePopover());
 
   const filters = () => ({
     text: (backdrop.querySelector('#fieldSearch').value || '').trim(),
     onlyFormula: backdrop.querySelector('#onlyFormula').checked,
-    onlyEmpty: backdrop.querySelector('#onlyEmpty').checked,
+    value: backdrop.querySelector('#fieldValueFilter').value,
+    type: backdrop.querySelector('#fieldTypeFilter').value,
   });
+
+  // the type select lists the types a field row can carry, Chinese name first
+  backdrop.querySelector('#fieldTypeFilter').innerHTML = ['<option value="">全部类型</option>']
+    .concat(Object.keys(ui.TYPE_LABELS)
+      .map((code) => `<option value="${code}">${ui.escapeHtml(ui.typeLabel(code))}</option>`))
+    .join('');
 
   /** First level of the search syntax: the three things a field row carries. */
   const searchScopes = {
@@ -151,7 +165,10 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         if (current.onlyFormula && !row.formula) {
           return false;
         }
-        if (current.onlyEmpty && row.value !== '') {
+        if (current.type && String(row.type || '').toUpperCase() !== current.type) {
+          return false;
+        }
+        if (!matchesValueFilter(row.value, current.value)) {
           return false;
         }
         return matchesQuery(row);
@@ -168,6 +185,12 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       return `<div class="vertical-section"><h4>${ui.escapeHtml(section.title)}</h4>${rows}</div>`;
     });
     body.innerHTML = sections.join('') || '<div class="muted">没有匹配的字段。</div>';
+    // a shape filter makes every value cell open the popover that marks the target characters
+    bindValueShapeHover([...backdrop.querySelectorAll('.vrow .vval')], current.value, (cell) => {
+      const row = cell.closest('.vrow');
+      const key = row && row.querySelector('.vkey');
+      return key ? key.textContent : '';
+    });
   }
 
   function renderHeader() {
@@ -510,8 +533,8 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     }
   }, 180);
   backdrop.querySelector('#fieldSearch').addEventListener('input', filter);
-  ['onlyFormula', 'onlyEmpty'].forEach((id) => backdrop.querySelector(`#${id}`)
-    .addEventListener('change', () => { if (!editing) { renderRows(); } }));
+  ['onlyFormula', 'fieldValueFilter', 'fieldTypeFilter'].forEach((id) => backdrop
+    .querySelector(`#${id}`).addEventListener('change', () => { if (!editing) { renderRows(); } }));
 
   await load();
   return { close };

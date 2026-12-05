@@ -12,7 +12,7 @@
 | 文件 | 产品 | 结构 | 用途 |
 | --- | --- | --- | --- |
 | `irs_workbook.xlsx` | IRS / OIS | 5 个 sheet | 多 sheet 解析、表头行偏移、公式列、宽表、含 `Report Timestamp` 的完整定义 |
-| `irs_cases.csv` | IRS | 28 列 × 3 行 | 含 `_TestCaseId` / `_Remarks` 管理列与必填业务列 `Report Timestamp`，覆盖 IRS 全部 25 个业务列，另加一个未映射列 `Extra Ref` |
+| `irs_cases.csv` | IRS | 28 列 × 3 行 | 含 `Case Id` / `Remark` 管理列与必填业务列 `Report Timestamp`，覆盖 IRS 全部 25 个业务列，另加一个未映射列 `Extra Ref` |
 | `ois_cases.csv` | OIS | 20 列 × 2 行 | 无管理列，覆盖 OIS 全部 20 个业务列 |
 | `ccsirs_wide.csv` | CCSIRS | 70 列 × 100 行 | 宽表 CSV，左侧 4 个管理列 + 66 个交易列（覆盖 CCSIRS 全字段） |
 | `all_positive.xlsx` | 通用（按列名建产品） | 4 个 sheet | 七种类型多格式覆盖 + 四种空值形态（散布与成块）+ 19 种公式 + 超长/多行文本 + 五套不同的主键列名；文件名是历史遗留，内容已不再是纯 positive |
@@ -152,7 +152,7 @@
 ### IRS.Standard 列结构（28 列）
 
 ```
-列 1-2    管理列      _TestCaseId、_Remarks
+列 1-2    管理列      Case Id、Remark
 列 3      业务列      Report Timestamp（必填；公式 =NOW()，Excel 时间格式）
 列 4-27   业务列      IRS 全部 24 个交易字段（schema 顺序；固定/浮动利率两列同名 "Rate"）
 列 28     未映射列    Extra Ref
@@ -169,7 +169,7 @@
 ### IRS_Wide 列结构（70 列）
 
 ```
-列 1-4    管理列      _TestCaseId、_Remarks、Scenario Group、Priority
+列 1-4    管理列      Case Id、Remark、Scenario Group、Priority
 列 5-28   交易列      IRS 全部 24 个字段（schema 顺序；固定/浮动利率两列同名 "Rate"）
 列 29-70  管理列      Booking System … Audit Trail Ref（42 个业务列）
 ```
@@ -183,7 +183,7 @@
 ### ccsirs_wide.csv 列结构（70 列）
 
 ```
-列 1-4    管理列      _TestCaseId、_Remarks、Scenario Group、Priority
+列 1-4    管理列      Case Id、Remark、Scenario Group、Priority
 列 5-70   交易列      CCSIRS 全部 66 个字段（schema 顺序；前 50 列为必填列）
 ```
 

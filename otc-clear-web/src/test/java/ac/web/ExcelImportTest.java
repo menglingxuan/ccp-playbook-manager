@@ -80,7 +80,7 @@ class ExcelImportTest extends AbstractIntegrationTest {
             sheet.createRow(1).createCell(0).setCellValue("Generated for automated tests");
 
             Row header = sheet.createRow(2);
-            String[] headers = {"_TestCaseId", "_Remarks", "Trade ID", "Trade Date", "Maturity Date",
+            String[] headers = {"Case Id", "Remark", "Trade ID", "Trade Date", "Maturity Date",
                     "Notional", "Notional Currency", "Rate", "Direction", "Portfolio"};
             for (int index = 0; index < headers.length; index++) {
                 header.createCell(index).setCellValue(headers[index]);

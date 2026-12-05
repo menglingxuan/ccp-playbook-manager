@@ -75,7 +75,7 @@ public class ContextController {
                 new ContextView.UiPreferences(settings.issueInlineLimit(tenantId),
                         properties.getUi().getIssuePreviewRows()),
                 exportDefaults,
-                products.all(tenantId).stream().map(ProductView::of).toList(),
+                products.allWithBase(tenantId).stream().map(ProductView::of).toList(),
                 loadedArchives.current(tenantId).orElse(null));
     }
 

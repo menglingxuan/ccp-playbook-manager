@@ -3,6 +3,11 @@ import * as ui from '../ui.js';
 import * as batchCard from '../batch-card.js';
 import { parseQuery, QUERY_HELP } from '../query.js';
 import { openCaseDrawer } from './case-drawer.js';
+import { openCaseQueryHelp } from '../case-query-help.js';
+import { openBatchQueryHelp } from '../batch-query-help.js';
+import {
+  bindValueShapeHover, hideValuePopover, matchesValueFilter, valueModeLabel, valueModeOptionsHtml,
+} from '../value-shape.js';
 import { openValidationPanel } from '../validation-panel.js';
 
 /*
@@ -11,10 +16,15 @@ import { openValidationPanel } from '../validation-panel.js';
  */
 
 const STORE_KEY = 'otc.console.v1';
+
+/** Type names live in the shared UI module so the drawer and this page agree. */
+const typeLabel = ui.typeLabel;
 const CASE_PAGE_SIZE = 30;
 const DEFAULT_SORT = 'created_desc';
 
 const state = {
+  /** Runtime context from the shell: products with the base product they derive from. */
+  ctx: null,
   panel: {
     open: false,
     favoritesOpen: false,
@@ -24,7 +34,15 @@ const state = {
     q: '',
     product: '',
     kind: '',
-    tag: '',
+    /** Selected tag filter values, matched with the mode below. */
+    tags: [],
+    /** {@code ANY} keeps a batch carrying one of the tags, {@code ALL} only those carrying all. */
+    tagMode: 'ANY',
+    /** Whether the tag dropdown is open; kept so a reload does not close it. */
+    tagOpen: false,
+    /** Whether the search row and the filter block below it are expanded. */
+    searchOpen: false,
+    filterOpen: false,
     favorite: false,
     from: '',
     to: '',
@@ -52,22 +70,10 @@ const state = {
   detail: {
     caseId: null,
     vertical: null,
-    col: { header: '', value: '', formulaText: '', type: '', formula: false },
+    col: { header: '', value: '', formulaText: '', type: '', shape: '', formula: false },
     valueTypes: null,
-    locked: false,
     sort: { key: null, dir: 0 },
   },
-};
-
-const TYPE_LABEL = {
-  TEXT: '文本',
-  DATE: '日期',
-  TIME: '时间',
-  DATETIME: '日期时间',
-  DECIMAL: '数值',
-  INTEGER: '整数',
-  BOOLEAN: '布尔',
-  ENUM: '枚举',
 };
 
 const KIND_LABEL = batchCard.KIND_LABEL;
@@ -75,13 +81,8 @@ const KIND_LABEL = batchCard.KIND_LABEL;
 const SORT_LABEL = {
   created_desc: '创建时间 ↓',
   created_asc: '创建时间 ↑',
-  name_asc: '文件名 ↑',
-  name_desc: '文件名 ↓',
   rows_desc: '行数 ↓',
   rows_asc: '行数 ↑',
-  invalid_desc: '无效行 ↓',
-  product_asc: '产品 ↑',
-  product_desc: '产品 ↓',
 };
 
 const KEY_HELP = [
@@ -92,7 +93,6 @@ const KEY_HELP = [
   ['J / K', '下一条 / 上一条用例'],
   ['D', '当前用例详情'],
   ['Enter', '进入批次详情页'],
-  ['L', '锁定字段筛选'],
   ['Esc', '关闭面板 / 清空筛选'],
 ];
 
@@ -115,8 +115,15 @@ const debounce = (fn, delay = 280) => ui.debounce(fn, delay);
 function loadPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
-    if (saved.sort) {
+    // an older preference may name a sort the panel no longer offers
+    if (saved.sort && SORT_LABEL[saved.sort]) {
       state.panel.sort = saved.sort;
+    }
+    if (typeof saved.searchOpen === 'boolean') {
+      state.panel.searchOpen = saved.searchOpen;
+    }
+    if (typeof saved.filterOpen === 'boolean') {
+      state.panel.filterOpen = saved.filterOpen;
     }
     if (saved.size) {
       state.panel.size = saved.size;
@@ -130,7 +137,6 @@ function loadPrefs() {
     if (saved.panelWidth) {
       state.panel.width = Math.max(300, Math.min(680, Number(saved.panelWidth) || 380));
     }
-    state.detail.locked = saved.locked === true;
   } catch (ignored) {
     // a broken preference must never block the page
   }
@@ -141,10 +147,11 @@ function savePrefs() {
     localStorage.setItem(STORE_KEY, JSON.stringify({
       sort: state.panel.sort,
       size: state.panel.size,
+      searchOpen: state.panel.searchOpen,
+      filterOpen: state.panel.filterOpen,
       batchId: state.cases.batchId,
       side: state.panel.side,
       panelWidth: state.panel.width,
-      locked: state.detail.locked,
     }));
   } catch (ignored) {
     // storage may be full or disabled
@@ -159,7 +166,8 @@ function batchQuery(extra = {}) {
     q: p.q,
     product: p.product,
     kind: p.kind,
-    tag: p.tag,
+    tags: p.tags.join(','),
+    tagMode: p.tags.length ? p.tagMode : '',
     favorite: p.favorite ? 'true' : '',
     from: p.from,
     to: p.to,
@@ -453,8 +461,11 @@ function activeFilterChips() {
   if (p.kind) {
     chips.push({ key: 'kind', label: `来源：${KIND_LABEL[p.kind] || p.kind}` });
   }
-  if (p.tag) {
-    chips.push({ key: 'tag', label: `标签：${p.tag}` });
+  if (p.tags.length) {
+    chips.push({
+      key: 'tags',
+      label: `标签：${p.tags.join('、')}（${p.tagMode === 'ALL' ? '且' : '或'}）`,
+    });
   }
   if (p.favorite) {
     chips.push({ key: 'favorite', label: '仅收藏' });
@@ -470,6 +481,97 @@ function activeFilterChips() {
 
 function optionHtml(value, label, current) {
   return `<option value="${escapeHtml(value)}"${value === current ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+}
+
+/** Summary shown on the tag filter button: the selection, or that nothing is filtered. */
+function tagFilterLabel(p) {
+  if (!p.tags.length) {
+    return '全部标签';
+  }
+  const mode = p.tagMode === 'ALL' ? '且' : '或';
+  if (p.tags.length === 1) {
+    return `标签：${p.tags[0]}`;
+  }
+  return `标签：${p.tags[0]} +${p.tags.length - 1}（${mode}）`;
+}
+
+/**
+ * Items of the tag dropdown: the AND / OR switch on top, then one checkbox per tag facet.
+ *
+ * <p>A selected tag that the facets no longer offer still gets an item, so a filter can never show
+ * a value the user cannot see or clear.
+ *
+ * @param {Array<{value: string, count: number}>} facets tag facet of the console
+ * @param {object} p panel state, for the current selection
+ * @returns {string} switch and checkbox list markup
+ */
+function tagFilterMenu(facets, p) {
+  const chosen = new Set(p.tags);
+  const items = facets.slice();
+  chosen.forEach((tag) => {
+    if (!items.some((item) => item.value === tag)) {
+      items.push({ value: tag, count: null });
+    }
+  });
+  // the mode is always visible so the control can be found before a second tag is picked
+  const mode = `<div class="bp-taghead">
+      <span class="bp-taghead-label">多标签</span>
+      <div class="bp-tagmode" role="group" aria-label="标签匹配方式">
+        <button type="button" data-tagmode="ANY" class="${p.tagMode === 'ANY' ? 'on' : ''}"
+                title="命中任一标签">或</button>
+        <button type="button" data-tagmode="ALL" class="${p.tagMode === 'ALL' ? 'on' : ''}"
+                title="命中全部标签">且</button>
+      </div>
+    </div>`;
+  if (!items.length) {
+    return `${mode}<div class="bp-tagempty muted">没有可用的标签</div>`;
+  }
+  return mode + items.map((item) => `
+    <label class="bp-tagitem">
+      <input type="checkbox" data-tag="${escapeHtml(item.value)}"${chosen.has(item.value) ? ' checked' : ''}>
+      <span>${escapeHtml(item.value)}</span>
+      ${item.count === null ? '' : `<span class="muted">(${item.count})</span>`}
+    </label>`).join('')
+    + (chosen.size ? '<button type="button" class="bp-tagclear" id="bpTagClear">清除标签筛选</button>' : '');
+}
+
+/**
+ * Options of the product filter, grouped by the base product each product derives from.
+ *
+ * <p>The facets only carry product names, so the base product of a name comes from the runtime
+ * context (the same data the import wizard groups its product dropdown with). A product without a
+ * known base product stays a plain option at the end, so no batch becomes unreachable.
+ *
+ * @param {Array<{value: string, count: number}>} facets product facet of the console
+ * @param {string} current selected product name
+ * @returns {string} option and optgroup markup
+ */
+function productFilterOptions(facets, current) {
+  const baseOf = new Map(((state.ctx && state.ctx.products) || [])
+    .map((product) => [product.name, product.baseProductName || '']));
+  const groups = new Map();
+  (facets || []).forEach((item) => {
+    const base = baseOf.get(item.value) || '';
+    if (!groups.has(base)) {
+      groups.set(base, []);
+    }
+    groups.get(base).push(item);
+  });
+  const compare = (left, right) => left.localeCompare(right, ui.locale());
+  const order = [...groups.keys()].sort((left, right) => {
+    // named groups first, alphabetical; a product without a base product stays a plain option
+    if (!left || !right) {
+      return (left ? 0 : 1) - (right ? 0 : 1);
+    }
+    return compare(left, right);
+  });
+  return ['<option value="">全部产品</option>'].concat(order.map((base) => {
+    const options = groups.get(base).slice()
+      .sort((left, right) => compare(left.value, right.value))
+      .map((item) => optionHtml(item.value, `${item.value} (${item.count})`, current))
+      .join('');
+    return base ? `<optgroup label="${escapeHtml(base)}">${options}</optgroup>` : options;
+  })).join('');
 }
 
 /**
@@ -544,16 +646,149 @@ function bindChange(id, apply) {
   });
 }
 
+/**
+ * Makes one row of the panel collapsible: clicking the header (or pressing {@code Enter} /
+ * {@code Space} on it) flips the body and the choice is remembered.
+ *
+ * @param {string} foldId id of the wrapper the {@code closed} class goes on
+ * @param {string} toggleId id of the caret element, kept as the open/closed indicator
+ * @param {string} key panel state field holding the open flag
+ * @param {string} label row label used by the tooltip
+ */
+function bindFold(foldId, toggleId, key, label) {
+  const fold = ui.byId(foldId);
+  const toggle = ui.byId(toggleId);
+  const head = fold?.querySelector('.bp-fold-head');
+  if (!fold || !toggle || !head) {
+    return;
+  }
+  const flip = () => {
+    const open = fold.classList.toggle('closed') === false;
+    state.panel[key] = open;
+    toggle.textContent = open ? '▾' : '▸';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    head.title = `${open ? '收起' : '展开'}${label}`;
+    savePrefs();
+  };
+  head.addEventListener('click', (event) => {
+    event.stopPropagation();
+    flip();
+  });
+  head.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      // the page has global Enter / shortcut handlers, so the header keeps the key to itself
+      event.preventDefault();
+      event.stopPropagation();
+      flip();
+    }
+  });
+}
+
+/**
+ * Wires the tag dropdown: the button opens it, the checkboxes add or remove one tag, and a click
+ * anywhere outside closes it without touching the selection.
+ *
+ * <p>The panel is rebuilt on every reload, so the open state lives in the panel state and is
+ * restored by {@link renderPanel}; closing here only hides the menu.
+ */
+function bindTagFilter(panel) {
+  const p = state.panel;
+  const button = panel.querySelector('#bpTagBtn');
+  const menu = panel.querySelector('#bpTagMenu');
+  if (!button || !menu) {
+    return;
+  }
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    p.tagOpen = !p.tagOpen;
+    menu.hidden = !p.tagOpen;
+    button.setAttribute('aria-expanded', p.tagOpen ? 'true' : 'false');
+  });
+  menu.addEventListener('click', (event) => event.stopPropagation());
+  menu.querySelectorAll('button[data-tagmode]').forEach((switchButton) => {
+    switchButton.addEventListener('click', () => {
+      p.tagMode = switchButton.dataset.tagmode;
+      p.tagOpen = true;
+      reloadList();
+    });
+  });
+  menu.querySelectorAll('input[data-tag]').forEach((checkbox) => {
+    checkbox.addEventListener('change', () => {
+      const tag = checkbox.dataset.tag;
+      p.tags = checkbox.checked
+        ? [...p.tags.filter((item) => item !== tag), tag]
+        : p.tags.filter((item) => item !== tag);
+      p.tagOpen = true;
+      reloadList();
+    });
+  });
+  const clear = menu.querySelector('#bpTagClear');
+  if (clear) {
+    clear.addEventListener('click', () => {
+      p.tags = [];
+      p.tagOpen = true;
+      reloadList();
+    });
+  }
+}
+
+/**
+ * Closes the tag dropdown when the click lands outside it. Registered once, because the panel is
+ * rebuilt on every reload and a per render listener would pile up on the same element.
+ *
+ * @param {Event} event document click
+ */
+function closeTagFilterOnOutsideClick(event) {
+  const p = state.panel;
+  if (!p.tagOpen) {
+    return;
+  }
+  const target = event.target;
+  if (target instanceof Element && target.closest('#bpTagFilter')) {
+    return;
+  }
+  p.tagOpen = false;
+  const menu = ui.byId('bpTagMenu');
+  const button = ui.byId('bpTagBtn');
+  if (menu) {
+    menu.hidden = true;
+  }
+  if (button) {
+    button.setAttribute('aria-expanded', 'false');
+  }
+}
+
 function clearFilter(key) {
   const p = state.panel;
   if (key === 'range') {
     p.from = '';
     p.to = '';
+  } else if (key === 'tags') {
+    p.tags = [];
+    p.tagOpen = false;
   } else if (key === 'favorite' || key === 'includeDeleted') {
     p[key] = false;
   } else {
     p[key] = '';
   }
+  reloadList();
+}
+
+/**
+ * Drops every console filter at once: the chips of the panel are the only place that offers a
+ * combined reset, so a user does not have to clear five controls one by one.
+ */
+function clearPanelFilters() {
+  const p = state.panel;
+  p.q = '';
+  p.product = '';
+  p.kind = '';
+  p.tags = [];
+  p.tagOpen = false;
+  p.favorite = false;
+  p.includeDeleted = false;
+  p.from = '';
+  p.to = '';
   reloadList();
 }
 
@@ -576,12 +811,8 @@ function renderPanel() {
     return;
   }
   const facets = p.facets;
-  const productOptions = ['<option value="">全部产品</option>']
-    .concat((facets?.products || []).map((item) => optionHtml(item.value, `${item.value} (${item.count})`, p.product)))
-    .join('');
-  const tagOptions = ['<option value="">全部标签</option>']
-    .concat((facets?.tags || []).map((item) => optionHtml(item.value, `${item.value} (${item.count})`, p.tag)))
-    .join('');
+  const productOptions = productFilterOptions(facets?.products || [], p.product);
+  const tagMenu = tagFilterMenu(facets?.tags || [], p);
   const kindOptions = ['<option value="">全部来源</option>']
     .concat(['IMPORT', 'CLONE'].map((code) => optionHtml(code, KIND_LABEL[code], p.kind)))
     .join('');
@@ -589,6 +820,7 @@ function renderPanel() {
     .map(([value, label]) => `<option value="${value}"${p.sort === value ? ' selected' : ''}>${escapeHtml(label)}</option>`)
     .join('');
   const rows = p.items.map(batchItemHtml).join('');
+  const chips = activeFilterChips();
   panel.innerHTML = `
     <div class="bp-head">
       <span class="bp-title">批次管理</span>
@@ -600,33 +832,60 @@ function renderPanel() {
       </span>
     </div>
     <div class="bp-resize" id="bpResize" title="拖动调整宽度"></div>
-    <div class="bp-controls">
-      <input type="search" id="bpSearch" placeholder="搜索批次名称 / 文件名 / Sheet / 批次描述 / 标签 / 产品…"
-             value="${escapeHtml(p.q)}">
-      <div class="bp-row">
-        <select id="bpProduct" aria-label="产品">${productOptions}</select>
-        <select id="bpKind" aria-label="来源">${kindOptions}</select>
+    <div class="bp-controls bp-folds">
+      <div class="bp-fold${p.searchOpen ? '' : ' closed'}" id="bpSearchFold">
+        <div class="bp-fold-head" role="button" tabindex="0"
+             aria-expanded="${p.searchOpen ? 'true' : 'false'}"
+             title="${p.searchOpen ? '收起搜索' : '展开搜索'}">
+          <span class="bp-fold-label">搜索</span>
+          <span class="bp-fold-toggle" id="bpSearchToggle" aria-hidden="true">${p.searchOpen ? '▾' : '▸'}</span>
+        </div>
+        <div class="bp-fold-body bp-search">
+          <input type="search" id="bpSearch" placeholder="搜索批次名称 / 文件名 / Sheet / 批次描述…"
+                 title="支持 name: file: sheet: desc: 等限定词，点「语法」查看" value="${escapeHtml(p.q)}">
+          <button type="button" class="df-help" id="bpSearchHelp" title="搜索语法说明">语法</button>
+        </div>
       </div>
-      <div class="bp-row">
-        <select id="bpTag" aria-label="标签">${tagOptions}</select>
-        <select id="bpSort" aria-label="排序">${sortOptions}</select>
-      </div>
-      <div class="bp-row">
-        <label class="bp-date">创建日期
-          <input type="date" id="bpFrom" value="${escapeHtml(p.from)}" aria-label="创建日期起">
-          <span class="muted">–</span>
-          <input type="date" id="bpTo" value="${escapeHtml(p.to)}" aria-label="创建日期止">
-        </label>
-      </div>
-      <div class="bp-toggles">
-        <button class="bp-toggle${p.favorite ? ' on' : ''}" id="bpFavorite"
-                title="只看收藏">★ 收藏 (${facets?.favorite ?? 0})</button>
-        <button class="bp-toggle${p.includeDeleted ? ' on' : ''}" id="bpDeleted"
-                title="包含软删除的批次">已删除</button>
+      <div class="bp-fold${p.filterOpen ? '' : ' closed'}" id="bpFilterFold">
+        <div class="bp-fold-head" role="button" tabindex="0"
+             aria-expanded="${p.filterOpen ? 'true' : 'false'}"
+             title="${p.filterOpen ? '收起筛选' : '展开筛选'}">
+          <span class="bp-fold-label">筛选</span>
+          <span class="bp-fold-toggle" id="bpFilterToggle" aria-hidden="true">${p.filterOpen ? '▾' : '▸'}</span>
+        </div>
+        <div class="bp-fold-body bp-filter-body">
+          <div class="bp-row">
+            <select id="bpProduct" aria-label="产品">${productOptions}</select>
+            <select id="bpKind" aria-label="来源">${kindOptions}</select>
+          </div>
+          <div class="bp-row">
+            <div class="bp-tagfilter" id="bpTagFilter">
+              <button type="button" class="bp-tagbtn" id="bpTagBtn" aria-haspopup="true"
+                      aria-expanded="${p.tagOpen ? 'true' : 'false'}"
+                      title="标签筛选（可多选，可切换「或 / 且」）">${escapeHtml(tagFilterLabel(p))}</button>
+              <div class="bp-tagmenu" id="bpTagMenu"${p.tagOpen ? '' : ' hidden'}>${tagMenu}</div>
+            </div>
+            <select id="bpSort" class="bp-sort" aria-label="排序">${sortOptions}</select>
+          </div>
+          <div class="bp-row">
+            <label class="bp-date">创建日期
+              <input type="date" id="bpFrom" value="${escapeHtml(p.from)}" aria-label="创建日期起">
+              <span class="muted">–</span>
+              <input type="date" id="bpTo" value="${escapeHtml(p.to)}" aria-label="创建日期止">
+            </label>
+          </div>
+          <div class="bp-toggles">
+            <button class="bp-toggle${p.favorite ? ' on' : ''}" id="bpFavorite"
+                    title="只看收藏">★ 收藏 (${facets?.favorite ?? 0})</button>
+            <button class="bp-toggle${p.includeDeleted ? ' on' : ''}" id="bpDeleted"
+                    title="包含软删除的批次">已删除</button>
+          </div>
+        </div>
       </div>
     </div>
-    <div class="bp-chips">${activeFilterChips().map((chip) => `
+    <div class="bp-chips">${chips.map((chip) => `
       <span class="bp-chip" data-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('')}
+      ${chips.length > 1 ? '<button type="button" class="filter-clear-all" id="bpClearAll">清除全部</button>' : ''}
     </div>
     <div class="bp-list" id="bpList">${rows || '<div class="bp-empty">没有匹配的批次</div>'}</div>
     <div class="bp-foot">
@@ -637,12 +896,15 @@ function renderPanel() {
   ui.byId('bpFlip').addEventListener('click', () => flipSide());
   bindPanelResize(panel);
   bindInput('bpSearch', (value) => { p.q = value; });
+  ui.byId('bpSearchHelp').addEventListener('click', openBatchQueryHelp);
+  bindFold('bpSearchFold', 'bpSearchToggle', 'searchOpen', '搜索');
+  bindFold('bpFilterFold', 'bpFilterToggle', 'filterOpen', '筛选');
   bindChange('bpProduct', (value) => { p.product = value; });
   bindChange('bpKind', (value) => { p.kind = value; });
-  bindChange('bpTag', (value) => { p.tag = value; });
   bindChange('bpSort', (value) => { p.sort = value; savePrefs(); });
   bindChange('bpFrom', (value) => { p.from = value; });
   bindChange('bpTo', (value) => { p.to = value; });
+  bindTagFilter(panel);
   ui.byId('bpFavorite').addEventListener('click', () => {
     p.favorite = !p.favorite;
     reloadList();
@@ -654,6 +916,10 @@ function renderPanel() {
   panel.querySelectorAll('[data-clear]').forEach((chip) => {
     chip.addEventListener('click', () => clearFilter(chip.dataset.clear));
   });
+  const clearAll = ui.byId('bpClearAll');
+  if (clearAll) {
+    clearAll.addEventListener('click', clearPanelFilters);
+  }
   bindBatchRows(panel);
   ui.renderPager('bpPager', p.page, p.totalPages, p.total, (page) => {
     p.page = page;
@@ -999,11 +1265,15 @@ function renderSidebar() {
   }
   const rows = cases.items.map((item) => {
     const active = item.id === state.detail.caseId;
+    // a product without a key field shows the case id alone, no empty key line
+    const keyLine = item.keyValue
+      ? `<span class="cs-key mono" title="${escapeHtml(item.keyValue)}">${escapeHtml(item.keyValue)}</span>`
+      : '';
     return `
       <button class="cs-item${active ? ' active' : ''}" data-case="${escapeHtml(item.id)}">
         <span class="cs-id">${escapeHtml(item.testCaseId || ui.shortId(item.id))}</span>
         ${item.formulaCount ? '<span class="cs-formula" title="含公式">ƒ</span>' : ''}
-        <span class="cs-key mono" title="${escapeHtml(item.keyValue || '')}">${escapeHtml(item.keyValue || '—')}</span>
+        ${keyLine}
         <span class="cs-row">#${item.rowNo}</span>
       </button>`;
   });
@@ -1050,6 +1320,7 @@ function bindSidebar() {
     state.cases.q = event.target.value;
     loadCases(true);
   }, 300));
+  ui.byId('caseSearchHelp').addEventListener('click', openCaseQueryHelp);
   ui.byId('caseSort').addEventListener('change', (event) => {
     state.cases.sort = event.target.value;
     loadCases(true);
@@ -1174,6 +1445,9 @@ function visibleRows() {
     if (filters.type && row.type !== filters.type) {
       return false;
     }
+    if (filters.shape && !matchesValueFilter(row.value, filters.shape)) {
+      return false;
+    }
     if (filters.formula && !row.formula) {
       return false;
     }
@@ -1240,6 +1514,9 @@ function detailFilterChips() {
   if (filters.type) {
     chips.push({ key: 'type', label: `类型：${typeLabel(filters.type)}` });
   }
+  if (filters.shape) {
+    chips.push({ key: 'shape', label: `值形态：${valueModeLabel(filters.shape)}` });
+  }
   if (filters.formula) {
     chips.push({ key: 'formula', label: '仅公式' });
   }
@@ -1254,7 +1531,7 @@ function detailFilterChips() {
 
 /** Clears every detail filter and rebuilds the filter bar so the inputs match the state. */
 function resetDetailFilters() {
-  state.detail.col = { header: '', value: '', formulaText: '', type: '', formula: false };
+  state.detail.col = { header: '', value: '', formulaText: '', type: '', shape: '', formula: false };
   const filters = ui.byId('detailFilters');
   if (filters) {
     filters.dataset.caseId = '';
@@ -1262,28 +1539,18 @@ function resetDetailFilters() {
   renderDetail();
 }
 
-function toggleLock() {
-  state.detail.locked = !state.detail.locked;
-  savePrefs();
-  ui.toast(state.detail.locked ? '筛选已锁定：切换用例/批次时保留' : '筛选已解锁', 'ok');
-  const lock = ui.byId('dfLock');
-  if (lock) {
-    lock.classList.toggle('on', state.detail.locked);
-    lock.textContent = `${state.detail.locked ? '🔒' : '🔓'} 锁定`;
+/**
+ * Drops every chip of the filter bar at once: the four field filters and the sort.
+ *
+ * <p>Filters stay on when the case or batch changes, so the chips are the only place that needs a
+ * combined reset; the per chip ✕ clears one at a time.
+ */
+function clearDetailChips() {
+  resetDetailFilters();
+  if (state.detail.sort.key) {
+    state.detail.sort = { key: null, dir: 0 };
+    renderDetail();
   }
-  const filters = ui.byId('detailFilters');
-  if (filters) {
-    renderFilterStatus(filters);
-  }
-  renderDetail();
-}
-
-/** Label of a value type: the well known ones are shown in Chinese, others keep their own label. */
-function typeLabel(value) {
-  if (!value) {
-    return '';
-  }
-  return TYPE_LABEL[value] || value;
 }
 
 /** Value types offered by the type filter: the union of $FIELD_VALUE_TYPE and _FIELD_VALUE_TYPE. */
@@ -1292,7 +1559,7 @@ function valueTypeOptions() {
   if (loaded && loaded.length) {
     return loaded;
   }
-  return Object.keys(TYPE_LABEL).map((code) => ({ value: code, label: typeLabel(code) }));
+  return Object.keys(ui.TYPE_LABELS).map((code) => ({ value: code, label: typeLabel(code) }));
 }
 
 /** Loads the value type union once; the filter falls back to the known codes until it arrives. */
@@ -1363,8 +1630,8 @@ function renderDetailHead(head, row, batch, index) {
         <button class="tool-btn small" id="detailNext" title="下一条（J）"
                 ${index >= state.cases.items.length - 1 && state.cases.items.length >= state.cases.total ? ' disabled' : ''}>→</button>
       </span>
-      ${batch ? `${ui.iconLink('open-record', `/batches/${encodeURIComponent(batch.id)}`, '批次详情（Enter）')}
-      ${ui.iconButton('validate', '批量校验该批次的字段值', '', 'id="detailValidateBatch"')}` : ''}
+      ${batch ? ui.iconLink('open-record', `/batches/${encodeURIComponent(batch.id)}`, '批次详情（Enter）') : ''}
+      ${ui.iconButton('validate', '校验该用例的字段值', '', 'id="detailValidateCase"')}
       ${ui.iconButton('eye', '用例详情（D）', '', 'id="detailOpenCase"')}
     </div>`;
   const nameBtn = ui.byId('detailBatchName');
@@ -1384,12 +1651,16 @@ function renderDetailHead(head, row, batch, index) {
   if (next) {
     next.addEventListener('click', () => moveCase(1));
   }
-  const validateBtn = ui.byId('detailValidateBatch');
+  const validateBtn = ui.byId('detailValidateCase');
   if (validateBtn) {
+    // the header validates the case on screen; the batch-wide run lives in the case sidebar
     validateBtn.addEventListener('click', () => {
-      openValidationPanel(`/api/batches/${encodeURIComponent(batch.id)}/validation`, {
-        title: '批次字段值校验',
-        subtitle: `批次 ${batch.name || batch.id} · 产品 ${batch.productName || '—'}`,
+      const caseId = row.id;
+      const subtitle = [`用例 ${row.testCaseId || caseId}`, row.rowNo ? `第 ${row.rowNo} 行` : '']
+        .filter(Boolean).join(' · ');
+      openValidationPanel(`/api/cases/${encodeURIComponent(caseId)}/validation`, {
+        title: '字段值校验',
+        subtitle,
       });
     });
   }
@@ -1417,15 +1688,17 @@ function renderFilterBar(filters) {
              title="支持标签语法：gt: empty: regex: >100 等，点「语法」查看" value="${escapeHtml(col.value)}">
       <input type="search" id="dfFormulaText" placeholder="筛选公式"
              title="支持标签语法：contains: regex: empty: 等，点「语法」查看" value="${escapeHtml(col.formulaText)}">
+      <button class="df-help" id="dfHelp" title="筛选语法说明">语法</button>
       <select id="dfType" aria-label="字段类型">
         <option value="">全部类型</option>
         ${valueTypeOptions().map((option) => `<option value="${escapeHtml(option.value)}"${
   col.type === option.value ? ' selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}
       </select>
+      <select id="dfShape" aria-label="按值形态筛选"
+              title="按值的形态筛选字段，命中后把鼠标移到值上会弹出小浮层，画出命中形态的字符">
+        ${valueModeOptionsHtml(col.shape)}
+      </select>
       <button class="df-toggle${col.formula ? ' on' : ''}" id="dfFormula" title="只看公式字段">ƒ 公式</button>
-      <button class="df-lock${state.detail.locked ? ' on' : ''}" id="dfLock"
-              title="锁定筛选（L）：切换用例/批次时保留">${state.detail.locked ? '🔒' : '🔓'} 锁定</button>
-      <button class="df-help" id="dfHelp" title="筛选语法说明">语法</button>
       <span class="df-count" id="dfCount"></span>
     </div>
     <div class="df-chips" id="dfChips"></div>`;
@@ -1445,13 +1718,17 @@ function renderFilterBar(filters) {
     renderFilterStatus(filters);
     renderDetailBody();
   });
+  filters.querySelector('#dfShape').addEventListener('change', (event) => {
+    state.detail.col.shape = event.target.value;
+    renderFilterStatus(filters);
+    renderDetailBody();
+  });
   filters.querySelector('#dfFormula').addEventListener('click', () => {
     state.detail.col.formula = !state.detail.col.formula;
     filters.querySelector('#dfFormula').classList.toggle('on', state.detail.col.formula);
     renderFilterStatus(filters);
     renderDetailBody();
   });
-  filters.querySelector('#dfLock').addEventListener('click', () => toggleLock());
   filters.querySelector('#dfHelp').addEventListener('click', showFilterHelp);
   filters.querySelector('#dfChips').addEventListener('click', (event) => {
     const chip = event.target.closest('[data-col-clear]');
@@ -1467,6 +1744,9 @@ function renderFilterBar(filters) {
     } else if (key === 'type') {
       state.detail.col.type = '';
       filters.querySelector('#dfType').value = '';
+    } else if (key === 'shape') {
+      state.detail.col.shape = '';
+      filters.querySelector('#dfShape').value = '';
     } else {
       state.detail.col[key] = '';
       const input = filters.querySelector({ header: '#dfHeader', value: '#dfValue', formulaText: '#dfFormulaText' }[key]);
@@ -1483,9 +1763,18 @@ function renderFilterBar(filters) {
 function renderFilterStatus(filters) {
   const chips = filters.querySelector('#dfChips');
   const count = filters.querySelector('#dfCount');
+  const items = detailFilterChips();
   if (chips) {
-    chips.innerHTML = detailFilterChips().map((chip) => `
-      <span class="bp-chip" data-col-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('');
+    // several chips at once are tedious to remove one by one, so they get a combined reset
+    const clearAll = items.length > 1
+      ? '<button type="button" class="filter-clear-all" id="dfClearAll">清除全部</button>' : '';
+    chips.innerHTML = items.map((chip) => `
+      <span class="bp-chip" data-col-clear="${chip.key}">${escapeHtml(chip.label)}<span class="bp-chip-x">✕</span></span>`).join('')
+      + clearAll;
+    const button = chips.querySelector('#dfClearAll');
+    if (button) {
+      button.addEventListener('click', () => clearDetailChips());
+    }
   }
   if (count) {
     count.textContent = `${visibleRows().length} / ${fieldRows().length}`;
@@ -1518,7 +1807,7 @@ function renderDetailBody() {
             </td>
             <td class="col-value">${item.value
               ? `<span class="ft-value">${escapeHtml(item.value)}</span>`
-              : '<span class="muted">—</span>'}</td>
+              : ''}</td>
             <td class="col-formula">${item.formula
               ? `<span class="ft-formula" title="${escapeHtml(item.formula)}">ƒ ${escapeHtml(item.formula)}</span>`
               : ''}</td>
@@ -1536,6 +1825,22 @@ function renderDetailBody() {
       }
     });
   });
+  // same interaction as the vertical drawer: with a shape filter on, hovering a value marks the
+  // characters the filter targets in a small popover, an empty value shows its ∅ mark instead
+  const shape = state.detail.col.shape;
+  if (shape) {
+    bindValueShapeHover([...body.querySelectorAll('td.col-value')], shape, (cell) => {
+      const row = cell.closest('tr');
+      const header = row && row.querySelector('.ft-header');
+      return header ? header.textContent : '';
+    });
+  } else {
+    hideValuePopover();
+  }
+  const wrap = body.querySelector('.detail-table-wrap');
+  if (wrap) {
+    wrap.addEventListener('scroll', hideValuePopover);
+  }
 }
 
 function renderDetail() {
@@ -1708,11 +2013,6 @@ function bindKeys() {
         event.preventDefault();
         moveCase(-1);
         break;
-      case 'l':
-      case 'L':
-        event.preventDefault();
-        toggleLock();
-        break;
       case 'd':
       case 'D':
         event.preventDefault();
@@ -1739,7 +2039,8 @@ async function refreshAll() {
 }
 
 async function init() {
-  await ui.initShell();
+  // the runtime context carries the base product of every product, used to group the filter
+  state.ctx = await ui.initShell();
   loadPrefs();
   applySide();
   applyPanelWidth();
@@ -1756,6 +2057,7 @@ async function init() {
   bindSidebar();
   bindKeys();
   bindQuickDetailDismiss();
+  document.addEventListener('click', closeTagFilterOnOutsideClick);
 
   await loadFacets();
   await loadDock();

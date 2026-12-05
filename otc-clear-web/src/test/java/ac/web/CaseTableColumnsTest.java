@@ -15,13 +15,13 @@ import tools.jackson.databind.JsonNode;
  * test case id / trade id columns.
  *
  * <p>Every cell carries the original text of the field, a managed field reads its stored value, and
- * the derived test case id is a column of its own rather than the value of a {@code _TestCaseId}
+ * the derived test case id is a column of its own rather than the value of a {@code Case Id}
  * column.
  */
 class CaseTableColumnsTest extends AbstractIntegrationTest {
 
     private static final String HEADER =
-            "_TestCaseId,_Remarks,Trade ID,Trade Date,Notional";
+            "Case Id,Remark,Trade ID,Trade Date,Notional";
 
     private static final List<String> KEEP_FIELDS =
             List.of("testCaseId", "remarks", "tradeId", "tradeDate", "notional");
@@ -60,7 +60,7 @@ class CaseTableColumnsTest extends AbstractIntegrationTest {
         // the system column answers with the derived code ...
         assertThat(cells.get(0).get("key").asString()).isEqualTo("sys:testCaseId");
         assertThat(cells.get(0).get("value").asString()).isEqualTo(derived);
-        // ... while _TestCaseId stays an ordinary managed field with its own value
+        // ... while Case Id stays an ordinary managed field with its own value
         assertThat(cells.get(1).get("value").asString()).isEqualTo("TC-1");
     }
 
@@ -100,10 +100,10 @@ class CaseTableColumnsTest extends AbstractIntegrationTest {
         // the console shows the derived code as $internal_data_id, so the search finds it
         assertThat(cases(batchId, null, derived)).hasSize(1);
         assertThat(cases(batchId, null, derived.toLowerCase())).hasSize(1);
-        // the field values still match
+        // the key column of the product still matches
         assertThat(cases(batchId, null, "TD-SEARCH")).hasSize(1);
-        // the file column of the same name is just a management field, it is no longer the case code
-        assertThat(cases(batchId, null, "TC-1")).hasSize(1);
+        // a management column is neither the case code nor the key: the list search ignores it
+        assertThat(cases(batchId, null, "TC-1")).isEmpty();
     }
 
     // ------------------------------------------------------------------ helpers

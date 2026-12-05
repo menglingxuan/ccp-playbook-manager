@@ -44,6 +44,32 @@ public class ProductCatalog {
         return List.copyOf(schemas);
     }
 
+    /**
+     * Product of a tenant together with the base product it derives from, so a picker can group by
+     * base product.
+     *
+     * @param schema          resolved definition
+     * @param baseProductId   owning base product
+     * @param baseProductName display name of the base product, blank when it is missing
+     */
+    public record ProductWithBase(ProductSchema schema, String baseProductId, String baseProductName) {
+    }
+
+    /** Active products with their base product, in the catalogue order (base product then name). */
+    public List<ProductWithBase> allWithBase(String tenantId) {
+        Map<String, String> baseNames = new java.util.HashMap<>();
+        for (BaseProductRepository.BaseProductRow base : baseProducts.listAll(tenantId)) {
+            baseNames.put(base.id(), base.name());
+        }
+        MetaLookup.Lookup lookup = metaLookup.load(tenantId);
+        List<ProductWithBase> entries = new ArrayList<>();
+        for (ProductRepository.ProductRow row : products.listActive(tenantId)) {
+            entries.add(new ProductWithBase(schemaOf(tenantId, row, lookup), row.baseProductId(),
+                    baseNames.getOrDefault(row.baseProductId(), "")));
+        }
+        return List.copyOf(entries);
+    }
+
     public Optional<ProductSchema> find(String tenantId, String productId) {
         if (productId == null || productId.isBlank()) {
             return Optional.empty();

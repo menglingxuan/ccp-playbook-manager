@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
  */
 class RawCellTextTest extends AbstractIntegrationTest {
 
-    private static final String HEADER = "_TestCaseId,_Remarks,Trade ID,Trade Date,Maturity Date,Notional";
+    private static final String HEADER = "Case Id,Remark,Trade ID,Trade Date,Maturity Date,Notional";
 
     private static final List<String> KEEP_FIELDS =
             List.of("testCaseId", "remarks", "tradeId", "tradeDate", "maturityDate", "notional");
@@ -129,7 +129,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         assertThat(detail.get("data").get("notional").decimalValue()).isEqualByComparingTo("1500000.00");
         // every screen reads the original text
         assertThat(detail.get("values").get("tradeId").asString()).isEqualTo("  T-" + suffix + "  ");
-        assertThat(detail.get("managed").get("_Remarks").asString()).isEqualTo("padded row");
+        assertThat(detail.get("managed").get("Remark").asString()).isEqualTo("padded row");
         assertThat(detail.get("values").get("notional").asString()).isEqualTo("1,500,000.00");
 
         // the case list preview and the vertical view show the same text
@@ -225,15 +225,15 @@ class RawCellTextTest extends AbstractIntegrationTest {
         // a managed text column keeps the submitted text verbatim, and clearing it drops the text
         var noted = api.patch("/api/cases/" + caseId, api.toJson(Map.of(
                 "version", after.get("version").asInt(),
-                "managed", Map.of("_Remarks", "  reviewed by QA  "))));
+                "managed", Map.of("Remark", "  reviewed by QA  "))));
         assertThat(noted.ok()).as(noted.body()).isTrue();
-        assertThat(noted.json().get("managed").get("_Remarks").asString()).isEqualTo("  reviewed by QA  ");
+        assertThat(noted.json().get("managed").get("Remark").asString()).isEqualTo("  reviewed by QA  ");
 
         var cleared = api.patch("/api/cases/" + caseId, api.toJson(Map.of(
                 "version", noted.json().get("version").asInt(),
-                "managed", Map.of("_Remarks", ""))));
+                "managed", Map.of("Remark", ""))));
         assertThat(cleared.ok()).as(cleared.body()).isTrue();
-        assertThat(cleared.json().get("managed").has("_Remarks")).isFalse();
+        assertThat(cleared.json().get("managed").has("Remark")).isFalse();
     }
 
     @Test
@@ -263,7 +263,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         assertThat(remarks.ok()).as(remarks.body()).isTrue();
         for (JsonNode item : api.get("/api/batches/" + batchId + "/cases?size=10").json().get("items")) {
             JsonNode detail = api.get("/api/cases/" + item.get("id").asString()).json();
-            assertThat(detail.get("managed").get("_Remarks").asString()).isEqualTo("  QA PASSED  ");
+            assertThat(detail.get("managed").get("Remark").asString()).isEqualTo("  QA PASSED  ");
         }
 
         // clearing removes the original text together with the normalized copy
@@ -282,7 +282,7 @@ class RawCellTextTest extends AbstractIntegrationTest {
         for (JsonNode item : api.get("/api/batches/" + batchId + "/cases?size=10").json().get("items")) {
             JsonNode detail = api.get("/api/cases/" + item.get("id").asString()).json();
             assertThat(detail.get("values").has("remarks")).isFalse();
-            assertThat(detail.get("managed").has("_Remarks")).isFalse();
+            assertThat(detail.get("managed").has("Remark")).isFalse();
         }
     }
 

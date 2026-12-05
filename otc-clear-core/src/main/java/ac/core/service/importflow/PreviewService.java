@@ -17,6 +17,8 @@ import ac.domain.casefile.ValidationIssue;
 import ac.domain.layout.SheetLayout;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
+import ac.domain.table.ColumnSelection;
+import ac.domain.table.CsvParseOptions;
 import ac.domain.table.CsvTableReader;
 import ac.domain.table.ExcelTableReader;
 import ac.domain.table.RawTable;
@@ -64,12 +66,14 @@ public class PreviewService {
 
     public PreviewResponse preview(String tenantId, String uploadId, PreviewRequest request) {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
-        List<SheetMeta> sheets = listSheets(upload);
+        CsvParseOptions csv = request.csvOptions();
+        ColumnSelection columns = request.columnSelection();
+        List<SheetMeta> sheets = listSheets(upload, csv);
         int sheetIndex = request.resolvedSheetIndex();
         if (sheetIndex >= sheets.size()) {
             throw ApiException.invalid("Sheet index " + sheetIndex + " does not exist");
         }
-        RawTable table = loadPreviewSheet(upload, sheetIndex);
+        RawTable table = loadPreviewSheet(upload, sheetIndex, csv, columns);
         ProductSchema schema = resolveSchema(tenantId, request.productId(), table);
 
         PreviewOptions options = new PreviewOptions(
@@ -109,8 +113,7 @@ public class PreviewService {
             List<ValidationIssue> rowIssues = new ArrayList<>(row.issues());
             for (FieldRules.Failure failure : fieldRules.failures(checks)) {
                 String message = "Value '" + failure.value() + "' of '" + failure.header()
-                        + "' does not match the rule " + String.join(", ", failure.failedRules())
-                        + " (" + failure.expression() + ")";
+                        + "' does not match the rule " + describeFailure(failure);
                 ValidationIssue issue = failure.severity() == ValidationSeverity.ERROR
                         ? ValidationIssue.error("VALIDATION_FAILED", message)
                         : ValidationIssue.warn("VALIDATION_FAILED", message);
@@ -130,12 +133,22 @@ public class PreviewService {
     public RawTable rawSheet(String tenantId, String uploadId, int sheetIndex, int rows) {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
         int limit = Math.max(1, Math.min(rows, 500));
-        return loadSheet(upload, sheetIndex, limit);
+        return loadSheet(upload, sheetIndex, limit, CsvParseOptions.DEFAULT);
     }
 
     public List<SheetMeta> listSheets(StoredUpload upload) {
+        return listSheets(upload, CsvParseOptions.DEFAULT);
+    }
+
+    /**
+     * Sheets of one upload, parsed with the delimited file options of the request.
+     *
+     * <p>A delimited file has exactly one sheet, whose row and column counts come from the parse, so
+     * another delimiter or record separator changes the answer.
+     */
+    public List<SheetMeta> listSheets(StoredUpload upload, CsvParseOptions csv) {
         if ("CSV".equals(upload.sourceType())) {
-            RawTable table = loadPreviewSheet(upload, 0);
+            RawTable table = loadPreviewSheet(upload, 0, csv);
             return List.of(new SheetMeta(0, table.sheetName(), table.declaredRowCount(),
                     table.columnCount(), false));
         }
@@ -146,8 +159,13 @@ public class PreviewService {
         }
     }
 
-    private RawTable loadPreviewSheet(StoredUpload upload, int sheetIndex) {
-        return loadSheet(upload, sheetIndex, previewKeepRows());
+    private RawTable loadPreviewSheet(StoredUpload upload, int sheetIndex, CsvParseOptions csv) {
+        return loadPreviewSheet(upload, sheetIndex, csv, ColumnSelection.ALL);
+    }
+
+    private RawTable loadPreviewSheet(StoredUpload upload, int sheetIndex, CsvParseOptions csv,
+            ColumnSelection columns) {
+        return loadSheet(upload, sheetIndex, previewKeepRows(), csv, columns);
     }
 
     /**
@@ -184,12 +202,14 @@ public class PreviewService {
      */
     public PreviewPage previewPage(String tenantId, String uploadId, PreviewRequest request) {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
-        List<SheetMeta> sheets = listSheets(upload);
+        CsvParseOptions csv = request.csvOptions();
+        ColumnSelection columns = request.columnSelection();
+        List<SheetMeta> sheets = listSheets(upload, csv);
         int sheetIndex = request.resolvedSheetIndex();
         if (sheetIndex >= sheets.size()) {
             throw ApiException.invalid("Sheet index " + sheetIndex + " does not exist");
         }
-        RawTable head = loadPreviewSheet(upload, sheetIndex);
+        RawTable head = loadPreviewSheet(upload, sheetIndex, csv, columns);
         ProductSchema schema = resolveSchema(tenantId, request.productId(), head);
         PreviewOptions options = new PreviewOptions(value(request.headerRow()),
                 value(request.tradeStartColumn()), value(request.tradeEndColumn()),
@@ -213,7 +233,7 @@ public class PreviewService {
         }
         // never read past the end row: the last page is clipped to the window the wizard asked for
         int windowLimit = Math.max(1, Math.min(limit, totalRows - offset));
-        RawTable page = readPage(upload, sheetIndex, dataStart - 1 + offset, windowLimit);
+        RawTable page = readPage(upload, sheetIndex, dataStart - 1 + offset, windowLimit, csv, columns);
         ConversionContext context = new ConversionContext(schema, layout, upload.fileName(),
                 page.sheetName(), properties.getIds().getHashLength(),
                 properties.getIds().isNormalizeFormulaRefs());
@@ -246,23 +266,39 @@ public class PreviewService {
         return renumbered;
     }
 
+    /**
+     * Names the rules a value failed, without repeating an expression that already says the same: the
+     * failure carries labels now, so a single-rule expression would print the name twice.
+     */
+    private static String describeFailure(FieldRules.Failure failure) {
+        String rules = String.join(", ", failure.failedRules());
+        String expression = failure.expression();
+        if (expression == null || expression.isBlank() || expression.equals(rules)) {
+            return rules;
+        }
+        return rules + " (" + expression + ")";
+    }
+
     /** Reads a window of one sheet without caching it: pages must not evict the head analysis. */
-    private RawTable readPage(StoredUpload upload, int sheetIndex, int skipRows, int limit) {        try {
+    private RawTable readPage(StoredUpload upload, int sheetIndex, int skipRows, int limit,
+            CsvParseOptions csv, ColumnSelection columns) {        try {
             if ("CSV".equals(upload.sourceType())) {
                 return CsvTableReader.readPage(upload.path(), skipRows, limit,
-                        baseName(upload.fileName()), tableLimits());
+                        baseName(upload.fileName()), tableLimits(), csv).selectColumns(columns);
             }
-            return ExcelTableReader.readSheetPage(upload.path(), sheetIndex, skipRows, limit, tableLimits());
+            return ExcelTableReader.readSheetPage(upload.path(), sheetIndex, skipRows, limit, tableLimits())
+                    .selectColumns(columns);
         } catch (TableReadException e) {
             throw ApiException.invalid(e.getMessage());
         }
     }
 
     /** Rows of one page for the raw (no product) preview. */
-    public RawTable rawSheetPage(String tenantId, String uploadId, int sheetIndex, int offset, int rows) {
+    public RawTable rawSheetPage(String tenantId, String uploadId, int sheetIndex, int offset, int rows,
+            CsvParseOptions csv, ColumnSelection columns) {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
         int limit = Math.max(1, Math.min(rows, PreviewRequest.MAX_SAMPLE_ROWS));
-        return readPage(upload, sheetIndex, Math.max(offset, 0), limit);
+        return readPage(upload, sheetIndex, Math.max(offset, 0), limit, csv, columns);
     }
 
     /**
@@ -274,17 +310,20 @@ public class PreviewService {
      * @param headerRow  1-based header row, 0 or less means "count every row"
      * @return bounds of the sheet
      */
-    public SheetBounds bounds(String tenantId, String uploadId, int sheetIndex, int headerRow) {
+    public SheetBounds bounds(String tenantId, String uploadId, int sheetIndex, int headerRow,
+            CsvParseOptions csv, ColumnSelection columns) {
         StoredUpload upload = uploadStore.require(tenantId, uploadId);
         int resolved = Math.max(sheetIndex, 0);
-        if (resolved >= listSheets(upload).size()) {
+        if (resolved >= listSheets(upload, csv).size()) {
             throw ApiException.invalid("Sheet index " + resolved + " does not exist");
         }
         try {
             int[] size = "CSV".equals(upload.sourceType())
-                    ? CsvTableReader.bounds(upload.path(), tableLimits())
+                    ? CsvTableReader.bounds(upload.path(), tableLimits(), csv)
                     : ExcelTableReader.bounds(upload.path(), resolved);
-            return new SheetBounds(resolved, size[0], size[1], Math.max(headerRow, 0));
+            // a custom column list defines the readable width, so its size is the last column
+            int lastColumn = columns.active() ? columns.size() : size[1];
+            return new SheetBounds(resolved, size[0], lastColumn, Math.max(headerRow, 0));
         } catch (TableReadException e) {
             throw ApiException.invalid(e.getMessage());
         }
@@ -314,8 +353,7 @@ public class PreviewService {
             for (FieldRules.Failure failure : fieldRules.failures(
                     fieldRules.check(plan, schema, row.texts(), ValidationOptions.SKIP_BLANK))) {
                 String message = "Value '" + failure.value() + "' of '" + failure.header()
-                        + "' does not match the rule " + String.join(", ", failure.failedRules())
-                        + " (" + failure.expression() + ")";
+                        + "' does not match the rule " + describeFailure(failure);
                 ValidationIssue issue = (failure.severity() == ValidationSeverity.ERROR
                         ? ValidationIssue.error("VALIDATION_FAILED", message)
                         : ValidationIssue.warn("VALIDATION_FAILED", message))
@@ -340,33 +378,47 @@ public class PreviewService {
                 properties.getLimits().getMaxCellLength());
     }
 
-    private RawTable loadSheet(StoredUpload upload, int sheetIndex, int maxRows) {
-        String key = upload.uploadId() + "#" + sheetIndex + "#" + maxRows;
+    private RawTable loadSheet(StoredUpload upload, int sheetIndex, int maxRows, CsvParseOptions csv) {
+        return loadSheet(upload, sheetIndex, maxRows, csv, ColumnSelection.ALL);
+    }
+
+    /**
+     * Sheet of one upload limited to the first rows and projected onto the selected columns.
+     *
+     * <p>The selection belongs to the cache key: switching the custom column list must not serve the
+     * previous projection.
+     */
+    private RawTable loadSheet(StoredUpload upload, int sheetIndex, int maxRows, CsvParseOptions csv,
+            ColumnSelection columns) {
+        String key = upload.uploadId() + "#" + sheetIndex + "#" + maxRows + "#" + csv.cacheKey()
+                + "#" + columns.cacheKey();
         try {
-            return sheetCache.get(key, () -> readSheet(upload, sheetIndex, maxRows));
+            return sheetCache.get(key, () -> readSheet(upload, sheetIndex, maxRows, csv).selectColumns(columns));
         } catch (TableReadException e) {
             throw ApiException.invalid(e.getMessage());
         }
     }
 
-    private RawTable readSheet(StoredUpload upload, int sheetIndex, int maxRows) {
+    private RawTable readSheet(StoredUpload upload, int sheetIndex, int maxRows, CsvParseOptions csv) {
         if ("CSV".equals(upload.sourceType())) {
             // a preview streams the file and keeps only the first rows, so a huge export never has to
             // fit into memory just to show its header
             return CsvTableReader.readPreview(upload.path(), Math.max(maxRows, 1),
-                    baseName(upload.fileName()), tableLimits());
+                    baseName(upload.fileName()), tableLimits(), csv);
         }
         return ExcelTableReader.readSheetLimited(upload.path(), sheetIndex, Math.max(maxRows, 1),
                 tableLimits());
     }
 
     /** Full sheet for the import commit; oversized sheets are rejected instead of truncated. */
-    public RawTable loadFullSheet(String tenantId, StoredUpload upload, int sheetIndex) {
+    public RawTable loadFullSheet(String tenantId, StoredUpload upload, int sheetIndex,
+            CsvParseOptions csv) {
         int maxRows = properties.getLimits().getMaxRowsPerSheet();
-        String key = upload.uploadId() + "#full#" + sheetIndex;
+        String key = upload.uploadId() + "#full#" + sheetIndex + "#" + csv.cacheKey();
         try {
             return sheetCache.get(key, () -> "CSV".equals(upload.sourceType())
-                    ? CsvTableReader.read(upload.path(), maxRows, baseName(upload.fileName()), tableLimits())
+                    ? CsvTableReader.read(upload.path(), maxRows, baseName(upload.fileName()),
+                            tableLimits(), csv)
                     : ExcelTableReader.readSheet(upload.path(), sheetIndex, maxRows, tableLimits()));
         } catch (TableReadException e) {
             throw ApiException.invalid(e.getMessage());

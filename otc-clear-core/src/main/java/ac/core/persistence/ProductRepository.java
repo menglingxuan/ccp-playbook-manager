@@ -109,6 +109,22 @@ public class ProductRepository {
                 .query(this::mapProduct).list();
     }
 
+    /**
+     * Tenants that own at least one base product or product.
+     *
+     * <p>The startup migrations walk these tenants; a definition-only tenant has no cases, so the
+     * case table cannot be used to discover it.
+     */
+    public List<String> listTenantIds() {
+        return jdbc.sql("""
+                        SELECT tenant_id FROM base_product
+                        UNION
+                        SELECT tenant_id FROM product
+                        ORDER BY tenant_id
+                        """)
+                .query(String.class).list();
+    }
+
     public List<ProductRow> listActive(String tenantId) {
         return jdbc.sql("SELECT " + PRODUCT_COLUMNS + """
                          FROM product WHERE tenant_id = :tenantId AND status = 'ACTIVE'
