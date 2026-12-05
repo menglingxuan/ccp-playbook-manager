@@ -32,13 +32,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 /**
  * Deleting a task or a case must not leave rows, references or files behind.
  *
- * <p>Both are hard deletes: the shared in-memory database is inspected table by table and the data
+ * <p>Both are hard deletes: the shared sample database is inspected table by table and the data
  * directory is checked for the workbook baseline, the original upload and the archived export.
  */
 class PurgeCleanupTest extends AbstractIntegrationTest {
 
-    /** Same database the application under test uses, see {@link AbstractIntegrationTest}. */
-    private static final String JDBC_URL = "jdbc:h2:mem:ottest;DB_CLOSE_DELAY=-1";
+    /** Same database the application under test uses, see {@link SampleCatalogue}. */
+    private static String jdbcUrl() {
+        return SampleCatalogue.url("integration");
+    }
     private static final String TENANT = "default";
 
     @Autowired
@@ -51,7 +53,7 @@ class PurgeCleanupTest extends AbstractIntegrationTest {
     // ------------------------------------------------------------------ sql helpers
 
     private static Connection connect() throws SQLException {
-        return DriverManager.getConnection(JDBC_URL, "sa", "");
+        return SampleCatalogue.open("integration");
     }
 
     private static String placeholders(int count) {

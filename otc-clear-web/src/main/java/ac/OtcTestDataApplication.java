@@ -2,6 +2,7 @@ package ac;
 
 import ac.core.config.DataRootResolver;
 import ac.core.config.DatabaseInitializer;
+import ac.core.config.SampleCatalogueInstaller;
 import ac.core.config.StartupHelp;
 import ac.core.config.StartupModeResolver;
 import ac.core.config.StartupPropertyOverrides;
@@ -42,6 +43,9 @@ public class OtcTestDataApplication {
         System.out.println("Data root: " + configuredRoot);
 
         if (resolution.initDatabase() && !initializeDatabase(resolution)) {
+            return;
+        }
+        if (!installSampleDatabase(resolution, args)) {
             return;
         }
 
@@ -86,6 +90,34 @@ public class OtcTestDataApplication {
                 + "Stop every instance bound to this tenant and retry.");
         System.exit(1);
         return false;
+    }
+
+    /**
+     * Copies the sample catalogue database into an empty tenant.
+     *
+     * <p>Runs before the context, because the database file is created by the datasource; an existing
+     * database is never replaced, so the switch cannot overwrite a live catalogue.
+     *
+     * @return true when the application may start
+     */
+    private static boolean installSampleDatabase(StartupModeResolver.StartupResolution resolution,
+            String[] args) {
+        SampleCatalogueInstaller.Report report = SampleCatalogueInstaller.install(
+                Path.of(resolution.tenantDirectory()), SampleCatalogueInstaller.requested(args));
+        switch (report.status()) {
+            case INSTALLED -> System.out.println("Sample database installed: " + report.database());
+            case KEPT -> System.out.println("Sample database not installed, the tenant already has one: "
+                    + report.database());
+            case FAILED -> {
+                System.err.println("Sample database not installed: " + report.problem());
+                System.exit(1);
+                return false;
+            }
+            default -> {
+                // the switch is off: a fresh tenant keeps the metadata created by the seeder
+            }
+        }
+        return true;
     }
 
     /** Kept for tests that need a plain entry point. */

@@ -1,28 +1,28 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('关于')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.about.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('about')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title">关于</h2>
-      <div class="page-sub">运行模式、数据目录与版本</div>
+      <h2 class="page-title" th:text="#{page.about.title}">关于</h2>
+      <div class="page-sub" th:text="#{page.about.subtitle}">运行模式、数据目录与版本</div>
     </div>
   </div>
 
   <section class="panel" style="margin-bottom:16px">
-    <div class="panel-head"><h3>运行信息</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.about.runtime}">运行信息</h3></div>
     <div class="panel-body"><div class="kv" id="aboutInfo"></div></div>
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h3>功能入口</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.about.shortcuts}">功能入口</h3></div>
     <div class="panel-body">
       <div class="about-links">
-        <a class="tool-btn" href="/resources">资源统计</a>
-        <a class="tool-btn" th:if="${auditEnabled}" href="/audit">审计日志</a>
+        <a class="tool-btn" href="/resources" th:text="#{nav.resources}">资源统计</a>
+        <a class="tool-btn" th:if="${auditEnabled}" href="/audit" th:text="#{nav.audit}">审计日志</a>
       </div>
     </div>
   </section>

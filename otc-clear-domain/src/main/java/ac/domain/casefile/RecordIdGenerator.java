@@ -1,7 +1,7 @@
 package ac.domain.casefile;
 
 import ac.domain.ids.Hashing;
-import ac.domain.layout.ManagedColumnClassifier;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldRole;
 import ac.domain.product.ProductSchema;
@@ -25,7 +25,7 @@ public final class RecordIdGenerator {
 
     /**
      * Business record id: hashes every field the product declares, managed columns included, so the
-     * id follows edits of {@code _Remarks} or {@code _TestCaseId} as well. Values enter the hash as
+     * id follows edits of a managed column as well. Values enter the hash as
      * the original cell text (or the text the user typed), never as a type-normalized rendering; a
      * formula cell contributes its formula text so that recalculated values do not change the
      * identity.
@@ -40,7 +40,7 @@ public final class RecordIdGenerator {
 
     /**
      * Core business record id: same recipe as {@link #businessId}, but only the business (trade)
-     * fields take part, so managed columns such as {@code _TestCaseId} or {@code _Remarks} never
+     * fields take part, so managed columns never
      * change it.
      */
     public static String coreBusinessId(ProductSchema schema, CellTexts texts,
@@ -50,7 +50,7 @@ public final class RecordIdGenerator {
 
     private static String idOf(List<FieldDef> fields, CellTexts texts, Map<String, String> formulas,
             int hashLength) {
-        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(fields);
+        Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(fields);
         StringBuilder sb = new StringBuilder();
         for (FieldDef field : fields) {
             String value;

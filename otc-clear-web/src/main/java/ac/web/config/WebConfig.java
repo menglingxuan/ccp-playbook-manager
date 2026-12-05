@@ -10,9 +10,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
 
     private final ShellModelInterceptor shellModelInterceptor;
+    private final MaintenanceInterceptor maintenanceInterceptor;
 
-    public WebConfig(ShellModelInterceptor shellModelInterceptor) {
+    public WebConfig(ShellModelInterceptor shellModelInterceptor,
+            MaintenanceInterceptor maintenanceInterceptor) {
         this.shellModelInterceptor = shellModelInterceptor;
+        this.maintenanceInterceptor = maintenanceInterceptor;
     }
 
     @Override
@@ -21,10 +24,13 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addViewController("/products").setViewName("products");
         registry.addViewController("/meta").setViewName("meta");
         registry.addViewController("/resources").setViewName("resources");
+        registry.addViewController("/archives").setViewName("archives");
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        // the maintenance check runs first: a page must not be rendered from a database being replaced
+        registry.addInterceptor(maintenanceInterceptor);
         registry.addInterceptor(shellModelInterceptor);
     }
 }

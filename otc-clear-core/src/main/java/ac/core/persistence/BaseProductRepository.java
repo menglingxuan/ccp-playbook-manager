@@ -201,6 +201,29 @@ public class BaseProductRepository {
                 .param("sortOrder", sortOrder).param("updatedAt", updatedAt).param("id", id).update();
     }
 
+    /**
+     * Marks one field as the key of the base product, clearing the flag on its siblings.
+     *
+     * @param fieldId field to mark, {@code null} leaves the base product without a key field
+     */
+    public void setKeyField(String tenantId, String baseProductId, String fieldId, LocalDateTime updatedAt) {
+        jdbc.sql("""
+                        UPDATE base_product_field SET key_flag = FALSE, updated_at = :updatedAt
+                        WHERE tenant_id = :tenantId AND base_product_id = :baseProductId AND key_flag = TRUE
+                        """)
+                .param("tenantId", tenantId).param("baseProductId", baseProductId)
+                .param("updatedAt", updatedAt).update();
+        if (fieldId == null || fieldId.isBlank()) {
+            return;
+        }
+        jdbc.sql("""
+                        UPDATE base_product_field SET key_flag = TRUE, updated_at = :updatedAt
+                        WHERE tenant_id = :tenantId AND base_product_id = :baseProductId AND id = :id
+                        """)
+                .param("tenantId", tenantId).param("baseProductId", baseProductId).param("id", fieldId)
+                .param("updatedAt", updatedAt).update();
+    }
+
     public void deleteField(String id) {
         jdbc.sql("DELETE FROM base_product_field WHERE id = :id").param("id", id).update();
     }

@@ -26,9 +26,9 @@ public enum ManagedColumnScope {
      * Parses a requested or stored scope.
      *
      * <p>The values of the previous releases are still accepted so a stored setting never makes an
-     * export fail: {@code NONE} (trade fields only) and {@code KNOWN} (trade fields plus
-     * {@code _TestCaseId}) both mean {@link #BUSINESS} now, and picking {@code _TestCaseId} is done
-     * with {@link #ALL} or {@link #CUSTOM}.
+     * export fail: {@code NONE} (trade fields only) and {@code KNOWN} (trade fields plus one fixed
+     * managed column) both mean {@link #BUSINESS} now; a managed column is exported with {@link #ALL}
+     * or {@link #CUSTOM}.
      *
      * @param requested text sent by a client or read from the stored settings
      * @param fallback  scope used when the text is blank

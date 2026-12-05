@@ -16,6 +16,7 @@ import ac.core.persistence.TagCodec;
 import ac.core.persistence.TestCaseRepository;
 import ac.core.service.audit.AuditModule;
 import ac.core.service.audit.AuditService;
+import ac.core.service.cases.CaseKeyValueService;
 import ac.core.service.meta.MetaService;
 import ac.core.service.product.ProductViews.BaseFieldView;
 import ac.core.service.product.ProductViews.BaseProductDetail;
@@ -108,6 +109,7 @@ public class ProductDefinitionService {
     private final MetaLookup metaLookup;
     private final ProductSchemaMapper schemaMapper;
     private final ProductCatalog catalog;
+    private final CaseKeyValueService keyValues;
     private final TimeProvider time;
     private final AuditService audit;
     private final ac.core.config.AppProperties properties;
@@ -115,7 +117,8 @@ public class ProductDefinitionService {
     public ProductDefinitionService(BaseProductRepository baseRepository, ProductRepository productRepository,
             ImportBatchRepository batchRepository, TestCaseRepository caseRepository,
             MetaRepository metaRepository, MetaService metaService, MetaLookup metaLookup,
-            ProductSchemaMapper schemaMapper, ProductCatalog catalog, TimeProvider time, AuditService audit,
+            ProductSchemaMapper schemaMapper, ProductCatalog catalog, CaseKeyValueService keyValues,
+            TimeProvider time, AuditService audit,
             ac.core.config.AppProperties properties) {
         this.baseRepository = baseRepository;
         this.productRepository = productRepository;
@@ -126,6 +129,7 @@ public class ProductDefinitionService {
         this.metaLookup = metaLookup;
         this.schemaMapper = schemaMapper;
         this.catalog = catalog;
+        this.keyValues = keyValues;
         this.time = time;
         this.audit = audit;
         this.properties = properties;
@@ -661,6 +665,77 @@ public class ProductDefinitionService {
         catalog.invalidate(tenantId, product.id());
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId, "DELETE",
                 Map.of("name", product.name()));
+    }
+
+    /**
+     * Marks one base product field as the key of the definition, clearing the previous marking.
+     *
+     * <p>The key is a definition attribute only: it names the column that identifies a row inside
+     * the product (the clone naming template and the case title read it) and has no relation to any
+     * database key. Derived product copies follow the base flag, and the stored key value of the
+     * cases of every product of this base is recomputed.
+     *
+     * @param fieldId field to mark, {@code null} or blank leaves the definition without a key field
+     */
+    @Transactional
+    public BaseProductDetail setBaseKeyField(String tenantId, String baseProductId, String fieldId) {
+        BaseProductRow base = requireBase(tenantId, baseProductId);
+        requireInheriting(base, "setting the key field");
+        String target = fieldId == null || fieldId.isBlank() ? null : fieldId.trim();
+        if (target != null) {
+            BaseFieldRow field = baseRepository.findField(tenantId, baseProductId, target)
+                    .orElseThrow(() -> ApiException.notFound("Field " + target + " does not exist"));
+            requireKeyCandidate(tenantId, field.valueTypeId(), field.roleId());
+        }
+        baseRepository.setKeyField(tenantId, baseProductId, target, time.nowUtc());
+        for (BaseFieldRow field : baseRepository.listFields(tenantId, baseProductId)) {
+            propagateBaseField(tenantId, field, field.validationExpr());
+        }
+        refreshBaseHash(tenantId, baseProductId);
+        catalog.invalidate(tenantId);
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, baseProductId,
+                "KEY_FIELD", Map.of("fieldId", target == null ? "" : target));
+        for (ProductRow product : productRepository.listByBaseProduct(tenantId, baseProductId)) {
+            keyValues.refreshProduct(tenantId, product.id());
+        }
+        return baseProductDetail(tenantId, baseProductId);
+    }
+
+    /**
+     * Marks one field of a product that defines its own fields as the key of the product.
+     *
+     * @param fieldId field to mark, {@code null} or blank leaves the product without a key field
+     */
+    @Transactional
+    public ProductDetail setProductKeyField(String tenantId, String productId, String fieldId) {
+        ProductRow product = requireProduct(tenantId, productId);
+        requireStandalone(requireBase(tenantId, product.baseProductId()), "setting the key field");
+        String target = fieldId == null || fieldId.isBlank() ? null : fieldId.trim();
+        if (target != null) {
+            ProductFieldRow field = productRepository.findField(tenantId, productId, target)
+                    .orElseThrow(() -> ApiException.notFound("Field " + target + " does not exist"));
+            requireKeyCandidate(tenantId, field.valueTypeId(), field.roleId());
+        }
+        productRepository.setKeyField(tenantId, productId, target, time.nowUtc());
+        refreshProductHash(tenantId, productId);
+        catalog.invalidate(tenantId, productId);
+        audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId,
+                "KEY_FIELD", Map.of("fieldId", target == null ? "" : target));
+        keyValues.refreshProduct(tenantId, productId);
+        return productDetail(tenantId, productId);
+    }
+
+    /**
+     * Refuses a field that cannot identify a row: a managed column or a value type that normalizes
+     * its values, which would make the stored key a parsed copy instead of what the user typed.
+     */
+    private void requireKeyCandidate(String tenantId, String valueTypeId, String roleId) {
+        if (RequiredMeta.isManagedRole(roleId)) {
+            throw ApiException.invalid("A managed column cannot be the key field");
+        }
+        if (metaLookup.load(tenantId).valueType(valueTypeId).fieldType() != FieldType.TEXT) {
+            throw ApiException.invalid("The key field must be a TEXT field");
+        }
     }
 
     @Transactional
@@ -1242,10 +1317,10 @@ public class ProductDefinitionService {
     private BaseFieldView toBaseFieldView(BaseFieldRow field, MetaLookup.Lookup lookup) {
         MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeId());
         return new BaseFieldView(field.id(), field.fieldKey(), field.header(), field.displayName(),
-                field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
-                lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
-                field.required(), field.sortOrder(), field.remark(), field.validationExpr(),
-                field.formatHint());
+                field.aliases(), field.valueTypeId(), spec.label(), spec.fieldType().name(),
+                field.roleId(), lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()),
+                field.tags(), field.required(), field.keyFlag(), field.sortOrder(), field.remark(),
+                field.validationExpr(), field.formatHint());
     }
 
     private ProductFieldView toProductFieldView(ProductFieldRow field, BaseFieldRow baseField,
@@ -1253,10 +1328,11 @@ public class ProductDefinitionService {
         MetaLookup.ValueTypeSpec spec = lookup.valueType(field.valueTypeId());
         int baseSortOrder = baseField == null ? field.sortOrder() : baseField.sortOrder();
         return new ProductFieldView(field.id(), field.baseFieldId(), field.fieldKey(), field.header(),
-                field.displayName(), field.aliases(), field.valueTypeId(), spec.label(), field.roleId(),
+                field.displayName(), field.aliases(), field.valueTypeId(), spec.label(),
+                spec.fieldType().name(), field.roleId(),
                 lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
-                field.required(), baseField != null && baseField.required(), field.sortOrder(), baseSortOrder,
-                field.remark(), field.validationExpr(), field.formatHint());
+                field.required(), baseField != null && baseField.required(), field.keyFlag(),
+                field.sortOrder(), baseSortOrder, field.remark(), field.validationExpr(), field.formatHint());
     }
 
     /** Raw meta items, exposed for the definition screens. */

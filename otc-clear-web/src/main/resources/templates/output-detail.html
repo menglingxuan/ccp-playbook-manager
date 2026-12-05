@@ -1,35 +1,36 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('外部任务详情')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.outputDetail.title})}"></head>
 <body th:attr="data-output-id=${outputId}">
 <header th:replace="~{fragments/layout :: topbar('outputs')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title" id="outputTitle">外部任务详情</h2>
+      <h2 class="page-title" id="outputTitle" th:text="#{page.outputDetail.title}">外部任务详情</h2>
       <div class="page-sub" id="outputSubtitle"></div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="backBtn">返回产出列表</button>
-      <button class="tool-btn" id="reCloneBtn">再克隆</button>
-      <button class="tool-btn" id="reExportBtn">再导出</button>
-      <button class="tool-btn danger" id="deleteOutputBtn">删除产出</button>
+      <button class="tool-btn" id="backBtn" th:text="#{page.outputDetail.back}">返回产出列表</button>
+      <button class="tool-btn" id="reCloneBtn" th:text="#{page.outputDetail.reClone}">再克隆</button>
+      <button class="tool-btn" id="reExportBtn" th:text="#{page.outputDetail.reExport}">再导出</button>
+      <button class="tool-btn danger" id="deleteOutputBtn" th:text="#{page.outputDetail.delete}">删除产出</button>
     </div>
   </div>
 
   <section class="panel" style="margin-bottom:16px">
-    <div class="panel-head"><h3>文件信息</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.outputDetail.fileInfo}">文件信息</h3></div>
     <div class="panel-body"><div class="kv" id="outputInfo"></div></div>
   </section>
 
   <div class="toolbar">
-    <input type="search" id="outputCaseSearch" placeholder="搜索用例…" aria-label="搜索用例…">
+    <input type="search" id="outputCaseSearch" th:placeholder="#{page.outputDetail.search}"
+               th:aria-label="#{page.outputDetail.search}">
     <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
-      <input type="checkbox" id="onlyFormula"> 仅含公式
+      <input type="checkbox" id="onlyFormula"> <span th:text="#{page.cases.onlyFormula}">仅含公式</span>
     </label>
     <div class="spacer"></div>
-    <button class="tool-btn" id="refreshCasesBtn">刷新</button>
+    <button class="tool-btn" id="refreshCasesBtn" th:text="#{common.refresh}">刷新</button>
   </div>
 
   <section class="panel">
@@ -37,8 +38,8 @@
       <table>
         <thead>
         <tr>
-          <th class="num">行号</th><th>Test Case Id</th><th>Trade ID</th><th>预览字段</th>
-          <th class="num">公式</th><th>操作</th>
+          <th class="num" th:text="#{page.cases.col.row}">行号</th><th>Test Case Id</th><th th:text="#{page.outputDetail.col.key}">主键</th><th th:text="#{page.outputDetail.col.preview}">预览字段</th>
+          <th class="num" th:text="#{page.cases.col.formula}">公式</th><th th:text="#{common.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="outputCaseRows"></tbody>

@@ -1,21 +1,21 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('导入向导')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.import.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('import')}"></header>
 
 <main class="page">
   <div class="steps">
-    <span class="step active" id="step1">① 选择文件</span>
-    <span class="step" id="step2">② 确认布局</span>
-    <span class="step" id="step3">③ 提交导入</span>
+    <span class="step active" id="step1" th:text="#{page.import.step1}">① 选择文件</span>
+    <span class="step" id="step2" th:text="#{page.import.step2}">② 确认布局</span>
+    <span class="step" id="step3" th:text="#{page.import.step3}">③ 提交导入</span>
   </div>
 
   <section class="panel" id="uploadPanel">
     <div class="panel-body">
       <div class="dropzone" id="dropzone">
-        <strong>拖拽文件到此处，或点击选择</strong>
-        支持 .xlsx / .xls / .csv，单个文件不超过 50MB
+        <strong th:text="#{page.import.drop}">拖拽文件到此处，或点击选择</strong>
+        <span th:text="#{page.import.formats}">支持 .xlsx / .xls / .csv，单个文件不超过 50MB</span>
         <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" class="hidden">
       </div>
       <div id="uploadInfo" class="muted" style="margin-top:12px"></div>
@@ -24,10 +24,10 @@
 
   <section class="layout hidden" id="wizardArea" style="margin-top:16px">
     <aside class="sidebar">
-      <div class="sidebar-head"><span>Sheet 列表</span><span class="count" id="sheetCount">0</span></div>
+      <div class="sidebar-head"><span th:text="#{page.import.sheetList}">Sheet 列表</span><span class="count" id="sheetCount">0</span></div>
       <div class="sheet-actions">
-        <button class="tool-btn primary small" id="importSelectedBtn" disabled>导入所选 Sheet</button>
-        <button class="link-btn" id="selectAllSheets" type="button">全选</button>
+        <button class="tool-btn primary small" id="importSelectedBtn" disabled th:text="#{page.import.importSelected}">导入所选 Sheet</button>
+        <button class="link-btn" id="selectAllSheets" type="button" th:text="#{page.import.selectAll}">全选</button>
       </div>
       <div id="sheetList"></div>
     </aside>
@@ -35,16 +35,16 @@
     <div class="wizard-main">
     <section class="panel">
       <div class="panel-head">
-        <h3 id="sheetTitle">预览</h3>
+        <h3 id="sheetTitle" th:text="#{page.import.preview}">预览</h3>
         <div class="row-actions">
-          <span class="status-lamp" id="validityLamp">等待预览</span>
-          <button class="tool-btn primary" id="submitImportBtn" disabled>提交当前 Sheet</button>
+          <span class="status-lamp" id="validityLamp" th:text="#{page.import.waiting}">等待预览</span>
+          <button class="tool-btn primary" id="submitImportBtn" disabled th:text="#{page.import.submit}">提交当前 Sheet</button>
         </div>
       </div>
       <div class="panel-body">
         <div class="import-head">
           <div class="field import-product">
-            <label for="productSelect"><span class="req-mark" aria-hidden="true">*</span>产品</label>
+            <label for="productSelect"><span class="req-mark" aria-hidden="true">*</span><span th:text="#{common.product}">产品</span></label>
             <select id="productSelect" aria-required="true">
               <option value=""></option>
             </select>
@@ -52,32 +52,32 @@
           </div>
           <span class="v-sep" aria-hidden="true"></span>
           <div class="field import-task">
-            <label for="importTaskName">任务名称 / 任务 ID（可选）</label>
+            <label for="importTaskName" th:text="#{page.import.taskName}">任务名称 / 任务 ID（可选）</label>
             <input id="importTaskName" type="text" list="importTaskNames" autocomplete="off"
-                   maxlength="256" placeholder="留空则新建任务；可填已有任务名或任务 ID">
+                   maxlength="256" th:placeholder="#{page.import.taskNamePlaceholder}">
             <datalist id="importTaskNames"></datalist>
-            <div class="hint">填写已有任务名或任务 ID：本次批次并入该任务（不新建任务）；填写新名称：用它新建任务；留空：沿用默认命名（Untitled）。</div>
+            <div class="hint" th:text="#{page.import.taskNameHint}">填写已有任务名或任务 ID：本次批次并入该任务（不新建任务）；填写新名称：用它新建任务；留空：沿用默认命名（Untitled）。</div>
           </div>
         </div>
         <div class="params wizard-params">
           <div class="field range-field">
-            <label>读取范围</label>
+            <label th:text="#{page.import.range}">读取范围</label>
             <div class="range-grid">
               <div class="range-item">
-                <span class="range-label">列名行号</span>
-                <input type="number" id="headerRow" min="1" step="1" aria-label="列名行号">
+                <span class="range-label" th:text="#{page.import.headerRow}">列名行号</span>
+                <input type="number" id="headerRow" min="1" step="1" th:aria-label="#{page.import.headerRow}">
               </div>
               <div class="range-item">
-                <span class="range-label">定义起始列</span>
-                <input type="number" id="tradeStartColumn" min="1" step="1" aria-label="定义起始列">
+                <span class="range-label" th:text="#{page.import.startColumn}">定义起始列</span>
+                <input type="number" id="tradeStartColumn" min="1" step="1" th:aria-label="#{page.import.startColumn}">
               </div>
               <div class="range-item">
-                <span class="range-label">结束列</span>
+                <span class="range-label" th:text="#{page.import.endColumn}">结束列</span>
                 <span class="range-control">
-                  <input type="number" id="tradeEndColumn" min="1" step="1" placeholder="末尾"
-                         aria-label="结束列">
+                  <input type="number" id="tradeEndColumn" min="1" step="1" th:placeholder="#{page.import.lastPlaceholder}"
+                         th:aria-label="#{page.import.endColumn}">
                   <button type="button" class="range-bound" id="boundEndColumn"
-                          title="设为最后一个有数据的列" aria-label="设为最后一个有数据的列">
+                          th:title="#{page.import.lastColumnHint}" th:aria-label="#{page.import.lastColumnHint}">
                     <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none"
                          stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
                          stroke-linejoin="round" aria-hidden="true">
@@ -87,16 +87,16 @@
                 </span>
               </div>
               <div class="range-item">
-                <span class="range-label">数据起始行</span>
-                <input type="number" id="dataStartRow" min="1" step="1" aria-label="数据起始行">
+                <span class="range-label" th:text="#{page.import.dataStartRow}">数据起始行</span>
+                <input type="number" id="dataStartRow" min="1" step="1" th:aria-label="#{page.import.dataStartRow}">
               </div>
               <div class="range-item">
-                <span class="range-label">数据结束行</span>
+                <span class="range-label" th:text="#{page.import.dataEndRow}">数据结束行</span>
                 <span class="range-control">
-                  <input type="number" id="dataEndRow" min="1" step="1" placeholder="末尾"
-                         aria-label="数据结束行">
+                  <input type="number" id="dataEndRow" min="1" step="1" th:placeholder="#{page.import.lastPlaceholder}"
+                         th:aria-label="#{page.import.dataEndRow}">
                   <button type="button" class="range-bound" id="boundEndRow"
-                          title="设为最后一个有数据的行" aria-label="设为最后一个有数据的行">
+                          th:title="#{page.import.lastRowHint}" th:aria-label="#{page.import.lastRowHint}">
                     <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none"
                          stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
                          stroke-linejoin="round" aria-hidden="true">
@@ -109,22 +109,22 @@
           </div>
           <span class="v-sep" aria-hidden="true"></span>
           <div class="field option-field">
-            <label>导入选项</label>
+            <label th:text="#{page.import.options}">导入选项</label>
             <div class="setting-list">
-              <label class="setting"><input type="checkbox" id="includeManagedColumns" checked>导入管理列</label>
-              <label class="setting"><input type="checkbox" id="includeUnmappedColumns">导入未映射列</label>
-              <label class="setting"><input type="checkbox" id="stopAtEmptyRow">空行前停止</label>
-              <label class="setting"><input type="checkbox" id="stopAtFirstError" checked>错误行前停止</label>
+              <label class="setting"><input type="checkbox" id="includeManagedColumns" checked><span th:text="#{page.import.includeManaged}">导入管理列</span></label>
+              <label class="setting"><input type="checkbox" id="includeUnmappedColumns"><span th:text="#{page.import.includeUnmapped}">导入未映射列</span></label>
+              <label class="setting"><input type="checkbox" id="stopAtEmptyRow"><span th:text="#{page.import.stopAtEmptyRow}">空行前停止</span></label>
+              <label class="setting"><input type="checkbox" id="stopAtFirstError" checked><span th:text="#{page.import.stopAtFirstError}">错误行前停止</span></label>
             </div>
           </div>
         </div>
 
         <div class="legend hidden" id="previewLegend">
-          <span class="trade">交易字段</span>
-          <span class="managed">管理列</span>
-          <span class="unmapped">未映射列</span>
-          <span class="fx"><i class="fx-flag">ƒ</i> 公式单元格</span>
-          <span class="space"><i class="space-flag">⇥</i> 值首尾有空格</span>
+          <span class="trade" th:text="#{page.import.legendTrade}">交易字段</span>
+          <span class="managed" th:text="#{page.import.legendManaged}">管理列</span>
+          <span class="unmapped" th:text="#{page.import.legendUnmapped}">未映射列</span>
+          <span class="fx"><i class="fx-flag">ƒ</i> <span th:text="#{page.import.legendFormula}">公式单元格</span></span>
+          <span class="space"><i class="space-flag">⇥</i> <span th:text="#{page.import.legendSpace}">值首尾有空格</span></span>
         </div>
 
         <div class="table-wrap" id="previewWrap" style="max-height:46vh">
@@ -134,39 +134,39 @@
           </table>
         </div>
         <div class="preview-pager" id="previewPager">
-          <button class="tool-btn small" id="previewFirst" type="button" title="第一页">«</button>
-          <button class="tool-btn small" id="previewPrev" type="button" title="上一页">‹</button>
+          <button class="tool-btn small" id="previewFirst" type="button" th:title="#{pager.first}">«</button>
+          <button class="tool-btn small" id="previewPrev" type="button" th:title="#{pager.prev}">‹</button>
           <span class="mono-sm" id="previewRange"></span>
-          <button class="tool-btn small" id="previewNext" type="button" title="下一页">›</button>
-          <button class="tool-btn small" id="previewLast" type="button" title="最后一页">»</button>
-          <label class="mono-sm preview-page-size">每页
+          <button class="tool-btn small" id="previewNext" type="button" th:title="#{pager.next}">›</button>
+          <button class="tool-btn small" id="previewLast" type="button" th:title="#{pager.last}">»</button>
+          <label class="mono-sm preview-page-size"><span th:text="#{pager.perPage}">每页</span>
             <select id="previewPageSize">
               <option value="20">20</option>
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="200">200</option>
-            </select> 行
+            </select> <span th:text="#{pager.rowsWord}">行</span>
           </label>
         </div>
 
         <div id="previewStats" class="mono-sm" style="margin-top:10px"></div>
 
         <details class="issues-panel" id="previewIssuePanel">
-          <summary id="previewIssueSummary">问题</summary>
+          <summary id="previewIssueSummary" th:text="#{page.import.issues}">问题</summary>
           <div class="issues" id="previewIssues"></div>
           <div class="issue-limit">
-            <label class="setting"><input type="checkbox" id="issueGroupByRow">按行聚合</label>
+            <label class="setting"><input type="checkbox" id="issueGroupByRow"><span th:text="#{page.import.groupByRow}">按行聚合</span></label>
             <span class="v-sep short" aria-hidden="true"></span>
-            <label for="issueInlineLimit">问题清单展开上限</label>
+            <label for="issueInlineLimit" th:text="#{page.import.inlineLimit}">问题清单展开上限</label>
             <input type="number" id="issueInlineLimit" min="5" max="200" step="1" value="10">
-            <span class="hint">超过该条数时，点「更多…」在独立面板中分页查看</span>
+            <span class="hint" th:text="#{page.import.inlineLimitHint}">超过该条数时，点「更多…」在独立面板中分页查看</span>
           </div>
         </details>
       </div>
     </section>
 
     <section class="panel hidden" id="resultPanel">
-      <div class="panel-head"><h3 id="resultTitle">导入结果</h3></div>
+      <div class="panel-head"><h3 id="resultTitle" th:text="#{page.import.result}">导入结果</h3></div>
       <div class="panel-body" id="resultBody"></div>
     </section>
     </div>

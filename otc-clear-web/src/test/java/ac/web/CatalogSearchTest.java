@@ -99,4 +99,17 @@ class CatalogSearchTest extends AbstractIntegrationTest {
         assertThat(page.body()).contains("Product field definition");
         assertThat(page.body()).contains("Metadata");
     }
+
+    /** The top bar lists the theme before the language, and the light theme is just "浅色". */
+    @Test
+    void theTopBarListsTheThemeBeforeTheLanguage() {
+        var page = api.get("/archives");
+        assertThat(page.status()).isEqualTo(200);
+        String body = page.body();
+        assertThat(body.indexOf("id=\"themeSelect\"")).as("theme select comes first")
+                .isPositive().isLessThan(body.indexOf("id=\"langSelect\""));
+        assertThat(body).contains(">浅色<");
+        // the configured default theme reaches the page before the scripts run
+        assertThat(body).contains("name=\"app-theme\"");
+    }
 }

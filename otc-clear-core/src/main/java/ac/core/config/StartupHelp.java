@@ -44,8 +44,10 @@ public final class StartupHelp {
 
                 Data
                   --init-database             wipe the data of the resolved tenant, then create a fresh
-                                              database with the factory definitions (built-in type
-                                              sets, product groups and starter products).
+                                              database with the metadata the application depends on
+                                              (built-in type sets and the required values). No product
+                                              is created; add -Dapp.seed.sample-catalogue=true to start
+                                              from the sample catalogue instead.
                                               Only that tenant directory is touched. The data is not
                                               deleted until YES is typed at the prompt.
 
@@ -65,6 +67,9 @@ public final class StartupHelp {
                   -Dapp.data-root=<dir>       data root, default ./data (or APP_DATA_ROOT)
                   -Dspring.profiles.active=X  X is dev (default) or prod
                   -Dapp.ui.show-tenant=true   show the tenant identifier in the shell
+                  -Dapp.seed.sample-catalogue=true
+                                              install the sample catalogue database into a tenant that
+                                              has no database yet (never replaces an existing one)
 
                 Examples
                   run-tenant-prod.cmd hkex-otc 8080

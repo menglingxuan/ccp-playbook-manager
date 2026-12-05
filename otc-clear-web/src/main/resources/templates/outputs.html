@@ -1,22 +1,23 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('外部任务')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.outputs.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('outputs')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title">外部任务</h2>
-      <div class="page-sub">外部任务产出与派发记录（原「产出浏览」）。</div>
+      <h2 class="page-title" th:text="#{page.outputs.title}">外部任务</h2>
+      <div class="page-sub" th:text="#{page.outputs.subtitle}">外部任务产出与派发记录（原「产出浏览」）。</div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="refreshOutputsBtn">刷新</button>
+      <button class="tool-btn" id="refreshOutputsBtn" th:text="#{common.refresh}">刷新</button>
     </div>
   </div>
 
   <div class="toolbar">
-    <input type="search" id="outputJobFilter" placeholder="按来源任务 ID 过滤…" aria-label="按来源任务 ID 过滤…">
+    <input type="search" id="outputJobFilter" th:placeholder="#{page.outputs.filter}"
+               th:aria-label="#{page.outputs.filter}">
     <div class="spacer"></div>
   </div>
 
@@ -25,8 +26,8 @@
       <table>
         <thead>
         <tr>
-          <th>文件</th><th>外部任务</th><th>状态</th><th class="num">大小</th>
-          <th class="num">用例</th><th>发现时间</th><th>说明</th><th>操作</th>
+          <th th:text="#{page.outputs.col.file}">文件</th><th th:text="#{page.outputs.col.job}">外部任务</th><th th:text="#{common.status}">状态</th><th class="num" th:text="#{page.outputs.col.size}">大小</th>
+          <th class="num" th:text="#{page.outputs.col.cases}">用例</th><th th:text="#{page.outputs.col.discovered}">发现时间</th><th th:text="#{page.outputs.col.message}">说明</th><th th:text="#{page.outputs.col.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="outputRows"></tbody>

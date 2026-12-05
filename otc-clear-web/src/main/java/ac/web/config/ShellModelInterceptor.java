@@ -29,6 +29,18 @@ public class ShellModelInterceptor implements HandlerInterceptor {
         if (modelAndView != null) {
             modelAndView.addObject("auditEnabled", properties.getAudit().isEnabled());
             modelAndView.addObject("showTenant", properties.getUi().isShowTenant());
+            // the shell reads this before its first render, so the configured theme applies without a
+            // flash; a visitor who picked another theme keeps it through localStorage
+            modelAndView.addObject("themeClass", themeClass());
         }
+    }
+
+    /** Configured default theme as a body class, empty for the light theme that needs none. */
+    private String themeClass() {
+        String theme = properties.getUi().getDefaultTheme();
+        if (theme == null || theme.isBlank() || "light".equalsIgnoreCase(theme.trim())) {
+            return "";
+        }
+        return theme.trim();
     }
 }

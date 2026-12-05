@@ -17,6 +17,8 @@ async function loadContext() {
       ${tenantRow}
       <div class="k">数据目录</div><div class="v">${ui.escapeHtml(ctx.dataRoot)}</div>
       <div class="k">版本</div><div class="v">${ui.escapeHtml(ctx.version)}</div>
+      <div class="k">结构版本</div><div class="v">${ui.escapeHtml(ctx.schemaVersion || '—')}</div>
+      <div class="k">数据版本</div><div class="v">${ctx.dataVersion ?? '—'}</div>
       <div class="k">数据库</div><div class="v">${ui.escapeHtml(ctx.database || '—')}</div>
       <div class="k">配置档</div><div class="v">${ui.escapeHtml(profiles)}</div>
       ${auditRow}

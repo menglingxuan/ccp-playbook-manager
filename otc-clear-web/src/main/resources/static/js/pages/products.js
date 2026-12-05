@@ -6,6 +6,9 @@ import { bindDefinitionBackup } from '../definition-backup.js';
 
 const t = ui.t;
 
+/** Built-in role that marks a managed column; such a column can never be the key field. */
+const MANAGED_ROLE_ID = '30000000-0000-4000-8000-000000000002';
+
 const state = {
   groups: [],
   groupId: null,
@@ -272,6 +275,9 @@ function applyLockUi() {
   ui.byId('btnQuickFields').classList.toggle('hidden', !inheriting);
   ui.byId('btnAddField').disabled = !editable || !inheriting;
   ui.byId('btnQuickFields').disabled = !editable || !inheriting;
+  // the key field is chosen on the field list itself, so it needs an unlocked inheriting base
+  ui.byId('btnKeyField').classList.toggle('hidden', !inheriting);
+  ui.byId('btnKeyField').disabled = !editable || !inheriting;
   // a group without an id only collects base products whose group value is gone
   ui.byId('btnNewBase').disabled = !currentGroup()?.id;
 }
@@ -415,7 +421,11 @@ async function loadGroups() {
 async function loadBase(baseId) {
   state.baseId = baseId;
   state.base = baseId ? await api.get(`/api/catalog/base-products/${baseId}`) : null;
-  state.baseLocked = true;
+  // a standalone base product never defines fields, so it opens locked like any other filled
+  // definition; an empty inheriting list has nothing to protect and opens unlocked so the first
+  // field can be added without an extra click
+  const standalone = state.base?.baseProduct?.fieldMode === 'STANDALONE';
+  state.baseLocked = standalone || (state.base?.fields?.length || 0) > 0;
   renderBaseList();
   renderBasePanel();
 }
@@ -561,6 +571,60 @@ function openBaseMetaEditor() {
       modal.close();
       ui.toast(t('products.toast.baseSaved'), 'ok');
       await refreshBase(summary.id);
+    } catch (error) {
+      ui.showError(error);
+    }
+  });
+}
+
+/**
+ * Chooses the key column of a definition.
+ *
+ * <p>The key is a definition attribute only: it names the column that identifies a case, which the
+ * clone naming template and the case list title read. It has no relation to any database key, and
+ * the add / edit field dialogs never touch it.
+ */
+function openKeyFieldDialog({ kind, ownerId, fields, onSaved }) {
+  const candidates = (fields || [])
+    .filter((field) => field.valueType === 'TEXT' && field.roleId !== MANAGED_ROLE_ID);
+  if (!candidates.length) {
+    ui.toast(t('products.key.noCandidate'), 'warn');
+    return;
+  }
+  const current = candidates.find((field) => field.keyField);
+  const url = kind === 'BASE'
+    ? `/api/catalog/base-products/${ownerId}/key-field`
+    : `/api/catalog/products/${ownerId}/key-field`;
+  const option = (value, label) => `
+    <label class="key-opt">
+      <input type="radio" name="keyPick" value="${ui.escapeHtml(value)}"${
+  (current ? current.id : '') === value ? ' checked' : ''}>
+      <span class="key-opt-name">${label}</span>
+    </label>`;
+  const body = `
+    <div class="params">
+      <div class="field">
+        <label>${ui.escapeHtml(t('products.key.label'))}</label>
+        <div class="key-list">
+          ${option('', ui.escapeHtml(t('products.key.none')))}
+          ${candidates.map((field) => option(field.id,
+    `${ui.escapeHtml(field.header)}<span class="key-opt-meta">${
+      ui.escapeHtml(field.valueTypeLabel)}</span>`)).join('')}
+        </div>
+        <div class="hint">${ui.escapeHtml(t('products.key.hint'))}</div>
+      </div>
+    </div>`;
+  const modal = ui.openModal(t('products.key.title'), body,
+    `<button class="tool-btn" id="kfCancel">${ui.escapeHtml(t('common.cancel'))}</button>
+     <button class="tool-btn primary" id="kfSave">${ui.escapeHtml(t('common.save'))}</button>`);
+  modal.root.querySelector('#kfCancel').addEventListener('click', modal.close);
+  modal.root.querySelector('#kfSave').addEventListener('click', async () => {
+    const picked = modal.root.querySelector('input[name="keyPick"]:checked');
+    try {
+      await api.put(url, { fieldId: picked && picked.value ? picked.value : null });
+      modal.close();
+      ui.toast(picked && picked.value ? t('products.key.saved') : t('products.key.cleared'), 'ok');
+      await onSaved();
     } catch (error) {
       ui.showError(error);
     }
@@ -907,8 +971,8 @@ function closeDrawer() {
   drawerTable = null;
 }
 
-function lockButtonHtml() {
-  return `<button class="icon-btn" id="pdLock" aria-pressed="false" title="${ui.escapeHtml(t('products.lock.unlock'))}">
+function lockButtonHtml(locked) {
+  return `<button class="icon-btn" id="pdLock" aria-pressed="${locked ? 'false' : 'true'}" title="${ui.escapeHtml(locked ? t('products.lock.unlock') : t('products.lock.lock'))}">
       <svg class="ico lock-on" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
            stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M4.6 7.2V5.4a3.4 3.4 0 0 1 6.8 0v1.8M3.6 7.2h8.8v5.4a1 1 0 0 1-1 1H4.6a1 1 0 0 1-1-1V7.2z"></path>
@@ -930,7 +994,8 @@ function renderDrawer(detail) {
   closeDrawer();
   state.productId = detail.product.id;
   state.productFields = detail.fields || [];
-  state.drawerLocked = true;
+  // same rule as the base product list: an empty field list opens unlocked, a filled one stays locked
+  state.drawerLocked = state.productFields.length > 0;
   const product = detail.product;
   // a standalone base product leaves the complete definition to each of its products
   const standalone = isStandalone(state.base);
@@ -961,20 +1026,22 @@ function renderDrawer(detail) {
                 <path d="M2.6 4.4h5.2v5.2H2.6zM8.2 6.4h5.2v5.2H8.2z"></path>
               </svg>
             </button>
-            ${lockButtonHtml()}
-            ${standalone ? `<button class="icon-btn primary" id="pdAddField"
+            ${lockButtonHtml(state.drawerLocked)}
+            ${standalone ? `<button class="icon-btn" id="pdKeyField"
+                title="${ui.escapeHtml(t('products.btn.keyField'))}"
+                aria-label="${ui.escapeHtml(t('products.btn.keyField'))}">
+              ${ui.icon('key')}
+            </button>
+            <button class="icon-btn primary" id="pdAddField"
                 title="${ui.escapeHtml(t('products.btn.productAddField'))}">
               <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <path d="M8 3v10M3 8h10"></path>
               </svg>
             </button>
-            <button class="icon-btn" id="pdQuickFields"
+            <button class="icon-btn primary" id="pdQuickFields"
                 title="${ui.escapeHtml(t('products.btn.productQuickFields'))}">
-              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3 3h10v10H3zM3 6.4h10M6.6 6.4V13"></path>
-              </svg>
+              ${ui.icon('quick-field')}
             </button>` : `<button class="icon-btn" id="pdSync"
                 title="${ui.escapeHtml(t('products.drawer.syncHint'))}">
               <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -1033,6 +1100,11 @@ function renderDrawer(detail) {
     lockButton.setAttribute('aria-pressed', String(!state.drawerLocked));
     lockButton.title = state.drawerLocked ? t('products.lock.unlock') : t('products.lock.lock');
     drawerTable.setLocked(state.drawerLocked);
+    // the key field is a definition change, so it follows the same lock as add and delete
+    const keyButton = overlay.querySelector('#pdKeyField');
+    if (keyButton) {
+      keyButton.disabled = state.drawerLocked;
+    }
   });
   const syncButton = overlay.querySelector('#pdSync');
   if (syncButton) {
@@ -1057,6 +1129,22 @@ function renderDrawer(detail) {
   const addFieldButton = overlay.querySelector('#pdAddField');
   if (addFieldButton) {
     addFieldButton.addEventListener('click', () => openOwnedFieldEditor(product, null));
+  }
+  const keyFieldButton = overlay.querySelector('#pdKeyField');
+  if (keyFieldButton) {
+    keyFieldButton.disabled = state.drawerLocked;
+    keyFieldButton.addEventListener('click', () => {
+      if (state.drawerLocked) {
+        ui.toast(t('products.lock.actionHint'), 'error');
+        return;
+      }
+      openKeyFieldDialog({
+        kind: 'PRODUCT',
+        ownerId: product.id,
+        fields: state.productFields,
+        onSaved: () => refreshDrawerKeepingLock(product.id),
+      });
+    });
   }
   const quickFieldsButton = overlay.querySelector('#pdQuickFields');
   if (quickFieldsButton) {
@@ -1521,18 +1609,21 @@ function openQuickFields(target) {
       body = rows.length
         ? rows.map((values, index) => `<tr><td class="qf-col-index">${
           page * limit + index + 1}</td>${
-          values.map((value) => `<td>${ui.escapeHtml(value) || '<span class="qf-empty-cell">—</span>'}</td>`)
+          values.map((value) => `<td>${value === null || value === undefined || value === ''
+            ? '' : ui.clipCell(value)}</td>`)
             .join('')}</tr>`).join('')
         : `<tr><td colspan="${columns.length + 1}" class="empty">${
           ui.escapeHtml(t('products.quick.rows.empty'))}</td></tr>`;
     }
     rowsTable.innerHTML = head + `<tbody>${body}</tbody>`;
+    const clipped = ui.bindClipCells(rowsTable);
     pageLabel.textContent = t('products.quick.rows.page', page + 1, pageCount());
     prevButton.disabled = page <= 0;
     nextButton.disabled = page + 1 >= pageCount();
     rowsSub.textContent = analysis
-      ? t('products.quick.rows.total', analysis.totalRows) + (analysis.truncated
-        ? ' ' + t('products.quick.preview.truncated') : '')
+      ? t('products.quick.rows.total', analysis.totalRows)
+        + (clipped ? ' · ' + t('products.quick.rows.expandHint') : '')
+        + (analysis.truncated ? ' ' + t('products.quick.preview.truncated') : '')
       : t('products.quick.rows.empty');
   };
 
@@ -1619,7 +1710,7 @@ function openQuickFields(target) {
         <td class="qf-col-index${column.emptyCount ? ' qf-col-warn' : ''}">${column.emptyCount || '—'}</td>
         <td><span class="qf-badge ${column.exists ? 'is-muted' : 'is-new'}">${ui.escapeHtml(
     column.exists ? t('products.quick.status.exists') : t('products.quick.status.new'))}</span></td>
-        <td class="qf-sample">${ui.escapeHtml(column.sample || '—')}</td>
+        <td class="qf-sample">${ui.escapeHtml(column.sample || '')}</td>
       </tr>`;
     }).join('');
     fieldsTable.innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
@@ -2489,6 +2580,19 @@ async function init() {
     state.baseId ? { type: 'BASE', id: state.baseId } : null));
   ui.on('btnEditBase', 'click', openBaseMetaEditor);
   ui.on('btnDeleteBase', 'click', deleteBase);
+  ui.on('btnKeyField', 'click', () => {
+    const base = state.base;
+    if (!base || state.baseLocked) {
+      ui.toast(t('products.lock.actionHint'), 'error');
+      return;
+    }
+    openKeyFieldDialog({
+      kind: 'BASE',
+      ownerId: base.baseProduct.id,
+      fields: base.fields || [],
+      onSaved: () => refreshBaseKeepingLock(base.baseProduct.id),
+    });
+  });
   ui.on('btnAddField', 'click', () => openFieldEditor(null));
   ui.on('btnQuickFields', 'click', () => openQuickFields({ kind: 'BASE' }));
   ui.on('btnNewProduct', 'click', openProductCreator);

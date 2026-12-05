@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('导入任务')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.tasks.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('tasks')}"></header>
 
@@ -10,15 +10,16 @@
   <div class="filters" id="taskChips"></div>
 
   <div class="toolbar">
-    <input type="search" id="taskSearch" placeholder="搜索 任务 ID / 任务名称 / 文件名 / 基产品" aria-label="搜索 任务 ID / 任务名称 / 文件名 / 基产品">
+    <input type="search" id="taskSearch" th:placeholder="#{page.tasks.search}"
+           th:aria-label="#{page.tasks.search}">
     <select id="taskProduct"></select>
-    <label class="toolbar-date">创建日期
-      <input type="date" id="taskFrom" aria-label="创建日期起">
+    <label class="toolbar-date"><span th:text="#{page.tasks.date}">创建日期</span>
+      <input type="date" id="taskFrom" th:aria-label="#{page.tasks.dateFrom}">
       <span class="muted">–</span>
-      <input type="date" id="taskTo" aria-label="创建日期止">
+      <input type="date" id="taskTo" th:aria-label="#{page.tasks.dateTo}">
     </label>
     <div class="spacer"></div>
-    <button class="tool-btn primary" id="newImportBtn">新建导入</button>
+    <button class="tool-btn primary" id="newImportBtn" th:text="#{page.tasks.new}">新建导入</button>
   </div>
 
   <section class="panel">
@@ -26,15 +27,15 @@
       <table id="taskTable">
         <thead>
         <tr>
-          <th class="id-col" title="任务 ID 为每次导入随机生成的 UUID">任务 ID</th>
-          <th class="name-col th-sort" data-sort="name" tabindex="0" title="按任务名称排序：升序 / 降序 / 原始顺序">任务名称<span class="sort-arrow"></span></th>
-          <th>类型</th>
-          <th class="source-col">源文件</th>
-          <th class="num th-sort" data-sort="batches" tabindex="0" title="按批次数排序：升序 / 降序 / 原始顺序">批次数<span class="sort-arrow"></span></th>
-          <th>基产品</th>
-          <th class="th-sort" data-sort="created" tabindex="0" title="按创建时间排序：升序 / 降序 / 原始顺序（默认倒序）">创建时间<span class="sort-arrow"></span></th>
-          <th class="remark-col">备注</th>
-          <th data-no-resize="true">操作</th>
+          <th class="id-col" th:title="#{page.tasks.col.idHint}"><span th:text="#{page.tasks.col.id}">任务 ID</span></th>
+          <th class="name-col th-sort" data-sort="name" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.tasks.col.name}">任务名称</span><span class="sort-arrow"></span></th>
+          <th th:text="#{page.tasks.col.type}">类型</th>
+          <th class="source-col" th:text="#{page.tasks.col.source}">源文件</th>
+          <th class="num th-sort" data-sort="batches" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.tasks.col.batches}">批次数</span><span class="sort-arrow"></span></th>
+          <th th:text="#{page.tasks.col.baseProduct}">基产品</th>
+          <th class="th-sort" data-sort="created" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.tasks.col.created}">创建时间</span><span class="sort-arrow"></span></th>
+          <th class="remark-col" th:text="#{common.remark}">备注</th>
+          <th data-no-resize="true" th:text="#{common.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="taskRows"></tbody>
@@ -45,7 +46,7 @@
     </div>
   </section>
 
-  <p class="footer-note">数据目录由启动参数决定；删除任务会彻底删除其批次、用例与导出记录（不可恢复）。</p>
+  <p class="footer-note" th:text="#{page.tasks.footerNote}">数据目录由启动参数决定；删除任务会彻底删除其批次、用例与导出记录（不可恢复）。</p>
 </main>
 
 <div th:replace="~{fragments/layout :: toast}"></div>

@@ -36,7 +36,7 @@ class ResourceStatsTest extends AbstractIntegrationTest {
 
         Map<String, JsonNode> areas = new java.util.LinkedHashMap<>();
         stats.get("areas").forEach(area -> areas.put(area.get("key").asString(), area));
-        assertThat(areas).containsKeys("uploads", "batches", "exports", "jobs", "db");
+        assertThat(areas).containsKeys("uploads", "batches", "exports", "jobs", "db", "archives");
         assertThat(areas.get("batches").get("bytes").asLong()).isPositive();
         assertThat(areas.get("batches").get("files").asLong()).isPositive();
 

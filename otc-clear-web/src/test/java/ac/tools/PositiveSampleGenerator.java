@@ -84,6 +84,17 @@ public final class PositiveSampleGenerator {
     public static final String FEE_AMOUNT = "Fee Amount";
 
     private static final LocalDate BASE_DATE = LocalDate.of(2026, 1, 15);
+
+    /** Remark of roughly a hundred characters, so a table cell has to truncate it. */
+    static final String LONG_REMARK = "季末集中录入的批量交易，备注里带逗号, 也带\"双引号\"，"
+            + "kept for the quarter end reconciliation of the OTC clearing desk, two batches.";
+
+    /** Remark of three lines, so the sample also carries a value with line breaks. */
+    static final String MULTILINE_REMARK = """
+            第一行：交易对手方要求分两批结算
+            第二行：第一批 2026-01-20，第二批 2026-02-03
+            第三行：联系人 张伟，电话 +86 21 5555 0100""";
+
     /** Day of the month used by the slash formats: above 12 so month and day cannot be swapped. */
     private static final int SLASH_DAY = 27;
     private static final DateTimeFormatter MONTH_NAME = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ROOT);
@@ -139,6 +150,17 @@ public final class PositiveSampleGenerator {
         /** True when the value is stored as a native number, so formulas can compute with it. */
         public boolean numericCell() {
             return this == INT_PLAIN || this == DEC_PLAIN;
+        }
+
+        /**
+         * True when the value is stored as a native date instead of its spelling.
+         *
+         * <p>{@code Trade Date} is the source of the {@code YEAR} / {@code EOMONTH} formulas: the
+         * export recalculation writes the imported value back as a real date, so the sample has to
+         * carry a real date as well, otherwise the formula fails there and only there.
+         */
+        public boolean dateCell() {
+            return this == DATE_ISO;
         }
 
         /**
@@ -538,8 +560,11 @@ public final class PositiveSampleGenerator {
                     }
                 } else if (column.format().numericCell()) {
                     cell.setCellValue(Double.parseDouble(text(column.format(), rowIndex)));
+                } else if (column.format().dateCell()) {
+                    cell.setCellValue(LocalDate.parse(text(column.format(), rowIndex), ISO_DATE));
+                    cell.setCellStyle(dateStyle);
                 } else {
-                    cell.setCellValue(text(column.format(), rowIndex));
+                    cell.setCellValue(valueOf(column, rowIndex));
                 }
             }
         }
@@ -554,6 +579,9 @@ public final class PositiveSampleGenerator {
      * the header row, start column and end column settings of the wizard.
      */
     private static void writeMultiProductSheet(Sheet sheet) {
+        CreationHelper helper = sheet.getWorkbook().getCreationHelper();
+        CellStyle dateStyle = sheet.getWorkbook().createCellStyle();
+        dateStyle.setDataFormat(helper.createDataFormat().getFormat("yyyy-mm-dd"));
         for (Block block : multiProductBlocks()) {
             int rowIndex = block.headerRow();
             if (block.title() != null) {
@@ -570,7 +598,13 @@ public final class PositiveSampleGenerator {
                         ? sheet.createRow(rowIndex + 1 + dataRow) : sheet.getRow(rowIndex + 1 + dataRow);
                 for (int index = 0; index < block.columns().size(); index++) {
                     Column column = block.columns().get(index);
-                    row.createCell(block.startColumn() + index).setCellValue(text(column.format(), dataRow));
+                    Cell cell = row.createCell(block.startColumn() + index);
+                    if (column.format().dateCell()) {
+                        cell.setCellValue(LocalDate.parse(text(column.format(), dataRow), ISO_DATE));
+                        cell.setCellStyle(dateStyle);
+                    } else {
+                        cell.setCellValue(text(column.format(), dataRow));
+                    }
                 }
             }
         }
@@ -672,9 +706,9 @@ public final class PositiveSampleGenerator {
                     + lastExcelRow + ",MATCH(" + tradeId + "," + lookupList + ",0))";
             case FORMULA_CONCATENATE -> "CONCATENATE(" + tradeId + ",\" / \"," + counterparty + ")";
             case FORMULA_TEXT -> "TEXT(" + notional + ",\"#,##0.00\")";
-            // the sample dates are text, so they need DATEVALUE before a date function accepts them
-            case FORMULA_YEAR -> "YEAR(DATEVALUE(" + tradeDate + "))";
-            case FORMULA_EOMONTH -> "EOMONTH(DATEVALUE(" + tradeDate + "),0)";
+            // the source column holds a real date, so the date functions accept it as it is
+            case FORMULA_YEAR -> "YEAR(" + tradeDate + ")";
+            case FORMULA_EOMONTH -> "EOMONTH(" + tradeDate + ",0)";
             case FORMULA_NESTED_IF -> "IF(" + quantity + ">1500,IF(" + notional
                     + ">1234567,\"HIGH NOTIONAL\",\"LOW NOTIONAL\"),\"SMALL\")";
             // the small sheet carries the same type block, so the quantity column letter matches
@@ -749,6 +783,23 @@ public final class PositiveSampleGenerator {
         };
     }
 
+    /**
+     * Remark of one row: mostly the plain quoted text, with a long one and a multi line one mixed in,
+     * so a preview of the file has something to truncate and something to expand.
+     */
+    static String remark(int rowIndex) {
+        return switch (rowIndex % 9) {
+            case 1 -> LONG_REMARK;
+            case 5 -> MULTILINE_REMARK;
+            default -> "含逗号,%d 与\"引号\"的备注".formatted(rowIndex + 1);
+        };
+    }
+
+    /** Text of one plain cell of a column; only the remark column carries the long and multi line rows. */
+    private static String valueOf(Column column, int rowIndex) {
+        return "Remark".equals(column.header()) ? remark(rowIndex) : text(column.format(), rowIndex);
+    }
+
     private static String slashDate(LocalDate date) {
         return "%02d/%02d/%d".formatted(date.getMonthValue(), SLASH_DAY, date.getYear());
     }
@@ -772,7 +823,7 @@ public final class PositiveSampleGenerator {
                 if (index > 0) {
                     line.append(',');
                 }
-                line.append(quote(text(columns.get(index).format(), rowIndex)));
+                line.append(quote(valueOf(columns.get(index), rowIndex)));
             }
             out.append(line).append('\n');
         }

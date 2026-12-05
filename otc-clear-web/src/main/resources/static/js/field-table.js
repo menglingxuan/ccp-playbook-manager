@@ -346,6 +346,10 @@ export function createFieldTable(config) {
             t(blocking ? 'products.dup.errorHint' : 'products.dup.hint'))}">${
             ui.escapeHtml(t('products.dup.badge'))}</span>`
           : '';
+        const keyBadge = field.keyField
+          ? ` <span class="badge info key-badge" title="${ui.escapeHtml(t('products.key.badgeHint'))}">${
+            ui.escapeHtml(t('products.key.badge'))}</span>`
+          : '';
         const baseOrderCell = showBaseOrder
           ? `<td class="num col-no parent-no">${field.baseSortOrder ?? field.sortOrder}</td>`
           : '';
@@ -356,7 +360,7 @@ export function createFieldTable(config) {
         <tr data-field="${field.id}" draggable="${canDrag}" class="${rowClass}">
           <td class="num col-no">${grip}<span class="no-value">${field.sortOrder}</span></td>
           ${baseOrderCell}
-          <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}</td>
+          <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}${keyBadge}</td>
           <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeId))}</span></td>
           <td>${formatCellHtml(field)}</td>
           <td><span class="chip ${roleTone(field.roleId)}">${

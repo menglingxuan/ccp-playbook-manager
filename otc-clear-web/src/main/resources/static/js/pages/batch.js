@@ -338,7 +338,9 @@ async function loadCases() {
       const cellOf = (token) => cells.get(token) || null;
       const line = (token) => {
         const cell = cellOf(token);
-        const value = cell && cell.value !== '' ? ui.escapeHtml(cell.value) : '—';
+        // a data preview shows the value as the file holds it: an empty cell stays empty
+        const value = cell && cell.value !== null && cell.value !== undefined
+          ? ui.escapeHtml(cell.value) : '';
         return `${value}${cell && cell.formula ? '<span class="formula-flag" title="含公式">ƒ</span>' : ''}`;
       };
       const preview = state.columns.preview.map((token) => `
@@ -876,7 +878,7 @@ function openExportPanel() {
         <div class="exp-override-item">
           <span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>
           <strong>${ui.escapeHtml(override.header)}</strong>
-          <span class="mono">${ui.escapeHtml(override.display || '—')}</span>
+          <span class="mono">${ui.escapeHtml(override.display || '')}</span>
           <button class="tool-btn small danger" data-remove-override="${index}">移除</button>
         </div>`).join('')
       : '<div class="muted exp-override-empty">未添加：导出的值来自用例当前存库的数据。</div>';
@@ -999,7 +1001,7 @@ function showExportSaved(modal, result) {
         ${overrides.map((override) => `<div class="exp-override-item">
           <span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>
           <strong>${ui.escapeHtml(override.header)}</strong>
-          <span class="mono">${ui.escapeHtml(override.display || '—')}</span></div>`).join('')}
+          <span class="mono">${ui.escapeHtml(override.display || '')}</span></div>`).join('')}
       </div>` : '';
   const formulaBlock = failedCells ? `
       <div class="export-saved-overrides">
@@ -1458,7 +1460,7 @@ function renderBulkFieldInfo(root, field) {
     chips.push('<span class="badge warn">必填</span>');
   }
   if (field.keyField) {
-    chips.push('<span class="badge info">唯一键</span>');
+    chips.push('<span class="badge info">主键</span>');
   }
   chips.push(`<span class="chip muted">${field.role === 'MANAGED' ? '管理列' : '交易字段'}</span>`);
   box.hidden = false;
@@ -1521,7 +1523,7 @@ function syncBulkHints(root) {
     notes.push('管理列不支持批量设置公式。');
   }
   if (field && field.keyField) {
-    notes.push('唯一键字段只能更新单条用例；批量设为同一值会被拒绝。');
+    notes.push('主键字段只能更新单条用例；批量设为同一值会被拒绝。');
   }
   if (!root.querySelector('#bulkSet').hidden && root.querySelector('#bulkSet').value) {
     notes.push('新值取自所选集合的枚举值。');
@@ -1545,8 +1547,8 @@ function renderBulkResult(root, result) {
           <tr>
             <td class="num">${sample.rowNo}</td>
             <td class="mono">${ui.escapeHtml(sample.testCaseId || ui.shortId(sample.caseId, 8))}</td>
-            <td class="mono">${sample.before ? ui.escapeHtml(sample.before) : '—'}</td>
-            <td class="mono">${sample.after ? ui.escapeHtml(sample.after) : '—'}</td>
+            <td class="mono">${ui.escapeHtml(sample.before || '')}</td>
+            <td class="mono">${ui.escapeHtml(sample.after || '')}</td>
           </tr>`).join('')}</tbody>
       </table>
     </div>` : '';

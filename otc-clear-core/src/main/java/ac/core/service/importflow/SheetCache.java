@@ -32,4 +32,9 @@ public class SheetCache {
     public synchronized void evict(String uploadId) {
         cache.keySet().removeIf(key -> key.startsWith(uploadId + "#"));
     }
+
+    /** Drops every parsed sheet, used after the database was archived or restored. */
+    public synchronized void clear() {
+        cache.clear();
+    }
 }

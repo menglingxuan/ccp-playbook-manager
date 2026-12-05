@@ -35,9 +35,9 @@ public final class ProductViews {
 
     /** Base product field. */
     public record BaseFieldView(String id, String fieldKey, String header, String displayName,
-            List<String> aliases, String valueTypeId, String valueTypeLabel, String roleId, String roleLabel,
-            List<String> tags, boolean required, int sortOrder, String remark, String validationExpr,
-            String format) {
+            List<String> aliases, String valueTypeId, String valueTypeLabel, String valueType,
+            String roleId, String roleLabel, List<String> tags, boolean required, boolean keyField,
+            int sortOrder, String remark, String validationExpr, String format) {
 
         public BaseFieldView {
             aliases = List.copyOf(aliases);
@@ -59,8 +59,9 @@ public final class ProductViews {
      */
     public record ProductFieldView(String id, String baseFieldId, String fieldKey, String header,
             String displayName, List<String> aliases, String valueTypeId, String valueTypeLabel,
-            String roleId, String roleLabel, List<String> tags, boolean required, boolean requiredFromBase,
-            int sortOrder, int baseSortOrder, String remark, String validationExpr, String format) {
+            String valueType, String roleId, String roleLabel, List<String> tags, boolean required,
+            boolean requiredFromBase, boolean keyField, int sortOrder, int baseSortOrder, String remark,
+            String validationExpr, String format) {
 
         public ProductFieldView {
             aliases = List.copyOf(aliases);

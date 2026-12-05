@@ -16,6 +16,7 @@ import ac.core.service.meta.RequiredMeta;
 import ac.core.service.product.ProductSchemaMapper;
 import ac.core.service.product.SchemaRefresher;
 import ac.domain.product.FieldFormats;
+import ac.domain.product.FieldType;
 import ac.domain.validation.RuleSyntaxException;
 import ac.domain.validation.ValidationRule;
 import ac.domain.validation.ValidationRuleType;
@@ -403,6 +404,7 @@ public class DefinitionImportService {
                 rows.add(new Classified(table, row, item, checked.existing()));
             }
         }
+        validateKeyFlags(rows, bundle, snapshot);
         List<PlanItem> items = rows.stream().map(Classified::item).toList();
         int invalid = (int) items.stream().filter(item -> item.status() == Status.INVALID).count();
         if (bundle.rows(DefinitionTable.BASE_FIELD).isEmpty()
@@ -410,6 +412,69 @@ public class DefinitionImportService {
             notes.add("文件中没有 BASE_FIELD 行，产品的字段不会被定义");
         }
         return new Evaluation(rows, items, notes, invalid);
+    }
+
+    /**
+     * Enforces the two rules of {@code key_flag} that the database cannot express: one key column per
+     * definition, and a text column. A violation marks the row invalid here, so a file can never store
+     * a definition that the schema assembler refuses to load.
+     */
+    private void validateKeyFlags(List<Classified> rows, DefinitionBundle bundle, Snapshot snapshot) {
+        Map<String, String> valueTypeLabels = new LinkedHashMap<>();
+        snapshot.items().values().forEach(item -> valueTypeLabels.put(item.id(), item.label()));
+        // the file may add value types of its own, and a key field may use one of them
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.META_ITEM)) {
+            if (isValueTypeSet(row.get("set_id"))) {
+                valueTypeLabels.put(row.get("id"), row.get("label"));
+            }
+        }
+        Map<String, List<Integer>> keyedOwners = new LinkedHashMap<>();
+        for (int index = 0; index < rows.size(); index++) {
+            Classified row = rows.get(index);
+            if (row.item().status() == Status.INVALID || !row.row().getBoolean("key_flag", false)) {
+                continue;
+            }
+            String label = valueTypeLabels.get(row.row().get("value_type_id"));
+            if (label == null || !FieldType.TEXT.name().equalsIgnoreCase(label.trim())) {
+                rows.set(index, invalid(row, "key_flag 只能标在 TEXT 类型的字段上"));
+                continue;
+            }
+            String owner = keyOwner(row);
+            if (owner != null) {
+                keyedOwners.computeIfAbsent(owner, key -> new ArrayList<>()).add(index);
+            }
+        }
+        for (List<Integer> indices : keyedOwners.values()) {
+            if (indices.size() < 2) {
+                continue;
+            }
+            for (int index : indices) {
+                rows.set(index, invalid(rows.get(index), "同一产品定义只能有一列主键（key_flag）"));
+            }
+        }
+    }
+
+    /** Base fields are owned by their base product, product fields by their product. */
+    private static String keyOwner(Classified row) {
+        return switch (row.table()) {
+            case BASE_FIELD -> "BASE_FIELD/" + row.row().get("base_id");
+            case PRODUCT_FIELD -> "PRODUCT_FIELD/" + row.row().get("product_id");
+            default -> null;
+        };
+    }
+
+    private static boolean isValueTypeSet(String setId) {
+        return RequiredMeta.VALUE_TYPE_SET_ID.equals(setId)
+                || RequiredMeta.FIELD_VALUE_TYPE_SET_ID.equals(setId);
+    }
+
+    /** Same row with one more problem and the invalid status. */
+    private static Classified invalid(Classified row, String problem) {
+        PlanItem item = row.item();
+        List<String> messages = new ArrayList<>(item.messages());
+        messages.add(problem);
+        return new Classified(row.table(), row.row(),
+                new PlanItem(item.table(), item.key(), Status.INVALID, messages), row.existing());
     }
 
     /** Classification of one row: the stored counterpart and whether it differs. */

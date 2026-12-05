@@ -1,5 +1,6 @@
 package ac.web.dto;
 
+import ac.core.service.archive.ArchiveManifest;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,8 @@ import java.util.Map;
  * @param showTenant     whether the tenant identifier may be shown in the shell
  * @param dataRoot       storage root
  * @param version        application version
+ * @param schemaVersion  Flyway version applied to the live database
+ * @param dataVersion    archive dump layout version the build reads and writes
  * @param database       database product and version
  * @param profiles       active spring profiles
  * @param auditEnabled   whether the audit entry is available
@@ -19,6 +22,7 @@ import java.util.Map;
  * @param ui             shell display preferences
  * @param exportDefaults default CSV options
  * @param products       available products
+ * @param loadedArchive  archive the current data came from, {@code null} when there is none
  */
 public record ContextView(
         String mode,
@@ -26,13 +30,16 @@ public record ContextView(
         boolean showTenant,
         String dataRoot,
         String version,
+        String schemaVersion,
+        int dataVersion,
         String database,
         List<String> profiles,
         boolean auditEnabled,
         LimitsView limits,
         UiPreferences ui,
         Map<String, Object> exportDefaults,
-        List<ProductView> products) {
+        List<ProductView> products,
+        ArchiveManifest loadedArchive) {
 
     /**
      * Shell display preferences.

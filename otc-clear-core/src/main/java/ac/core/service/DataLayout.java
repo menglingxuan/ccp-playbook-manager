@@ -59,6 +59,26 @@ public class DataLayout {
         return ensureExists(tenantRoot(tenantId).resolve("jobs"));
     }
 
+    /**
+     * Root of the archives of one tenant.
+     *
+     * <p>Archives live next to the tenants, not inside one: {@code --init-database} wipes the tenant
+     * directory and must never take the archives with it.
+     */
+    public Path archivesRoot(String tenantId) {
+        return ensureExists(resolveSafe(root.resolve("archives").resolve(tenantId)));
+    }
+
+    /** Folder of one archive; the id comes from a manifest, so it is validated like a path segment. */
+    public Path archiveFolder(String tenantId, String archiveId) {
+        return resolveSafe(archivesRoot(tenantId).resolve(archiveId));
+    }
+
+    /** Tenant subdirectories holding imported files; the archive moves them as a whole. */
+    public java.util.List<String> dataDirectories() {
+        return java.util.List.of("uploads", "batches", "exports", "jobs");
+    }
+
     /** Job folder layout: {@code jobs/{yyyy}/{MM}/{jobId}}. */
     public Path jobFolder(String tenantId, String jobId, LocalDate date) {
         String monthText = date.getMonthValue() < 10

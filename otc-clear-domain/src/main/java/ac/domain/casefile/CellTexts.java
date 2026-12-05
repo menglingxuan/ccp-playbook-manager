@@ -71,7 +71,7 @@ public record CellTexts(Map<String, String> data, Map<String, String> managed) {
         return data.get(fieldKey);
     }
 
-    /** Text of a managed column, keyed by its storage key such as {@code _Remarks}. */
+    /** Text of a managed column, keyed by its storage key (the declared header). */
     public String managedValue(String storageKey) {
         return managed.get(storageKey);
     }

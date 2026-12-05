@@ -153,7 +153,7 @@ public class CaseCompareService {
             fields.add(new FieldDiff(fieldKey, field.header(), "TRADE", leftValue, rightValue, leftFormula,
                     rightFormula, status));
         }
-        // managed columns keep their own storage keys (for example {@code _Remarks}) in managed_json
+        // managed columns keep their own storage keys in managed_json
         for (String fieldKey : unionManagedKeys(leftManaged, rightManaged)) {
             String leftValue = CaseJsonCodec.textOrNull(leftTexts.managedValue(fieldKey));
             String rightValue = CaseJsonCodec.textOrNull(rightTexts.managedValue(fieldKey));

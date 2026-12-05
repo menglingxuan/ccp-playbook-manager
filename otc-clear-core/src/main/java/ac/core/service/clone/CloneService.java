@@ -86,7 +86,7 @@ public class CloneService {
         Plan plan = plan(tenantId, request);
         if (!plan.conflicts().isEmpty()) {
             throw new ApiException(ac.core.common.ErrorCode.CONFLICT,
-                    "Duplicate trade ids would be created",
+                    "Duplicate key values would be created",
                     Map.of("conflicts", plan.conflicts()));
         }
         LocalDateTime now = time.nowUtc();
@@ -201,14 +201,16 @@ public class CloneService {
         }
 
         List<String> conflicts = new ArrayList<>();
+        String keyLabel = "Key field '" + keyField.header() + "'";
         List<String> existing = caseRepository.existingKeys(tenantId, schema.id(), plannedKeys);
-        existing.stream().limit(20).forEach(key -> conflicts.add("Trade id '" + key + "' already exists"));
+        existing.stream().limit(20)
+                .forEach(key -> conflicts.add(keyLabel + " value '" + key + "' already exists"));
         if (plannedKeys.size() < rows.size()) {
             Set<String> seen = new HashSet<>();
             for (PlannedRow row : rows) {
                 if (!seen.add(row.keyValue())) {
-                    conflicts.add("Generated trade id '" + row.keyValue() + "' appears more than once, "
-                            + "use a template with {seq} or {uuid}");
+                    conflicts.add("Generated value '" + row.keyValue() + "' of " + keyLabel
+                            + " appears more than once, use a template with {seq} or {uuid}");
                     break;
                 }
             }

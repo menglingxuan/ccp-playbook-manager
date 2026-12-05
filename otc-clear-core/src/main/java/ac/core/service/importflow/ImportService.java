@@ -27,6 +27,7 @@ import ac.domain.casefile.IssueLevel;
 import ac.domain.casefile.UnresolvedFormula;
 import ac.domain.casefile.ValidationIssue;
 import ac.domain.layout.SheetLayout;
+import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
 import ac.domain.table.RawTable;
 import ac.domain.validation.ValidationOptions;
@@ -180,7 +181,7 @@ public class ImportService {
                 }
 
                 DuplicateFilter duplicateFilter = filterDuplicateKeys(analysis, issues,
-                        request.stopAtFirstErrorEnabled());
+                        request.stopAtFirstErrorEnabled(), keyLabel(schema));
                 RuleFilter ruleFilter = withRuleIssues(tenantId, schema, duplicateFilter.rows(), issues,
                         request.stopAtFirstErrorEnabled());
                 List<CaseRow> rows = ruleFilter.rows();
@@ -311,7 +312,7 @@ public class ImportService {
      * also ends the sheet, so the rows behind it are neither imported nor counted as invalid.
      */
     private DuplicateFilter filterDuplicateKeys(SheetAnalysis analysis,
-            List<ValidationIssue> issues, boolean stopAtFirstError) {
+            List<ValidationIssue> issues, boolean stopAtFirstError, String keyLabel) {
         List<CaseRow> rows = new ArrayList<>(analysis.rows());
         Map<String, Long> counts = new LinkedHashMap<>();
         for (CaseRow row : rows) {
@@ -327,7 +328,7 @@ public class ImportService {
             return new DuplicateFilter(rows, 0);
         }
         repeated.stream().limit(10).forEach(key -> issues.add(ValidationIssue.warn("KEY_DUPLICATE",
-                "Trade id '" + key + "' appears " + counts.get(key) + " times in the sheet")));
+                keyLabel + " value '" + key + "' appears " + counts.get(key) + " times in the sheet")));
         if (!properties.getImportRules().isRejectDuplicateKey()) {
             return new DuplicateFilter(rows, 0);
         }
@@ -347,11 +348,11 @@ public class ImportService {
             }
         }
         issues.add(ValidationIssue.error("KEY_DUPLICATE",
-                rejected + " row(s) rejected because their trade id repeats in the sheet"));
+                rejected + " row(s) rejected because the " + keyLabel + " value repeats in the sheet"));
         if (stoppedAt != null) {
             issues.add(ValidationIssue.warn("IMPORT_STOPPED",
-                    "Import stopped before row " + stoppedAt.sourceRow() + ": trade id '"
-                            + stoppedAt.keyValue() + "' repeats in the sheet, "
+                    "Import stopped before row " + stoppedAt.sourceRow() + ": the " + keyLabel
+                            + " value '" + stoppedAt.keyValue() + "' repeats in the sheet, "
                             + (rows.size() - filtered.size() - 1) + " row(s) not imported"));
         }
         return new DuplicateFilter(filtered, rejected);
@@ -359,6 +360,12 @@ public class ImportService {
 
     /** Rows kept after the in-sheet duplicate key filter plus how many rows it rejected. */
     private record DuplicateFilter(List<CaseRow> rows, int rejected) {
+    }
+
+    /** Names the key column of the product in import messages, so a renamed key column reads right. */
+    private static String keyLabel(ProductSchema schema) {
+        FieldDef keyField = schema.uniqueField();
+        return keyField == null ? "key field" : "key field '" + keyField.header() + "'";
     }
 
     private boolean duplicateImport(String tenantId, StoredUpload upload, RawTable table, SheetAnalysis analysis,

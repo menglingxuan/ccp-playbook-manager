@@ -86,6 +86,14 @@ class PositiveSampleImportTest extends AbstractIntegrationTest {
             assertThat(imported.ok()).as(imported.body()).isTrue();
             assertThat(imported.json().get("status").asString()).as(sheetName).isEqualTo("SUCCEEDED");
             assertThat(imported.json().get("totalRows").asInt()).as(sheetName).isEqualTo(rows);
+
+            // export recalculates every formula of the baseline: the sample must come out clean
+            String batchId = imported.json().get("batches").get(0).get("batchId").asString();
+            JsonNode precheck = api.post("/api/exports/precheck", api.toJson(Map.of("batchId", batchId)))
+                    .json();
+            assertThat(precheck.get("issues").toString()).as(sheetName + " export precheck issues")
+                    .doesNotContain("FORMULA_RECALC_FAILED", "FORMULA_RECALC_SKIPPED");
+            assertThat(precheck.get("valid").asBoolean()).as(sheetName + " export precheck").isTrue();
         }
     }
 

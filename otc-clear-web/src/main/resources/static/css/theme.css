@@ -47,3 +47,16 @@ body.theme-violet { --on-accent: #1b0b2e; }
 body.theme-sunset { --on-accent: #2b0a10; }
 body.theme-neon { --on-accent: #04230c; }
 body.theme-aurora { --on-accent: #032019; }
+
+/* secondary highlight used when two prominent actions sit side by side (e.g. archives: load vs archive) */
+:root { --accent-2: #047857; --on-accent-2: #ffffff; }
+body.theme-dark { --accent-2: #34d399; --on-accent-2: #06281c; }
+body.theme-warm { --accent-2: #15803d; --on-accent-2: #ffffff; }
+body.theme-forest { --accent-2: #4338ca; --on-accent-2: #ffffff; }
+body.theme-midnight { --accent-2: #2dd4bf; --on-accent-2: #04211d; }
+body.theme-ocean { --accent-2: #7c3aed; --on-accent-2: #ffffff; }
+body.theme-graphite { --accent-2: #38bdf8; --on-accent-2: #04202e; }
+body.theme-violet { --accent-2: #2dd4bf; --on-accent-2: #04211d; }
+body.theme-sunset { --accent-2: #38bdf8; --on-accent-2: #04202e; }
+body.theme-neon { --accent-2: #22d3ee; --on-accent-2: #032025; }
+body.theme-aurora { --accent-2: #a78bfa; --on-accent-2: #1b0f3a; }

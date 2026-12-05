@@ -2,6 +2,7 @@ package ac.core.persistence;
 
 import ac.core.common.PageQuery;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -240,6 +241,67 @@ public class TestCaseRepository {
                 .param("afterId", afterId == null ? "" : afterId)
                 .param("limit", limit)
                 .query(this::map).list();
+    }
+
+    /**
+     * One page of a product's cases ordered by id, used when the product key field changes.
+     *
+     * @param afterId last id of the previous page, empty for the first page
+     */
+    public List<TestCaseRecord> pageByProduct(String tenantId, String productId, String afterId, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + FROM + """
+                         WHERE c.tenant_id = :tenantId AND c.product_id = :productId AND c.id > :afterId
+                         ORDER BY c.id LIMIT :limit
+                        """)
+                .param("tenantId", tenantId).param("productId", productId)
+                .param("afterId", afterId == null ? "" : afterId)
+                .param("limit", limit)
+                .query(this::map).list();
+    }
+
+    /** Rewrites the derived key value and search text of one row, leaving version and timestamps alone. */
+    public int updateKeyValue(String tenantId, String id, String keyValue, String searchText) {
+        return jdbc.sql("""
+                        UPDATE test_case SET key_value = :keyValue, search_text = :searchText
+                        WHERE tenant_id = :tenantId AND id = :id
+                        """)
+                .param("keyValue", truncate(keyValue, 200))
+                .param("searchText", searchText)
+                .param("tenantId", tenantId).param("id", id).update();
+    }
+
+    /**
+     * Rewrites the stored documents of one row when its managed column keys moved.
+     *
+     * @param managedJson  new {@code managed_json}, {@code null} to keep the stored one
+     * @param rawJson      new {@code raw_json}, {@code null} to keep the stored one
+     * @param formulaJson  new {@code formula_json}, {@code null} to keep the stored one
+     */
+    public int rewriteManagedKeys(String tenantId, String id, String managedJson, String rawJson,
+            String formulaJson) {
+        StringBuilder sql = new StringBuilder("UPDATE test_case SET ");
+        Map<String, Object> params = new LinkedHashMap<>();
+        List<String> assignments = new ArrayList<>();
+        if (managedJson != null) {
+            assignments.add("managed_json = :managedJson");
+            params.put("managedJson", managedJson);
+        }
+        if (rawJson != null) {
+            assignments.add("raw_json = :rawJson");
+            params.put("rawJson", rawJson);
+        }
+        if (formulaJson != null) {
+            assignments.add("formula_json = :formulaJson");
+            params.put("formulaJson", formulaJson);
+        }
+        if (assignments.isEmpty()) {
+            return 0;
+        }
+        sql.append(String.join(", ", assignments));
+        sql.append(" WHERE tenant_id = :tenantId AND id = :id");
+        params.put("tenantId", tenantId);
+        params.put("id", id);
+        return jdbc.sql(sql.toString()).params(params).update();
     }
 
     /** Business record ids that appear more than once among the active cases of one batch. */

@@ -23,8 +23,10 @@ import tools.jackson.databind.JsonNode;
  */
 class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
-    /** Same database the application under test uses, see {@link AbstractIntegrationTest}. */
-    private static final String JDBC_URL = "jdbc:h2:mem:ottest;DB_CLOSE_DELAY=-1";
+    /** Same database the application under test uses, see {@link SampleCatalogue}. */
+    private static String jdbcUrl() {
+        return SampleCatalogue.url("integration");
+    }
 
     private static String suffix() {
         return UUID.randomUUID().toString().substring(0, 8).toUpperCase();
@@ -114,7 +116,7 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
     private static boolean requiredFlag(String table, String fieldId) {
         String sql = "SELECT required_flag FROM " + table + " WHERE id = ?";
-        try (Connection connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+        try (Connection connection = SampleCatalogue.open("integration");
                 PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, fieldId);
             try (ResultSet rs = statement.executeQuery()) {
@@ -132,7 +134,7 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
     private static boolean storedProductRequired(String productId, String header) {
         String sql = "SELECT required_flag FROM product_field WHERE product_id = ? AND header = ?";
-        try (Connection connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+        try (Connection connection = SampleCatalogue.open("integration");
                 PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, productId);
             statement.setString(2, header);
@@ -147,7 +149,7 @@ class ProductRequiredRuleTest extends AbstractIntegrationTest {
 
     /** Simulates a database where a copy stayed optional although the base field is required. */
     private static void forceBaseRequired(String fieldId) {
-        try (Connection connection = DriverManager.getConnection(JDBC_URL, "sa", "");
+        try (Connection connection = SampleCatalogue.open("integration");
                 PreparedStatement statement = connection.prepareStatement(
                         "UPDATE base_product_field SET required_flag = TRUE WHERE id = ?")) {
             statement.setString(1, fieldId);

@@ -3,7 +3,7 @@ package ac.core.service.validation;
 import ac.core.persistence.ProductRepository;
 import ac.core.service.meta.MetaService;
 import ac.domain.casefile.CellTexts;
-import ac.domain.layout.ManagedColumnClassifier;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldRole;
 import ac.domain.product.ProductSchema;
@@ -94,7 +94,7 @@ public class FieldRules {
      */
     public List<EnumMismatch> enumMismatches(Plan plan, ProductSchema schema, CellTexts texts) {
         List<EnumMismatch> mismatches = new ArrayList<>();
-        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(schema.fields());
         for (Binding binding : plan.bindings()) {
             if (!binding.implicit()) {
                 continue;
@@ -262,8 +262,8 @@ public class FieldRules {
      */
     public List<Check> check(Plan plan, ProductSchema schema, CellTexts texts, ValidationOptions options) {
         Map<String, Check> byKey = new LinkedHashMap<>();
-        // managed values live under their storage key (_Remarks), not under the field key
-        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        // managed values live under their storage key, not under the field key
+        Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(schema.fields());
         for (Binding binding : plan.bindings()) {
             FieldDef field = schema.byKey().get(binding.fieldKey());
             boolean managedField = field != null && field.role() == FieldRole.MANAGED;

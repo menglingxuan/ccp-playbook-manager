@@ -215,6 +215,29 @@ public class ProductRepository {
                 .param("sortOrder", sortOrder).param("updatedAt", updatedAt).param("id", id).update();
     }
 
+    /**
+     * Marks one field as the key of the product, clearing the flag on its siblings.
+     *
+     * @param fieldId field to mark, {@code null} leaves the product without a key field
+     */
+    public void setKeyField(String tenantId, String productId, String fieldId, LocalDateTime updatedAt) {
+        jdbc.sql("""
+                        UPDATE product_field SET key_flag = FALSE, updated_at = :updatedAt
+                        WHERE tenant_id = :tenantId AND product_id = :productId AND key_flag = TRUE
+                        """)
+                .param("tenantId", tenantId).param("productId", productId)
+                .param("updatedAt", updatedAt).update();
+        if (fieldId == null || fieldId.isBlank()) {
+            return;
+        }
+        jdbc.sql("""
+                        UPDATE product_field SET key_flag = TRUE, updated_at = :updatedAt
+                        WHERE tenant_id = :tenantId AND product_id = :productId AND id = :id
+                        """)
+                .param("tenantId", tenantId).param("productId", productId).param("id", fieldId)
+                .param("updatedAt", updatedAt).update();
+    }
+
     public void deleteField(String id) {
         jdbc.sql("DELETE FROM product_field WHERE id = :id").param("id", id).update();
     }

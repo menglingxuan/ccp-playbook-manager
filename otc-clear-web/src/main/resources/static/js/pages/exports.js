@@ -340,7 +340,7 @@ function openExportVerticalDrawer(item, startRow = 0) {
     ? `<span class="exp-err-badge" title="${ui.escapeHtml(
       `公式重算错误：${failure.error || '无法计算'}${failure.formula ? `\n公式：${failure.formula}` : ''}`)}">${
       ui.icon('alert', 11)}</span>` : ''}</div>
-          <div class="vval ${item.value === '' ? 'blank' : ''}">${item.value === '' ? '—' : ui.escapeHtml(item.value)}</div>
+          <div class="vval ${item.value === '' ? 'blank' : ''}">${ui.escapeHtml(item.value ?? '')}</div>
         </div>`;
     });
     body.innerHTML = rows.length

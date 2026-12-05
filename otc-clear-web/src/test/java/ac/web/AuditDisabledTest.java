@@ -9,16 +9,22 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 /** The prod profile switches the audit entry off: no writes, page and API answer 404. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.datasource.url=jdbc:h2:mem:ottest_audit_off;DB_CLOSE_DELAY=-1",
         "app.data-root=build/test-data-audit-off",
         "app.tenant.id=default",
-        "app.audit.enabled=false",
-        "app.seed.sample-catalogue=true"
+        "app.audit.enabled=false"
 })
 class AuditDisabledTest {
+
+    /** The sample catalogue database of this class, so the fixtures exist without any seeding. */
+    @DynamicPropertySource
+    static void sampleDatabase(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> SampleCatalogue.url("audit-off"));
+    }
 
     @LocalServerPort
     private int port;

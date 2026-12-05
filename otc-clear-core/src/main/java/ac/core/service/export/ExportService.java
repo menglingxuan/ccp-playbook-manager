@@ -24,7 +24,7 @@ import ac.domain.casefile.ValidationIssue;
 import ac.domain.export.CsvFormatOptions;
 import ac.domain.export.CsvWriter;
 import ac.domain.export.ManagedColumnScope;
-import ac.domain.layout.ManagedColumnClassifier;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
@@ -57,7 +57,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class ExportService {
 
     private static final DateTimeFormatter FILE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
-    public static final String KNOWN_TESTCASE_KEY = "_TestCaseId";
     /** Upper bound of the rows returned by the preview endpoint. */
     private static final int PREVIEW_MAX_ROWS = 500;
     /** Upper bound of the rows one rule validation run reads back from the CSV. */
@@ -152,8 +151,8 @@ public class ExportService {
             }
             String keyValue = keyValue(selection.schema(), values.texts());
             if (keyValue != null && !keyValue.isBlank() && !keys.add(keyValue)) {
-                issues.add(ValidationIssue.error("KEY_DUPLICATE",
-                                "Trade id '" + keyValue + "' appears more than once")
+                issues.add(ValidationIssue.error("KEY_DUPLICATE", "Key field value '" + keyValue
+                                + "' appears more than once")
                         .atRow(record.rowNo()));
             }
         }
@@ -547,7 +546,7 @@ public class ExportService {
             return columns;
         }
         if (scope == ManagedColumnScope.MANAGED) {
-            Map<String, String> storageKeys = ManagedColumnClassifier.storageKeys(selection.schema().fields());
+            Map<String, String> storageKeys = ManagedColumnKeys.storageKeys(selection.schema().fields());
             for (FieldDef field : selection.schema().fields()) {
                 if (field.isManaged()) {
                     columns.add(Column.managed(field.header(),
@@ -581,7 +580,7 @@ public class ExportService {
         if (columns == null || columns.isEmpty()) {
             throw ApiException.invalid("Choose at least one column to export");
         }
-        Map<String, String> storageKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        Map<String, String> storageKeys = ManagedColumnKeys.storageKeys(schema.fields());
         List<Column> result = new ArrayList<>(columns.size());
         for (String fieldKey : columns) {
             FieldDef field = schema.byKey().get(fieldKey);
@@ -833,9 +832,9 @@ public class ExportService {
                 continue;
             }
             Values values = values(selection.schema(), record, overlay);
-            Map<String, Object> data = values.data();
             Map<String, String> managed = values.managed();
             Map<String, String> formulas = values.formulas();
+            CellTexts texts = values.texts();
             List<WorkbookRecalculator.CellTarget> cells = new ArrayList<>(mapping.size());
             for (MappingEntry entry : mapping) {
                 String formula = entry.fieldKey == null ? null : formulas.get(entry.fieldKey);
@@ -844,8 +843,10 @@ public class ExportService {
                     if (field == null) {
                         continue;
                     }
+                    // the text of the row, not the typed value: a text field has no entry in the typed
+                    // map, and writing it back blank would break every formula that reads it
                     cells.add(new WorkbookRecalculator.CellTarget(entry.column, entry.fieldKey, field,
-                            FieldCodec.canonical(field, data.get(entry.fieldKey)), formula));
+                            texts.trade(entry.fieldKey), formula));
                 } else if (entry.managedKey != null) {
                     cells.add(new WorkbookRecalculator.CellTarget(entry.column, entry.managedKey, null,
                             managed.get(entry.managedKey), null));

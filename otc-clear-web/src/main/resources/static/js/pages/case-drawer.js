@@ -162,7 +162,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       const rows = visible.map((row) => `
         <div class="vrow ${row.key ? 'is-key' : ''}">
           <div class="vkey">${ui.escapeHtml(row.header)}</div>
-          <div class="vval ${row.value === '' ? 'blank' : ''}">${row.value === '' ? '—' : ui.escapeHtml(row.value)}</div>
+          <div class="vval ${row.value === '' ? 'blank' : ''}">${ui.escapeHtml(row.value ?? '')}</div>
           <div class="vformula">${row.formula ? `ƒ ${ui.escapeHtml(row.formula)}` : ''}</div>
         </div>`).join('');
       return `<div class="vertical-section"><h4>${ui.escapeHtml(section.title)}</h4>${rows}</div>`;
@@ -230,7 +230,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         <button class="tool-btn" id="cancelEditBtn">取消</button>
       </div>
       <p class="muted" style="font-size:12px;margin-top:10px">${advanced
-    ? '「设置为值」会移除该字段原有公式；「清空」同时清除值与公式；管理字段与唯一键字段不支持公式。'
+    ? '「设置为值」会移除该字段原有公式；「清空」同时清除值与公式；管理字段与主键字段不支持公式。'
     : '公式字段的修改只影响导出值，公式原文会保留；并发编辑会返回 409。'}</p>`;
 
     body.querySelector('#advToggle').addEventListener('change', (event) => {
@@ -337,7 +337,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
           <select class="adv-items" hidden aria-label="集合取值"></select>
         </div>
         <div class="mono-sm">${ui.escapeHtml(role === 'trade' ? row.type : 'TEXT')}${row.key
-    ? ' · 唯一键' : ''}</div>
+    ? ' · 主键' : ''}</div>
       </div>`;
   }
 

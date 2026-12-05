@@ -10,8 +10,7 @@ import ac.core.service.export.ExportService;
 import ac.core.service.product.ProductCatalog;
 import ac.core.service.cases.CaseJsonCodec;
 import ac.domain.casefile.CellTexts;
-import ac.domain.layout.ManagedColumnClassifier;
-import ac.domain.layout.ManagedKind;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldDef;
 import ac.domain.product.HeaderNormalizer;
 import ac.domain.product.ProductSchema;
@@ -190,8 +189,7 @@ public class ValidationService {
             }
             CellTexts texts = texts(targets, csv.rows().get(index));
             Set<String> formulas = number <= formulaKeys.size() ? formulaKeys.get(number - 1) : Set.of();
-            rows.add(new RowTexts(exportId + "#" + number, number,
-                    texts.managedValue(ManagedColumnClassifier.DEFAULT_TESTCASE_ID_KEY), texts, formulas));
+            rows.add(new RowTexts(exportId + "#" + number, number, null, texts, formulas));
         }
         if (rowNo != null && rows.isEmpty()) {
             throw ApiException.notFound("Row " + rowNo + " does not exist in export " + exportId);
@@ -239,25 +237,21 @@ public class ValidationService {
     /**
      * Matches the header row of an export to the product definition.
      *
-     * <p>A managed storage key such as {@code _TestCaseId} wins over a normalized header match, then the
-     * trade fields are taken in header order so duplicated headers keep the order the export wrote them
-     * in; a header that only looks like a managed column ({@code Remarks}, {@code Case Id}) falls back to
-     * the managed field of that kind, which is what the import layout does.
+     * <p>A managed column is addressed by its storage key, which is the header the user declared, so an
+     * exact match wins; then the trade fields are taken in header order so duplicated headers keep the
+     * order the export wrote them in.
      *
      * @param headers header row of the file, in column order
      * @return one entry per column, {@code null} when the product does not declare it
      */
     private static List<ColumnTarget> columnTargets(ProductSchema schema, List<String> headers) {
-        Map<String, String> storageKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        Map<String, String> storageKeys = ManagedColumnKeys.storageKeys(schema.fields());
         Map<String, String> managedByStorage = new LinkedHashMap<>();
-        Map<ManagedKind, String> managedByKind = new LinkedHashMap<>();
         for (FieldDef field : schema.fields()) {
             if (!field.isManaged()) {
                 continue;
             }
-            String storageKey = storageKeys.getOrDefault(field.key(), field.key());
-            managedByStorage.put(storageKey, field.key());
-            managedByKind.putIfAbsent(ManagedColumnClassifier.classify(field.header()), field.key());
+            managedByStorage.put(storageKeys.getOrDefault(field.key(), field.key()), field.key());
         }
         Map<String, Deque<FieldDef>> tradeByHeader = new LinkedHashMap<>();
         for (FieldDef field : schema.tradeFields()) {
@@ -274,14 +268,7 @@ public class ValidationService {
             }
             Deque<FieldDef> queue = tradeByHeader.get(HeaderNormalizer.normalize(text));
             FieldDef trade = queue == null ? null : queue.pollFirst();
-            if (trade != null) {
-                targets.add(new ColumnTarget(trade.key(), null));
-                continue;
-            }
-            ManagedKind kind = ManagedColumnClassifier.classify(text);
-            String fallback = kind == ManagedKind.PLAIN ? null : managedByKind.get(kind);
-            targets.add(fallback == null ? null
-                    : new ColumnTarget(null, storageKeys.getOrDefault(fallback, fallback)));
+            targets.add(trade == null ? null : new ColumnTarget(trade.key(), null));
         }
         return targets;
     }

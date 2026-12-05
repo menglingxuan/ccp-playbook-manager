@@ -20,7 +20,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/context` | 模式、租户、租户标识开关（`showTenant`，来自 `app.ui.show-tenant`，默认 `false`）、数据目录、版本、数据库产品与版本（`database`）、配置档（`profiles`）、审计开关（`auditEnabled`）、限制、界面偏好（`ui`：`issueInlineLimit` / `issuePreviewRows`）、导出默认值、产品列表 |
+| GET | `/api/context` | 模式、租户、租户标识开关（`showTenant`，来自 `app.ui.show-tenant`，默认 `false`）、数据目录、版本（`version`）、结构版本（`schemaVersion`，Flyway）、归档数据版本（`dataVersion`）、数据库产品与版本（`database`）、配置档（`profiles`）、审计开关（`auditEnabled`）、限制、界面偏好（`ui`：`issueInlineLimit` / `issuePreviewRows`）、导出默认值、产品列表、当前加载的归档（`loadedArchive`：manifest 或 `null`，用于顶栏指示器） |
 | GET | `/api/products` | 运行时产品列表（含字段顺序与重名标记）；每项含 `id`、`name`，不含用户可填的代码 |
 | GET | `/api/products/{id}` | 单个产品的运行时字段定义（`{id}` 为产品内部 ID） |
 
@@ -59,6 +59,7 @@
 | PATCH | `/api/catalog/base-products/{id}/fields/{fieldId}` | 同上（全量覆盖） |
 | DELETE | `/api/catalog/base-products/{id}/fields/{fieldId}` | 级联删除产品中的同名副本，返回 `removedProductFields` |
 | POST | `/api/catalog/base-products/{id}/fields/reorder` | `{fieldIds:[...]}` |
+| PUT | `/api/catalog/base-products/{id}/key-field` | `{fieldId}`：把该基产品的一列标记为**主键**（定义属性，与数据库主键无关），`fieldId` 为 `null` / 空表示清除；同一定义内只会有一列带 `key_flag`，并同步到派生产品的同名字段副本，随后返回基产品详情。候选限 TEXT 类型、非管理列（否则 400），字段不属于该基产品返回 404，非继承型基产品返回 400（字段在产品中定义）；保存后会重算该基产品下所有产品已有用例的 `key_value` 与搜索文本 |
 | POST | `/api/catalog/base-products/{id}/products` | `{name, nickName?, description?, excludedFieldKeys}`；返回体带服务端生成的 `id`；`excludedFieldKeys` 省略即继承全部字段；名称或别名与同基产品的其他产品重复返回 `409` |
 | GET | `/api/catalog/products/{id}` | 产品 + 字段（含是否继承必填） |
 | PATCH | `/api/catalog/products/{id}` | `{name, nickName, description, strictMatch}`；`nickName` 传 `null` 或空串表示清空，字段为 `null` 时保持原值 |
@@ -74,6 +75,7 @@
 | DELETE | `/api/catalog/products/{id}/fields/{fieldId}` | 从产品中移除该字段 |
 | POST | `/api/catalog/products/{id}/fields/reorder` | `{fieldIds:[...]}`，产品独立序号 1..N |
 | POST | `/api/catalog/products/{id}/sync` | `{addMissing}`，同步基产品字段变化；非继承型产品没有基字段可对齐，自有字段不会被删除 |
+| PUT | `/api/catalog/products/{id}/key-field` | `{fieldId}`：把非继承型产品的一列标记为**主键**，`fieldId` 为 `null` / 空表示清除；同一定义内只会有一列带 `key_flag`，随后返回产品详情。候选限 TEXT 类型、非管理列（否则 400），字段不属于该产品返回 404，继承型产品返回 400（主键随基产品）；保存后会重算该产品已有用例的 `key_value` 与搜索文本 |
 
 字段定义请求体：
 
@@ -405,6 +407,22 @@ Excel 错误码或 POI 的不支持原因；预检接口同样把这些记为 ER
 - 服务端用 `messages*.properties` 渲染页面标题与静态文案，前端用 `/api/i18n` 取同一套字典；
 - 顶栏语言下拉切换后会重新加载页面；
 - 目前覆盖全站外壳（顶栏、导航、通用状态徽标）与「产品定义」「元数据」两个页面，其余页面保留中文，可按同一套 key 逐步迁移。
+
+
+## 数据归档
+
+归档是独立的文件夹（`data/archives/{tenant}/{archiveId}`），不随 `--init-database` 删除；一次只允许一个归档 / 加载操作，操作期间其他请求返回 `503`（`Retry-After: 5`）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/archives` | 归档列表（读 `manifest.json`）：`q` 匹配名称 / 说明 / ID，`sort` = `createdAt`（默认）/ `name` / `size`，`dir` = `desc`（默认）/ `asc`；每项含 `keepMetadata` / `keepDefinition`（旧 manifest 无此两字段时为 `null`，表示归档后已复位） |
+| GET | `/api/archives/state` | 当前租户状态：`clean`、`counts`（业务与定义表行数）、`fileCount` / `fileBytes`、`appVersion` / `schemaVersion` / `dataVersion` |
+| GET | `/api/archives/{id}` | 归档详情：`{manifest, path}`，`path` 为归档文件夹的绝对路径（读取时解析，跟随当前数据目录），不存在返回 404 |
+| GET | `/api/archives/loaded` | 当前数据来自哪个归档：`{manifest, path}`；未加载归档时两者均为 `null`。同一进程内一旦加载过就一直返回该归档（表示「当前数据基于该归档」），进程重启后仅当数据自加载以来没有变化（行数 / 最新更新时间 / 租户文件的指纹一致）才继续返回，否则清空标记 |
+| GET | `/api/archives/{id}/precheck` | 加载前检查：`allowed` 与 `checks[]`（`code` / `level` = `OK`/`WARN`/`BLOCK` / `message`），含数据版本、结构版本、应用版本、清洁状态与定义状态（`DEFINITION_STATE`：当前元数据 / 产品定义与出厂基线不同时给 `WARN`，加载会覆盖，不阻塞） |
+| POST | `/api/archives` | `{name, description, keepMetadata?, keepDefinition?}`：导出数据库（`SCRIPT` + gzip）、移出 `uploads/batches/exports/jobs`、写 manifest，然后 `DROP ALL OBJECTS` + Flyway 重建 + 必需元数据（`keepMetadata` 时改为回写归档前的元数据集合与取值，`keepDefinition` 时连同基产品 / 字段 / 产品 / 字段一起回写，且隐含 `keepMetadata`），返回新归档；名称必填 ≤120 字符，说明 ≤4000 字符（可多行） |
+| POST | `/api/archives/{id}/load` | 加载归档：重新校验后 `DROP ALL OBJECTS` → `RUNSCRIPT` 回灌 → Flyway 升级到当前版本 → 补齐必需元数据 → 文件区移回；不满足条件返回 `409 INVALID_STATE`（`details.checks` 列出原因） |
+| DELETE | `/api/archives/{id}` | 永久删除归档文件夹；当前加载的归档受保护，返回 `409 CONFLICT` |
 
 ## 页面
 

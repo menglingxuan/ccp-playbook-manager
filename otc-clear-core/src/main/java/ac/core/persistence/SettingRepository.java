@@ -35,8 +35,7 @@ public class SettingRepository {
         return values;
     }
 
-    public void put(String tenantId, String key, String value, LocalDateTime updatedAt) {
-        int updated = jdbc.sql("""
+    public void put(String tenantId, String key, String value, LocalDateTime updatedAt) {        int updated = jdbc.sql("""
                         UPDATE app_setting SET setting_value = :value, updated_at = :updatedAt
                         WHERE tenant_id = :tenantId AND setting_key = :key
                         """)
@@ -50,5 +49,11 @@ public class SettingRepository {
                     .param("tenantId", tenantId).param("key", key).param("value", value)
                     .param("updatedAt", updatedAt).update();
         }
+    }
+
+    /** Removes one setting; deleting a key that is not there is not an error. */
+    public void delete(String tenantId, String key) {
+        jdbc.sql("DELETE FROM app_setting WHERE tenant_id = :tenantId AND setting_key = :key")
+                .param("tenantId", tenantId).param("key", key).update();
     }
 }

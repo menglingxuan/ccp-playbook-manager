@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -228,6 +229,17 @@ public class ProductDefinitionController {
         return definitions.baseProductDetail(tenantId(), id);
     }
 
+    /**
+     * Marks one base product field as the key of the definition.
+     *
+     * @param id      base product identifier
+     * @param request field to mark, {@code null} clears the marking
+     */
+    @PutMapping("/base-products/{id}/key-field")
+    public BaseProductDetail setKeyField(@PathVariable String id, @RequestBody KeyFieldRequest request) {
+        return definitions.setBaseKeyField(tenantId(), id, request.fieldId());
+    }
+
     @PostMapping("/base-products/{id}/products")
     public ProductSummary createProduct(@PathVariable String id, @RequestBody ProductCreateRequest request) {
         return definitions.createProduct(tenantId(), id, request.name(), request.nickName(),
@@ -355,6 +367,18 @@ public class ProductDefinitionController {
             @RequestBody(required = false) SyncRequest request) {
         boolean addMissing = request != null && request.addMissing();
         return definitions.syncProduct(tenantId(), id, addMissing);
+    }
+
+    /**
+     * Marks one field of a standalone product as the key of the product.
+     *
+     * @param id      product identifier
+     * @param request field to mark, {@code null} clears the marking
+     */
+    @PutMapping("/products/{id}/key-field")
+    public ProductDetail setProductKeyField(@PathVariable String id,
+            @RequestBody KeyFieldRequest request) {
+        return definitions.setProductKeyField(tenantId(), id, request.fieldId());
     }
 
     private String tenantId() {
@@ -555,5 +579,13 @@ public class ProductDefinitionController {
      * @param addMissing true to append base product fields missing from the product
      */
     public record SyncRequest(boolean addMissing) {
+    }
+
+    /**
+     * Key field payload.
+     *
+     * @param fieldId field to mark as the key, {@code null} or blank clears the marking
+     */
+    public record KeyFieldRequest(String fieldId) {
     }
 }

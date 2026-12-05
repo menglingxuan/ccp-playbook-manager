@@ -173,10 +173,9 @@ public final class ColumnLayoutResolver {
         if (!field.isManaged()) {
             return ColumnAssignment.trade(column, header, field.key());
         }
-        ManagedKind kind = ManagedColumnClassifier.classify(field.header());
-        String storageKey = ManagedColumnClassifier.storageKey(kind, field.header(), usedManagedKeys);
+        String storageKey = ManagedColumnKeys.storageKey(field.header(), usedManagedKeys);
         usedManagedKeys.add(storageKey);
-        return ColumnAssignment.managed(column, header, kind, storageKey);
+        return ColumnAssignment.managed(column, header, storageKey);
     }
 
     private static Map<String, Deque<FieldDef>> queueByName(List<FieldDef> fields) {

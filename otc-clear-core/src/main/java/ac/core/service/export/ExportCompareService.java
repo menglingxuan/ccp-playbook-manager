@@ -304,7 +304,7 @@ public class ExportCompareService {
             columns.add(new Column(nextKey(seen, field.header()), header(field), columns.size(),
                     field.key(), false));
         }
-        // the managed columns live in managed_json under their storage key, such as _TestCaseId
+        // the managed columns live in managed_json under their storage key
         Set<String> managedKeys = new LinkedHashSet<>();
         for (TestCaseRecord record : records) {
             managedKeys.addAll(json.toMapOrEmpty(record.managedJson()).keySet());

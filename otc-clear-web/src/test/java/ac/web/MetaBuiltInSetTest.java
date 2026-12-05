@@ -165,7 +165,7 @@ class MetaBuiltInSetTest extends AbstractIntegrationTest {
                     "type", "VALUE"))).status()).isEqualTo(400);
         }
 
-        // the value types start empty, the product groups carry the groups of the starter catalogue
+        // the value types start empty, the product groups come from the sample database
         assertThat(api.get("/api/meta/sets/" + valueTypes + "/items").json()).isEmpty();
         List<String> seededGroups = new java.util.ArrayList<>();
         api.get("/api/meta/sets/" + groups + "/items").json()

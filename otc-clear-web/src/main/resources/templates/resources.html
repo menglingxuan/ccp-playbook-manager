@@ -1,18 +1,18 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('资源统计')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.resources.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('resources')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title">资源统计</h2>
-      <div class="page-sub">本实例的文件占用与数据库消耗概览；数据实时读取，可随时刷新</div>
+      <h2 class="page-title" th:text="#{page.resources.title}">????</h2>
+      <div class="page-sub" th:text="#{page.resources.subtitle}">?????????????????????????????</div>
     </div>
     <div class="page-head-actions">
       <span class="chip muted" id="resGenerated"></span>
-      <button class="tool-btn" id="resReload">刷新</button>
+      <button class="tool-btn" id="resReload" th:text="#{common.refresh}">??</button>
     </div>
   </div>
 
@@ -20,19 +20,19 @@
 
   <section class="panel" style="margin-top:16px">
     <div class="panel-head">
-      <h3>文件存储</h3>
+      <h3 th:text="#{page.resources.storage}">????</h3>
       <span class="muted" id="resTenantPath"></span>
     </div>
     <div class="table-wrap">
       <table id="resAreaTable">
         <thead>
         <tr>
-          <th>区域</th>
-          <th class="num">文件数</th>
-          <th class="num">占用</th>
-          <th>占比</th>
-          <th>最近变更</th>
-          <th data-no-resize="true">说明</th>
+          <th th:text="#{page.resources.col.area}">??</th>
+          <th class="num" th:text="#{page.resources.col.files}">???</th>
+          <th class="num" th:text="#{page.resources.col.bytes}">??</th>
+          <th th:text="#{page.resources.col.share}">??</th>
+          <th th:text="#{page.resources.col.newest}">????</th>
+          <th data-no-resize="true" th:text="#{page.resources.col.note}">??</th>
         </tr>
         </thead>
         <tbody id="resAreaRows"></tbody>
@@ -42,17 +42,17 @@
 
   <section class="panel" style="margin-top:16px">
     <div class="panel-head">
-      <h3>数据库资源</h3>
+      <h3 th:text="#{page.resources.database}">?????</h3>
       <span class="muted" id="resDatabaseInfo"></span>
     </div>
     <div class="table-wrap">
       <table id="resTableTable">
         <thead>
         <tr>
-          <th>数据表</th>
-          <th class="num">行数</th>
-          <th>占比</th>
-          <th data-no-resize="true">说明</th>
+          <th th:text="#{page.resources.col.table}">???</th>
+          <th class="num" th:text="#{page.resources.col.rows}">??</th>
+          <th th:text="#{page.resources.col.share}">??</th>
+          <th data-no-resize="true" th:text="#{page.resources.col.note}">??</th>
         </tr>
         </thead>
         <tbody id="resTableRows"></tbody>
@@ -61,7 +61,7 @@
   </section>
 
   <section class="panel" style="margin-top:16px">
-    <div class="panel-head"><h3>运行时</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.resources.runtime}">???</h3></div>
     <div class="panel-body"><div class="kv" id="resRuntime"></div></div>
   </section>
 </main>

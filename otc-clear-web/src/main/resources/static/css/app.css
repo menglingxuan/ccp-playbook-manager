@@ -23,7 +23,7 @@ a:hover { text-decoration: underline; }
   box-shadow: 0 2px 10px rgba(15, 23, 42, .18);
 }
 .topbar-inner {
-  max-width: 1400px; margin: 0 auto;
+  max-width: 1400px; margin: 0 auto; position: relative;
   display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
 }
 .topbar-left { min-width: 0; flex: 1 1 320px; }
@@ -39,10 +39,27 @@ a:hover { text-decoration: underline; }
   display: inline-flex; align-items: center; gap: 6px;
 }
 .env-badge::before { content: '●'; font-size: 8px; color: #4ade80; }
+/* loaded archive indicator of the top bar: same shape as the language / theme selects, with a little
+   extra room to the language selector, and a compact popover on click */
+.archive-badge {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 240px;
+  margin-right: 8px; height: 30px; padding: 0 10px;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25);
+  color: #fff; border-radius: 8px;
+  font: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+}
+.archive-badge:hover { background: rgba(255,255,255,.2); }
+.archive-badge .ico { flex: none; opacity: .9; }
+.archive-badge-label {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px;
+}
+.archive-badge[hidden] { display: none; }
 .top-select {
   background: rgba(255,255,255,.12);
   border: 1px solid rgba(255,255,255,.25);
   color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  /* the widest option would otherwise stretch the banner; the open list still shows every label */
+  max-width: 156px; text-overflow: ellipsis;
 }
 .top-select option { color: #111827; }
 
@@ -148,6 +165,8 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .tool-btn:hover { color: var(--accent); border-color: var(--accent); }
 .tool-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
 .tool-btn.primary:hover { filter: brightness(1.05); color: var(--on-accent, #fff); }
+.tool-btn.primary-2 { background: var(--accent-2); border-color: var(--accent-2); color: var(--on-accent-2, #fff); font-weight: 600; }
+.tool-btn.primary-2:hover { filter: brightness(1.05); color: var(--on-accent-2, #fff); }
 .tool-btn.danger { background: var(--fail); border-color: var(--fail); color: #fff; }
 .tool-btn.danger:hover { filter: brightness(.95); color: #fff; }
 .tool-btn.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
@@ -226,6 +245,24 @@ th.sortable:hover { color: var(--accent); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.info { background: var(--indigo-bg); color: var(--indigo-fg); }
 .badge.muted { background: var(--surface-2); color: var(--muted); }
+/* key field marker: sits next to the column name, so it stays narrow */
+.key-badge { margin-left: 4px; padding: 1px 6px; font-size: 11px; }
+/* key field picker: one radio row per candidate column, scrolls when the list is long */
+.key-list {
+  display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--surface);
+}
+/* the dialog styles every label as a block and every input as full width, the rows undo that */
+.field .key-opt {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+  margin: 0; font-size: 12.5px; color: var(--text); cursor: pointer;
+}
+.field .key-opt:hover { background: var(--surface-2); }
+.field .key-opt input[type="radio"] {
+  flex: 0 0 auto; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent);
+}
+.key-opt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-opt-meta { margin-left: 6px; color: var(--muted); font-size: 11px; }
 /* icon only status indicator of the batch list: colour carries the state, tooltip the label */
 .status-tag {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
@@ -702,7 +739,6 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
   max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .qf-existing .qf-name, .qf-existing .qf-sample { color: var(--muted); }
-.qf-empty-cell { color: var(--num-muted); }
 .qf-loading { text-align: center; color: var(--muted); padding: 20px !important; }
 .qf-type {
   padding: 3px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 600;
@@ -1092,6 +1128,16 @@ th.th-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2p
 .filter-clear-all:hover { background: var(--accent-bg); text-decoration: underline; }
 
 /* ---------- long text cell + floating panel ---------- */
+/* clipped preview cell: one line with an ellipsis, a click reveals the whole value in place */
+.clip-cell { display: inline-block; max-width: 220px; vertical-align: bottom; }
+.clip-cell .clip-text {
+  display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: bottom;
+}
+.clip-cell .clip-more { display: none; color: var(--muted); }
+.clip-cell.truncated:not(.open) .clip-more.marked { display: inline; }
+.clip-cell.truncated { cursor: pointer; }
+.clip-cell.truncated:hover .clip-text, .clip-cell.truncated:hover .clip-more { color: var(--accent); }
 .cell-text { font-size: 12.5px; overflow-wrap: anywhere; }.cell-text.long {
   border: none; background: none; padding: 0; text-align: left;
   color: var(--accent); cursor: pointer; font: inherit; font-size: 12.5px;
@@ -2096,3 +2142,83 @@ tr.row-open > td { background: var(--accent-bg); }
 .v-toolbar .setting { font-size: 12.5px; }
 .v-toolbar .v-switch-hint { flex: 1 1 320px; font-size: 11.5px; line-height: 1.5; }
 .v-toolbar .tool-btn { padding: 4px 12px; font-size: 12px; }
+/* ---------------------------------------------------------------- data archives */
+.arch-name { font-weight: 600; }
+.arch-desc { font-size: 12px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arch-id-cell { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.arch-summary { max-width: 320px; font-size: 12px; color: var(--muted, #6b7280); }
+.arch-detail-table { width: 100%; }
+.arch-detail-table th { width: 130px; text-align: left; font-weight: 500; color: var(--muted, #6b7280); }
+.arch-detail-desc { margin-top: 14px; }
+.arch-desc-body {
+  margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2, rgba(127, 127, 127, .1));
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto;
+}
+.arch-checks { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.arch-check { display: flex; align-items: flex-start; gap: 8px; }
+.arch-check .badge { flex: none; }
+.arch-path { display: inline-block; max-width: 100%; overflow-wrap: anywhere; word-break: break-all; }
+/* "current data comes from this archive" bar above the archive list */
+.arch-loaded {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 14px; margin-bottom: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px; background: var(--accent-bg); font-size: 12.5px;
+}
+.arch-loaded.hidden { display: none; }
+.arch-loaded-icon { display: inline-flex; color: var(--accent); }
+.arch-loaded-text { color: var(--muted); }
+.arch-loaded-name {
+  border: none; background: none; padding: 0; font: inherit; font-weight: 700;
+  color: var(--accent); cursor: pointer; max-width: 340px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.arch-loaded-name:hover { text-decoration: underline; }
+.arch-loaded-hint { font-size: 11.5px; }
+.arch-chip-loaded {
+  display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: var(--accent);
+  background: var(--accent-bg); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+.arch-row-loaded td { background: color-mix(in srgb, var(--accent-bg) 55%, transparent); }
+/* compact archive summary that follows the pointer; no buttons, closes on an outside click */
+.arch-pop {
+  position: fixed; z-index: 95; width: 274px; max-width: calc(100vw - 16px);
+  padding: 10px 12px 11px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .22); font-size: 12px; color: var(--text);
+}
+.arch-pop-head {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: 12.5px; font-weight: 700; color: var(--text);
+}
+.arch-pop-head .ico { flex: none; color: var(--accent); }
+.arch-pop-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arch-pop-rows {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px;
+  margin: 8px 0 0; font-size: 11.5px;
+}
+.arch-pop-rows dt { color: var(--muted); white-space: nowrap; }
+.arch-pop-rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.arch-pop-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arch-pop-desc {
+  margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border);
+  color: var(--muted); font-size: 11.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* archive dialog: the two "keep" switches sit under one label, so they read as one group */
+.arch-option { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; cursor: pointer; font-weight: 500; }
+.arch-option input[type="checkbox"] { flex: none; width: 15px; height: 15px; margin: 0; }
+.arch-option input[type="checkbox"]:disabled + span { color: var(--muted); }
+.arch-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow: auto; margin-top: 10px; }
+.arch-pick {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--border); cursor: pointer;
+}
+.arch-pick:hover { border-color: var(--accent); }
+.arch-pick input { flex: none; margin: 0; }
+.arch-pick-main { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.arch-pick-main .muted { font-size: 12px; }
+.arch-pick-id { flex: 0 1 auto; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.arch-pick.hidden { display: none; }

@@ -10,17 +10,25 @@ import ac.core.service.meta.RequiredMeta;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 
-/** Shared end to end test base: real HTTP server, in-memory database, isolated data root. */
+/** Shared end to end test base: real HTTP server, file database holding the sample catalogue. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.datasource.url=jdbc:h2:mem:ottest;DB_CLOSE_DELAY=-1",
         "app.data-root=build/test-data",
-        "app.tenant.id=default",
-        // the fixtures import against the starter catalogue, so the tests seed it explicitly
-        "app.seed.sample-catalogue=true"
+        "app.tenant.id=default"
 })
 public abstract class AbstractIntegrationTest {
+
+    /**
+     * Points the tests at the shipped sample catalogue database, so the fixtures are exactly what a
+     * deployment gets with {@code app.seed.sample-catalogue=true}; the file is copied once per JVM.
+     */
+    @DynamicPropertySource
+    static void sampleDatabase(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> SampleCatalogue.url("integration"));
+    }
 
     @LocalServerPort
     private int port;

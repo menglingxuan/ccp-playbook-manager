@@ -187,11 +187,44 @@ class DefinitionBackupTest extends AbstractIntegrationTest {
         assertThat(baseFieldHeader(baseId, "tradeId")).isEqualTo("Trade ID");
     }
 
+    @Test
+    void keyFlagInADefinitionFileMustNameOneTextField() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String baseId = createBaseProduct("MW", Map.of("name", "KEYBKP_" + suffix)).get("id").asString();
+        addField(baseId, "tradeId", "Trade ID", "TEXT", "BUSINESS", true);
+        addField(baseId, "amount", "Amount", "DECIMAL", "BUSINESS", false);
+        addField(baseId, "book", "Book", "TEXT", "BUSINESS", false);
+
+        // a key flag on a column that does not keep its text is refused
+        Map<String, List<List<String>>> notText = new LinkedHashMap<>();
+        notText.put("BASE_FIELD", List.of(baseFieldRow(baseId, "amount", "Amount", "DECIMAL", true)));
+        JsonNode notTextPlan = preview("PRODUCT", workbook(notText));
+        JsonNode amountRow = rowOf(notTextPlan, "INVALID");
+        assertThat(amountRow.get("key").asString()).isEqualTo(baseId + "/amount");
+        assertThat(amountRow.get("messages").toString()).contains("TEXT");
+
+        // two key columns of the same base product are refused, and neither is applied
+        Map<String, List<List<String>>> twoKeys = new LinkedHashMap<>();
+        twoKeys.put("BASE_FIELD", List.of(
+                baseFieldRow(baseId, "tradeId", "Trade ID", "TEXT", true),
+                baseFieldRow(baseId, "book", "Book", "TEXT", true)));
+        JsonNode twoKeyPlan = preview("PRODUCT", workbook(twoKeys));
+        assertThat(twoKeyPlan.get("counts").get("INVALID").asInt()).isEqualTo(2);
+        assertThat(twoKeyPlan.get("rows").toString()).contains("只能有一列主键");
+        assertThat(twoKeyPlan.get("counts").get("CONFLICT").asInt()).isZero();
+    }
+
     // ------------------------------------------------------------------ helpers
 
+    /** One BASE_FIELD worksheet row in column order, with the key flag as the caller sets it. */
+    private List<String> baseFieldRow(String baseId, String fieldKey, String header, String valueTypeKey,
+            boolean keyFlag) {
+        return List.of(baseId, fieldKey, header, header, "", valueType(valueTypeKey), role("BUSINESS"), "",
+                "false", "true", String.valueOf(keyFlag), "1", "", "", "", "");
+    }
+
     private void addField(String baseId, String fieldKey, String header, String valueType, String role,
-            boolean required) {
-        Map<String, Object> payload = new LinkedHashMap<>();
+            boolean required) {        Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("fieldKey", fieldKey);
         payload.put("header", header);
         payload.put("displayName", header);

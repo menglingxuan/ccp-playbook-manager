@@ -1,34 +1,34 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('任务详情')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.taskDetail.title})}"></head>
 <body th:attr="data-task-id=${taskId}">
 <header th:replace="~{fragments/layout :: topbar('tasks')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title" id="taskTitle">任务详情</h2>
+      <h2 class="page-title" id="taskTitle" th:text="#{page.taskDetail.title}">任务详情</h2>
       <div class="page-sub" id="taskSubtitle"></div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="backBtn">返回任务管理</button>
-      <button class="tool-btn danger" id="deleteTaskBtn">删除任务</button>
+      <button class="tool-btn" id="backBtn" th:text="#{page.taskDetail.back}">返回任务管理</button>
+      <button class="tool-btn danger" id="deleteTaskBtn" th:text="#{page.taskDetail.delete}">删除任务</button>
     </div>
   </div>
 
   <section class="panel" style="margin-bottom:16px">
-    <div class="panel-head"><h3>任务信息</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.taskDetail.info}">任务信息</h3></div>
     <div class="panel-body"><div class="kv" id="taskInfo"></div></div>
   </section>
 
   <section class="panel" style="margin-bottom:16px">
-    <div class="panel-head"><h3>批次</h3></div>
+    <div class="panel-head"><h3 th:text="#{page.taskDetail.batches}">批次</h3></div>
     <div class="table-wrap">
       <table>
         <thead>
         <tr>
-          <th class="id-col" title="批次 ID（点击复制完整 ID）">批次</th><th class="name-col batch-name-col">批次名称</th><th>产品</th><th>Sheet</th><th>表头行</th><th>交易列</th>
-          <th class="num">行数</th><th class="num">无效</th><th>创建时间</th><th class="remark-col">备注</th><th data-no-resize="true">操作</th>
+          <th class="id-col" th:title="#{page.taskDetail.batchIdHint}" th:text="#{page.taskDetail.col.batch}">批次</th><th class="name-col batch-name-col" th:text="#{page.taskDetail.col.batchName}">批次名称</th><th th:text="#{common.product}">产品</th><th th:text="#{page.taskDetail.col.sheet}">Sheet</th><th th:text="#{page.taskDetail.col.headerRow}">表头行</th><th th:text="#{page.taskDetail.col.tradeColumns}">交易列</th>
+          <th class="num" th:text="#{page.taskDetail.col.rows}">行数</th><th class="num" th:text="#{page.taskDetail.col.invalid}">无效</th><th th:text="#{page.taskDetail.col.created}">创建时间</th><th class="remark-col" th:text="#{common.remark}">备注</th><th data-no-resize="true" th:text="#{common.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="batchRows"></tbody>
@@ -37,7 +37,7 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h3>问题明细</h3><span class="muted" id="issueCount"></span></div>
+    <div class="panel-head"><h3 th:text="#{page.taskDetail.issues}">问题明细</h3><span class="muted" id="issueCount"></span></div>
     <div class="panel-body"><div class="issues" id="taskIssues"></div></div>
   </section>
 </main>

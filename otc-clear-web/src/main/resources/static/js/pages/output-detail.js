@@ -39,7 +39,7 @@ async function loadCases() {
     const rows = result.items.map((item) => {
       const preview = item.preview.map((field) => `
         <div><span class="muted">${ui.escapeHtml(field.header)}</span>
-        <span class="mono" style="margin-left:4px">${field.value === '' ? '—' : ui.escapeHtml(field.value)}</span></div>`).join('');
+        <span class="mono" style="margin-left:4px">${ui.escapeHtml(field.value ?? '')}</span></div>`).join('');
       return `
         <tr>
           <td class="num">${item.rowNo}</td>

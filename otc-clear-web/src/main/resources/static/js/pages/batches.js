@@ -1353,7 +1353,7 @@ function renderDetailHead(head, row, batch, index) {
       <button class="dh-id dh-id-btn mono" id="detailBatchName"
               title="查看批次详情（当前批次 ${escapeHtml(batch ? batch.name || batch.sourceFilename : '')}）">${
   escapeHtml(row.testCaseId || row.id)}</button>
-      ${row.keyValue ? `<span class="dh-key mono" title="唯一字段">${escapeHtml(row.keyValue)}</span>` : ''}
+      ${row.keyValue ? `<span class="dh-key mono" title="主键">${escapeHtml(row.keyValue)}</span>` : ''}
     </div>
     <div class="dh-actions">
       <span class="dh-nav">
@@ -1514,7 +1514,7 @@ function renderDetailBody() {
           <tr class="${item.key ? 'row-key' : ''}">
             <td class="col-header">
               <span class="ft-header">${escapeHtml(item.header)}</span>
-              ${item.key ? '<span class="ft-badge" title="唯一字段">key</span>' : ''}
+              ${item.key ? '<span class="ft-badge" title="主键">主键</span>' : ''}
             </td>
             <td class="col-value">${item.value
               ? `<span class="ft-value">${escapeHtml(item.value)}</span>`

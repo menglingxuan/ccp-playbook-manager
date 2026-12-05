@@ -197,6 +197,8 @@ const ICONS = {
   diff: 'M2.6 4.4h5.2v5.2H2.6zM8.2 6.4h5.2v5.2H8.2z',
   help: 'M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.1 6.4a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.7.5-.7 1v.3M8 11.5h.01',
   bolt: 'M8.9 1.9L3.9 8.6h3.3L7 14.1l5.1-6.9H8.7l.2-5.3z',
+  // quick fields: a bolt over a plus, the "generate fields from the file" action
+  'quick-field': 'M10.76 1.2L6.2 6.67H10.3L9.85 10.32L14.41 4.85H10.3ZM1 11.3h5.2M3.6 8.7v5.2',
   folder: 'M2.4 12.4V4.3a1 1 0 0 1 1-1h2.9l1.2 1.6h5.1a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3.4a1 1 0 0 1-1-1z',
   file: 'M4.2 2.4h4.5l3.1 3.1v8.1H4.2zM8.7 2.4v3.2h3.1M6 8.6h4M6 11h2.6',
   table: 'M2.5 3.4h11v9.2h-11zM2.5 6.6h11M2.5 9.8h11M6.3 3.4v9.2',
@@ -205,8 +207,12 @@ const ICONS = {
   'open-record': 'M9.2 2.6h4.2v4.2M13.4 2.6L8.1 7.9M11 9.4v3a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3.1',
   link: 'M6.2 9.8l3.6-3.6M6.9 4.6l1.2-1.2a2.7 2.7 0 0 1 3.8 3.8l-1.2 1.2M9.1 11.4l-1.2 1.2a2.7 2.7 0 0 1-3.8-3.8l1.2-1.2',
   validate: 'M5.6 3.4H4v10.2h8V3.4h-1.6M5.6 2.4h4.8v2H5.6zM6.2 8.9l1.6 1.6 2.6-3',
+  // a stored snapshot: a lid over a box, used for the "loaded archive" indicator
+  archive: 'M2.6 5.8h10.8v7.2a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1V5.8zM2 2.6h12v3.2H2zM6.4 8.6h3.2',
   // a single case that passed validation: the shield says "checked", the tick says "passed"
   'shield-check': 'M8 2.3l4.5 1.7v3.4c0 2.9-1.9 5.1-4.5 6.2-2.6-1.1-4.5-3.3-4.5-6.2V4L8 2.3zM5.8 7.9l1.6 1.6 2.8-3.1',
+  // key field: a bow with a toothed shaft, marks the column that identifies a row
+  key: 'M5.5 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM8.1 8h5.6M10.9 8v2M13.3 8v2',
 };
 
 /** Returns an inline SVG icon that inherits the current text color. */
@@ -590,6 +596,16 @@ export function openModal(title, bodyHtml, footerHtml = '', options = {}) {
 
 let valuePanel = null;
 
+/** The loaded-archive summary popover, one at a time. */
+let archivePopover = null;
+
+export function closeArchivePopover() {
+  if (archivePopover) {
+    archivePopover.remove();
+    archivePopover = null;
+  }
+}
+
 export function closeValuePanel() {
   if (valuePanel) {
     valuePanel.remove();
@@ -718,9 +734,75 @@ export function bindLongText(container) {
   });
 }
 
+/**
+ * Renders a preview cell that stays on a single line: a value wider than the cell ends with an
+ * ellipsis, and a value that carried line breaks gets a "…" marker. Clicking such a cell opens the
+ * floating text panel, the same one the long remark cells of the other tables use.
+ *
+ * @param {string} text cell value as the file holds it
+ * @returns {string} cell markup
+ */
+export function clipCell(text) {
+  const raw = String(text ?? '');
+  const single = raw.replace(/\s+/g, ' ').trim();
+  return `<span class="clip-cell" title="${escapeHtml(raw)}">`
+    + `<span class="clip-text">${escapeHtml(single)}</span>`
+    + '<span class="clip-more">…</span></span>';
+}
+
+/**
+ * Makes the cells built by {@link clipCell} open the floating panel when they really hide something.
+ *
+ * @param {Element|null} scope container holding the table
+ * @returns {number} number of cells that hide part of their text
+ */
+export function bindClipCells(scope) {
+  if (!scope) {
+    return 0;
+  }
+  let clipped = 0;
+  scope.querySelectorAll('.clip-cell').forEach((cell) => {
+    const text = cell.querySelector('.clip-text');
+    if (!text) {
+      return;
+    }
+    const raw = cell.getAttribute('title') || '';
+    const multiline = /[\r\n]/.test(raw);
+    const overflow = text.scrollWidth > text.clientWidth + 1;
+    if (!multiline && !overflow) {
+      return;
+    }
+    clipped += 1;
+    cell.classList.add('truncated');
+    // the ellipsis is drawn by the browser when the text is too wide, so the marker is for line breaks
+    if (multiline && !overflow) {
+      cell.querySelector('.clip-more')?.classList.add('marked');
+    }
+    cell.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openValuePanel(cell, raw);
+    });
+  });
+  return clipped;
+}
+
 document.addEventListener('click', (event) => {
   if (valuePanel && !event.target.closest('.val-panel') && !event.target.closest('[data-long-expand]')) {
     closeValuePanel();
+  }
+});
+
+document.addEventListener('click', (event) => {
+  // the triggers open the popover themselves, so a click on them must not close it right away
+  if (archivePopover && !event.target.closest('.arch-pop')
+    && !event.target.closest('#ctxArchive') && !event.target.closest('#archiveLoadedName')) {
+    closeArchivePopover();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    closeArchivePopover();
   }
 });
 
@@ -728,27 +810,84 @@ document.addEventListener('click', (event) => {
 
 const THEME_KEY = 'otc.theme';
 
+/** Theme ids of {@code theme.css}, in the order the selector lists them. */
+export const THEMES = ['light', 'theme-dark', 'theme-warm', 'theme-forest', 'theme-midnight',
+  'theme-ocean', 'theme-graphite', 'theme-violet', 'theme-sunset', 'theme-neon', 'theme-aurora'];
+
+/**
+ * Keeps only a theme the stylesheet knows.
+ *
+ * @param {string} value    candidate id, for example from the configuration or localStorage
+ * @param {string} fallback id used when the candidate is unknown
+ * @returns {string} a valid theme id
+ */
+export function normalizeTheme(value, fallback = 'light') {
+  return THEMES.includes(value) ? value : fallback;
+}
+
+/** Default theme of the deployment, rendered into the page head from {@code app.ui.default-theme}. */
+function configuredTheme() {
+  const meta = document.querySelector('meta[name="app-theme"]');
+  return normalizeTheme(meta ? meta.getAttribute('content') : '', 'light');
+}
+
+/** Applies the stored theme, or the configured default when the visitor never picked one. */
 export function applyStoredTheme() {
-  const stored = localStorage.getItem(THEME_KEY) || 'light';
+  const stored = normalizeTheme(localStorage.getItem(THEME_KEY) || '', configuredTheme());
   document.body.className = stored === 'light' ? '' : stored;
   const select = byId('themeSelect');
   if (select) {
     select.value = stored;
+    fitTopSelect(select);
     select.addEventListener('change', () => {
       const value = select.value;
       localStorage.setItem(THEME_KEY, value);
       document.body.className = value === 'light' ? '' : value;
+      fitTopSelect(select);
     });
   }
 }
 
+/**
+ * Narrows a native select to its current value.
+ *
+ * <p>A select sizes itself to its longest option, which made the language picker as wide as the
+ * longest translation. The top bar prefers a snug control, so the width is measured from the label
+ * that is actually shown and the open list still offers every option.
+ *
+ * @param {HTMLSelectElement|null} select select of the top bar
+ */
+export function fitTopSelect(select) {
+  if (!select || !select.options.length) {
+    return;
+  }
+  const option = select.options[select.selectedIndex];
+  if (!option) {
+    return;
+  }
+  const style = getComputedStyle(select);
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;left:-9999px;top:0';
+  probe.style.font = style.font;
+  probe.textContent = option.textContent;
+  document.body.appendChild(probe);
+  const text = Math.ceil(probe.getBoundingClientRect().width);
+  probe.remove();
+  // border-box: horizontal padding + border + the native arrow + a little slack
+  const chrome = Math.ceil(parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)) + 24;
+  select.style.width = `${text + chrome}px`;
+}
+
 /** Reflects the active locale in the language selector and reloads on change. */
 export function applyLanguageSelector() {
+  document.documentElement.lang = normalizeLocale(activeLocale);
   const select = byId('langSelect');
   if (!select) {
     return;
   }
   select.value = normalizeLocale(activeLocale);
+  fitTopSelect(select);
   select.addEventListener('change', () => setLocale(select.value));
 }
 
@@ -793,11 +932,107 @@ export async function initShell() {
     if (sub) {
       sub.textContent = `v${ctx.version} · ${t('app.subtitle')}`;
     }
+    bindArchiveBadge(ctx.loadedArchive);
     return ctx;
   } catch (error) {
     showError(error);
     return null;
   }
+}
+
+/**
+ * Shows which archive the current data came from and opens its brief details on click.
+ *
+ * <p>The badge is part of the shared top bar, so every page reports the same source of truth; the
+ * full detail page stays on the archive screen.
+ *
+ * @param {object|null} manifest manifest of the loaded archive, `null` when the data is not from one
+ */
+export function bindArchiveBadge(manifest) {
+  const badge = byId('ctxArchive');
+  if (!badge) {
+    return;
+  }
+  if (!manifest) {
+    badge.remove();
+    return;
+  }
+  badge.hidden = false;
+  badge.title = t('shell.archiveHint', manifest.name);
+  badge.setAttribute('aria-label', t('shell.archiveHint', manifest.name));
+  badge.innerHTML = `${icon('archive', 12)}<span class="archive-badge-label"></span>`;
+  badge.querySelector('.archive-badge-label').textContent = manifest.name || manifest.id;
+  badge.addEventListener('click', (event) => openArchiveBrief(manifest, event));
+}
+
+/**
+ * Opens the compact archive summary as a popover at the pointer, the same way the long-text panel
+ * works: it follows the click, closes on a click elsewhere or on {@code Esc}, and carries no footer.
+ *
+ * @param {object} manifest manifest of the archive
+ * @param {MouseEvent|{x:number,y:number}} [anchor] click that opened it; defaults to the viewport centre
+ */
+export function openArchiveBrief(manifest, anchor) {
+  if (!manifest) {
+    return;
+  }
+  const same = archivePopover && archivePopover.dataset.archive === manifest.id;
+  closeArchivePopover();
+  if (same) {
+    return;
+  }
+  const kept = manifest.keepDefinition ? t('archives.brief.keptDefinition')
+    : manifest.keepMetadata ? t('archives.brief.keptMetadata') : t('archives.brief.keptNone');
+  const versions = `${t('archives.brief.dataShort')} ${manifest.dataVersion ?? '—'}`
+    + ` · ${t('archives.brief.schemaShort')} ${manifest.schemaVersion || '—'}`
+    + ` · ${t('archives.brief.appShort')} ${manifest.appVersion || '—'}`;
+  const size = Number(manifest.dumpBytes || 0) + Number(manifest.fileBytes || 0);
+  const description = (manifest.description || '').trim();
+  const popover = document.createElement('div');
+  popover.className = 'arch-pop';
+  popover.dataset.archive = manifest.id;
+  popover.innerHTML = `<div class="arch-pop-head">${icon('archive', 12)}<span></span></div>
+    <dl class="arch-pop-rows">
+      <dt>${escapeHtml(t('archives.field.createdAt'))}</dt>
+      <dd>${escapeHtml(manifest.createdAtText || manifest.createdAt || '')}</dd>
+      <dt>${escapeHtml(t('archives.field.id'))}</dt>
+      <dd class="mono arch-pop-id" title="${escapeHtml(manifest.id || '')}">${
+    escapeHtml(manifest.id || '')}</dd>
+      <dt>${escapeHtml(t('archives.brief.versions'))}</dt>
+      <dd>${escapeHtml(versions)}</dd>
+      <dt>${escapeHtml(t('archives.field.total'))}</dt>
+      <dd>${escapeHtml(bytes(size))}</dd>
+      <dt>${escapeHtml(t('archives.brief.kept'))}</dt>
+      <dd>${escapeHtml(kept)}</dd>
+    </dl>
+    ${description ? `<div class="arch-pop-desc">${escapeHtml(description)}</div>` : ''}`;
+  popover.querySelector('.arch-pop-head span').textContent = manifest.name || manifest.id;
+  document.body.appendChild(popover);
+  archivePopover = popover;
+
+  const rect = popover.getBoundingClientRect();
+  const target = anchor && anchor.currentTarget && anchor.currentTarget.getBoundingClientRect
+    ? anchor.currentTarget : null;
+  let point;
+  if (anchor && (anchor.clientX || anchor.clientY)) {
+    point = { x: anchor.clientX, y: anchor.clientY };
+  } else if (target) {
+    // keyboard activation carries no pointer position, so the popover hangs under the trigger
+    const box = target.getBoundingClientRect();
+    point = { x: box.left + box.width / 2, y: box.bottom };
+  } else {
+    point = { x: window.innerWidth / 2 - rect.width / 2, y: 96 };
+  }
+  let left = point.x + 12;
+  let top = point.y + 14;
+  if (left + rect.width > window.innerWidth - 8) {
+    left = Math.max(8, point.x - rect.width - 12);
+  }
+  if (top + rect.height > window.innerHeight - 8) {
+    top = Math.max(8, point.y - rect.height - 12);
+  }
+  popover.style.left = `${Math.round(left)}px`;
+  popover.style.top = `${Math.round(top)}px`;
 }
 
 export function cell(value, fallback = '—') {

@@ -214,6 +214,48 @@ class PositiveSampleTest {
     }
 
     @Test
+    void theSamplesCarryALongAndAMultiLineRemark() throws IOException {
+        List<String> remarks = remarks();
+
+        assertThat(remarks).as("long remark of about a hundred characters")
+                .anyMatch(value -> value.length() >= 90 && value.indexOf('\n') < 0);
+        assertThat(remarks).as("multi line remark")
+                .anyMatch(value -> value.lines().count() >= 3);
+        assertThat(remarks).as("plain remark")
+                .anyMatch(value -> value.contains(",") && value.contains("\""));
+    }
+
+    /** The remark column of the three sized sheets and of the CSV, in reading order. */
+    private static List<String> remarks() throws IOException {
+        List<String> remarks = new ArrayList<>();
+        for (int index = 0; index < 3; index++) {
+            String sheetName = sheetNames().get(index);
+            List<PositiveSampleGenerator.Column> specs = PositiveSampleGenerator.sheetColumns(sheetName);
+            RawTable table = ExcelTableReader.readSheet(workbook, index, 10_000);
+            int column = columnOf(specs, "Remark");
+            for (int row = 1; row < table.rowCount(); row++) {
+                remarks.add(table.text(row, column));
+            }
+        }
+        List<PositiveSampleGenerator.Column> csvColumns = PositiveSampleGenerator.csvColumns();
+        int column = columnOf(csvColumns, "Remark");
+        List<List<String>> rows = parseCsv(Files.readString(csv, StandardCharsets.UTF_8));
+        for (int row = 1; row < rows.size(); row++) {
+            remarks.add(rows.get(row).get(column));
+        }
+        return remarks;
+    }
+
+    private static int columnOf(List<PositiveSampleGenerator.Column> columns, String header) {
+        for (int index = 0; index < columns.size(); index++) {
+            if (header.equals(columns.get(index).header())) {
+                return index;
+            }
+        }
+        throw new IllegalArgumentException("The samples carry no " + header + " column");
+    }
+
+    @Test
     void theWorkbookCarriesFormulasOfSeveralKinds() throws IOException {
         Set<String> formulas = new LinkedHashSet<>();
         for (int index = 0; index < 3; index++) {

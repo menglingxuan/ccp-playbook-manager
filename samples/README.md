@@ -4,7 +4,8 @@
 `gradle :otc-clear-web:generatePositiveSamples`（`all_positive.xlsx` 与 `positive_medium.csv`）生成，
 源码分别是 `otc-clear-web/src/test/java/ac/tools/SampleWorkbookGenerator.java` 与
 `PositiveSampleGenerator.java`。生成结果由 `ac.web.SampleDataTest` 与 `ac.tools.PositiveSampleTest`
-（尺寸 / 类型格式覆盖 / 四种空值形态 / 公式种类 / 每个非空格子都能解析）以及
+（尺寸 / 类型格式覆盖 / 四种空值形态 / 公式种类 / 超长与多行文本 / 每个非空格子都能解析）、
+`ac.tools.PositiveSampleRecalculationTest`（按导出时的重算路径重新计算公式，零失败）以及
 `ac.tools.PositiveSampleImportTest`（真实 HTTP 导入：空值列建为非必填后预览零问题、导入
 `SUCCEEDED`、行数一致）校验，改动会直接导致测试失败。
 
@@ -14,7 +15,7 @@
 | `irs_cases.csv` | IRS | 28 列 × 3 行 | 含 `_TestCaseId` / `_Remarks` 管理列与必填业务列 `Report Timestamp`，覆盖 IRS 全部 25 个业务列，另加一个未映射列 `Extra Ref` |
 | `ois_cases.csv` | OIS | 20 列 × 2 行 | 无管理列，覆盖 OIS 全部 20 个业务列 |
 | `ccsirs_wide.csv` | CCSIRS | 70 列 × 100 行 | 宽表 CSV，左侧 4 个管理列 + 66 个交易列（覆盖 CCSIRS 全字段） |
-| `all_positive.xlsx` | 通用（按列名建产品） | 4 个 sheet | 七种类型多格式覆盖 + 四种空值形态（散布与成块）+ 19 种公式 + 五套不同的主键列名；文件名是历史遗留，内容已不再是纯 positive |
+| `all_positive.xlsx` | 通用（按列名建产品） | 4 个 sheet | 七种类型多格式覆盖 + 四种空值形态（散布与成块）+ 19 种公式 + 超长/多行文本 + 五套不同的主键列名；文件名是历史遗留，内容已不再是纯 positive |
 | `positive_medium.csv` | 通用（按列名建产品） | 50 列 × 60 行 | 中等规模、无公式、**无空值**、主键列仍叫 `Trade Id`，是唯一仍「全 positive」的样例 |
 
 ## all_positive.xlsx 的 4 个 sheet
@@ -56,7 +57,9 @@
 `Counterparty` / `Currency` / `Remark`（TEXT）、`Quantity`（INTEGER，原生数值）、
 `Quantity Signed`（`-2500` / `+2501`）、`Notional`（`1,250,000`）、
 `Notional Decimal`（DECIMAL，原生数值）、`Rate`（`-0.0325`）、`Amount`（`1,234,567.00`）、
-`Fee Amount`（DECIMAL）、`Trade Date`（`2026-01-15`）/ `Settlement Date`（`01/27/2026`）/
+`Fee Amount`（DECIMAL）、
+`Trade Date`（`2026-01-15`，**真实日期单元格** + `yyyy-mm-dd` 显示格式，`YEAR` / `EOMONTH` 公式的数据源）/
+`Settlement Date`（`01/27/2026`）/
 `Booking Date`（`20260115`）/ `Value Date`（`2026/1/15`）/ `Fixing Date`（`2026.1.15`）/
 `Notice Date`（`27 Jan 2026`）（DATE）、`Cut Off Time`（`09:30:15`）/ `Fixing Time`（`09:30:15.100`）/
 `Window Start`（`9:30`）/ `Window End`（`9:30 AM`）（TIME）、
@@ -87,14 +90,32 @@
 | 12 | `Notional By Trade` | `=INDEX($H$2:$H$151,MATCH(A2,$A$2:$A$151,0))` | DECIMAL |
 | 13 | `Trade Label` | `=CONCATENATE(A2," / ",B2)` | TEXT |
 | 14 | `Notional Text` | `=TEXT(H2,"#,##0.00")` | TEXT |
-| 15 | `Trade Year` | `=YEAR(DATEVALUE(L2))` | INTEGER |
-| 16 | `Month End` | `=EOMONTH(DATEVALUE(L2),0)`（`yyyy-mm-dd` 格式） | DATE |
+| 15 | `Trade Year` | `=YEAR(L2)` | INTEGER |
+| 16 | `Month End` | `=EOMONTH(L2,0)`（`yyyy-mm-dd` 格式） | DATE |
 | 17 | `Quantity Grade` | `=IF(E2>1500,IF(H2>1234567,"HIGH NOTIONAL","LOW NOTIONAL"),"SMALL")` | TEXT |
 | 18 | `Small Sheet Quantity` | `='少量'!E2` 跨 sheet 引用 | INTEGER |
 | 19 | `Rows With Quantity` | `=COUNTIF($H$2:$H$151,">0")` | INTEGER |
 
-公式结果都能按所在列的类型解析（`TODAY` / `EOMONTH` 带日期样式，因此读回 ISO 日期），
-因此导入不受影响；导出时按批次基线重算，可验证「强制忽略公式重算错误」等场景。
+公式结果都能按所在列的类型解析（`TODAY` / `EOMONTH` 带日期样式，因此读回 ISO 日期），因此导入不受影响。
+
+**公式在导出重算时同样成立**：导出会把导入值按字段类型写回基线（`Trade Date` 因此变成真实日期），
+再逐格重算，所以 `YEAR` / `EOMONTH` 直接取 `Trade Date`，不再套 `DATEVALUE`（对真实日期会得到
+`#VALUE!`）。这条路径由 `PositiveSampleRecalculationTest` 守着：三张 sheet 的重算失败数必须为 0，
+因此样例不会出现「导入正常、导出重算报错」的情况。
+
+### 超长文本与多行文本
+
+`Remark` 列（三张 sheet 与 `positive_medium.csv` 都有）按行号取模放入两种形态，用来演示表格里的
+省略号与展开：
+
+| 行（数据行 0 起） | 内容 | 形态 |
+| --- | --- | --- |
+| `rowIndex % 9 == 1` | 约 110 个字符，中文 + 英文，含逗号与双引号 | 单行超长文本 |
+| `rowIndex % 9 == 5` | 三行（`第一行…` / `第二批…` / `联系人…`） | 多行文本（值内带 `\n`） |
+| 其余 | `含逗号,N 与"引号"的备注` | 普通带引号文本 |
+
+- `positive_medium.csv` 里这两类取值按 RFC 4180 加引号，多行文本的换行在引号内，导入仍按 60 行读入。
+- `Remark Lookup`（VLOOKUP）取的就是这一列，所以超长／多行文本也会出现在公式结果列里。
 
 ### 多产品 sheet 的 4 个区块
 
@@ -114,8 +135,9 @@
 
 50 列 × 60 行，列结构与 `中等` sheet 的前 50 列相同（类型块 + 23 个填充列，无公式列），
 **不含空值**，因此列全部可以建成必填字段。
-含逗号与引号的取值按 RFC 4180 加引号（`"含逗号,1 与""引号""的备注"`、`"1,250,000"`），
-可以直接用 CSV 阅读器或本系统的导入向导读取。
+含逗号、引号与换行的取值按 RFC 4180 加引号（`"含逗号,1 与""引号""的备注"`、`"1,250,000"`，
+以及 `Remark` 列里的超长文本与三行文本），可以直接用 CSV 阅读器或本系统的导入向导读取，
+带换行的取值仍算同一行记录（文件物理行数因此多于 60 行）。
 
 ## irs_workbook.xlsx 的 5 个 sheet
 
@@ -184,3 +206,15 @@
 4. 批次页：纵向浏览、编辑、克隆（如 200 行批次克隆 2 条 × 2 份）、导出 CSV。
 5. 外部任务：勾选用例 → 「用批量导入工具导入」（未启用外部服务时会提示，可在任务文件夹手工放一个 CSV 再「扫描产出」）。
 6. `/outputs` 查看产出导入结果。
+
+## 产品目录（示例数据库）
+
+示例产品目录不再写在 Java 代码里，而是随仓库提供一份预置的 H2 租户库：
+`otc-clear-web/src/main/resources/seed/sample-catalogue.mv.db`（含示例字典、`MW` / `CFETS` 产品组、
+基产品 `MW/IRS` 27 字段 / `MW/OIS` 22 字段 / `MW/CCSIRS` 70 字段与示例产品，不含任务与批次）。
+
+- 装入方式：`java -Dapp.seed.sample-catalogue=true -jar otc-clear-testdata.jar …`，启动器在上下文创建前把它
+  复制成 `data/tenants/<id>/db/otc.mv.db`；目标租户已有库时不会覆盖。
+- 集成测试用同一份库（`ac.web.SampleCatalogue` 复制到 `build/test-db`），所以测试夹具与出厂示例完全一致。
+- 改样本：起一个带开关的实例 → 在界面上改 → 停服 → 用 `data/tenants/<id>/db/otc.mv.db` 覆盖回该资源文件，
+  再跑一次 `gradle build`。

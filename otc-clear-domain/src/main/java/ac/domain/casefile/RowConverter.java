@@ -2,6 +2,7 @@ package ac.domain.casefile;
 
 import ac.domain.layout.ColumnAssignment;
 import ac.domain.layout.ColumnKind;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldFormatException;
@@ -105,7 +106,7 @@ public final class RowConverter {
         }
 
         // The test case id is derived from the business identity only: a file column such as
-        // _TestCaseId stays an ordinary managed value and never becomes the id.
+        // a managed column stays an ordinary managed value and never becomes the id.
         String testCaseId = RecordIdGenerator.generatedTestCaseId(businessRecordId);
         TestCaseIdSource idSource = TestCaseIdSource.GENERATED;
 
@@ -167,7 +168,7 @@ public final class RowConverter {
 
     private static boolean hasBusinessValue(ProductSchema schema, CellTexts texts,
             Map<String, String> formulas) {
-        Map<String, String> managedKeys = ac.domain.layout.ManagedColumnClassifier.storageKeys(
+        Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(
                 schema.fields());
         for (FieldDef field : schema.fields()) {
             if (formulas.containsKey(field.key())) {

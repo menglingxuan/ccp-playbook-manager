@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{page.archives.title})}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar('archives')}"></header>
+
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h2 class="page-title" th:text="#{page.archives.title}">数据归档</h2>
+      <div class="page-sub" th:text="#{page.archives.subtitle}">把当前数据整体归档到独立文件夹并把本实例恢复为初始状态（可选择保留元数据与产品定义）；只要还有导入数据或租户文件就不能加载归档</div>
+    </div>
+    <div class="page-head-actions">
+      <button class="tool-btn primary" id="archiveCreate" th:text="#{page.archives.archive}">归档</button>
+      <button class="tool-btn primary-2" id="archiveLoad" th:text="#{page.archives.load}">加载归档</button>
+    </div>
+  </div>
+
+
+  <div class="arch-loaded hidden" id="archiveLoadedBar"></div>
+
+  <div class="toolbar" style="margin-top:16px">
+    <input type="search" id="archiveSearch" th:placeholder="#{page.archives.search}"
+           th:aria-label="#{page.archives.search}">
+    <div class="spacer"></div>
+    <span class="muted" id="archiveTotal"></span>
+  </div>
+
+  <section class="panel">
+    <div class="table-wrap">
+      <table id="archiveTable">
+        <thead>
+        <tr>
+          <th class="th-sort" data-sort="name" tabindex="0"
+              th:title="#{common.sortHint}"><span th:text="#{page.archives.col.name}">归档名称</span><span class="sort-arrow"></span></th>
+          <th th:text="#{page.archives.col.id}">归档 ID</th>
+          <th class="th-sort" data-sort="createdAt" tabindex="0"
+              th:title="#{common.sortHint}"><span th:text="#{page.archives.col.createdAt}">归档时间</span><span class="sort-arrow"></span></th>
+          <th class="num" th:text="#{page.archives.col.dataVersion}">数据版本</th>
+          <th class="num" th:text="#{page.archives.col.schemaVersion}">结构版本</th>
+          <th class="num th-sort" data-sort="size" tabindex="0"
+              th:title="#{common.sortHint}"><span th:text="#{page.archives.col.size}">大小</span><span class="sort-arrow"></span></th>
+          <th data-no-resize="true" th:text="#{page.archives.col.summary}">摘要</th>
+          <th data-no-resize="true" th:text="#{common.actions}">操作</th>
+        </tr>
+        </thead>
+        <tbody id="archiveRows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer th:replace="~{fragments/layout :: toast}"></footer>
+<th:block th:replace="~{fragments/layout :: scripts('archives')}"></th:block>
+</body>
+</html>

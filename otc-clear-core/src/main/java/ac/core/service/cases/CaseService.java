@@ -17,7 +17,7 @@ import ac.domain.casefile.Formulas;
 import ac.domain.casefile.RecordIdGenerator;
 import ac.domain.casefile.ValidationIssue;
 import ac.domain.casefile.CellTexts;
-import ac.domain.layout.ManagedColumnClassifier;
+import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.FieldRole;
@@ -657,7 +657,7 @@ public class CaseService {
         if (columns == null || columns.isEmpty()) {
             return List.of();
         }
-        Map<String, String> managedKeys = ManagedColumnClassifier.storageKeys(schema.fields());
+        Map<String, String> managedKeys = ManagedColumnKeys.storageKeys(schema.fields());
         Map<String, String> managedFormulas = codec.managedFormulas(record.formulaJson());
         Map<String, String> tradeFormulas = codec.tradeFormulas(record.formulaJson());
         List<CaseSummary.Cell> cells = new ArrayList<>(columns.size());
@@ -816,14 +816,14 @@ public class CaseService {
     }
 
     /**
-     * Key used by the value maps: managed columns live under their storage key ({@code _Remarks}),
+     * Key used by the value maps: managed columns live under their storage key,
      * trade fields under their field key.
      */
     private static String storageKey(ProductSchema schema, FieldDef field) {
         if (field.role() != FieldRole.MANAGED) {
             return field.key();
         }
-        return ManagedColumnClassifier.storageKeys(schema.fields())
+        return ManagedColumnKeys.storageKeys(schema.fields())
                 .getOrDefault(field.key(), field.key());
     }
 

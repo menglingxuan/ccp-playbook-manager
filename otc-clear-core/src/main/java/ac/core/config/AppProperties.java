@@ -23,7 +23,6 @@ public class AppProperties {
     private Audit audit = new Audit();
     private Resources resources = new Resources();
     private Ui ui = new Ui();
-    private Seed seed = new Seed();
 
     /** Reserved word friendly accessor for {@code app.import.*}. */
     @Setter(AccessLevel.NONE)
@@ -122,6 +121,20 @@ public class AppProperties {
         private int issueInlineLimit = 10;
         /** Number of issues rendered before the "more" row. */
         private int issuePreviewRows = 5;
+        /**
+         * Language a browser without the {@code lang} cookie starts with.
+         *
+         * <p>One of {@code zh-CN}, {@code zh-HK} or {@code en}; an unknown value falls back to
+         * Simplified Chinese.
+         */
+        private String defaultLocale = "zh-CN";
+        /**
+         * Theme a browser without a stored choice starts with.
+         *
+         * <p>One of the ids of {@code theme.css} ({@code light}, {@code theme-dark}, ...); an
+         * unknown value falls back to {@code light}.
+         */
+        private String defaultTheme = "light";
     }
 
     @Getter
@@ -132,19 +145,5 @@ public class AppProperties {
         private String defaultLineEnding = "CRLF";
         private boolean defaultBom = false;
         private ManagedColumnScope defaultManagedColumns = ManagedColumnScope.ALL;
-    }
-
-    /**
-     * First-run seeding of a tenant database.
-     *
-     * <p>A new database always receives the metadata the application depends on (the system sets with
-     * their required values and the built-in sets, empty). The sample catalogue — dictionaries,
-     * product groups, base products and products — is only created when a deployment asks for it, so a
-     * fresh tenant starts empty; the test fixtures switch it on.
-     */
-    @Getter
-    @Setter
-    public static class Seed {
-        private boolean sampleCatalogue = false;
     }
 }

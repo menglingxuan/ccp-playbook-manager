@@ -80,6 +80,12 @@ public class ResourceStatsService {
             totalFiles += measured.files();
             totalBytes += measured.bytes();
         }
+        // archives live next to the tenant directory, so they are measured separately
+        ResourceStats.StorageArea archives = measure(dataLayout.archivesRoot(tenantId).toAbsolutePath()
+                .normalize(), "archives", "数据归档", "归档的数据库转储与移出的租户文件，可在「数据归档」页删除");
+        areas.add(archives);
+        totalFiles += archives.files();
+        totalBytes += archives.bytes();
         boolean heapMetrics = properties.getResources().isHeapMetricsEnabled();
         boolean diskMetrics = properties.getResources().isDiskMetricsEnabled();
         long[] disk = diskMetrics ? diskUsage(tenantRoot) : new long[] {0, 0};

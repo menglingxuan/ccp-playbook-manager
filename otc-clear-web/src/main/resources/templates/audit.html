@@ -1,40 +1,41 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('审计日志')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.audit.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('audit')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title">审计日志</h2>
-      <div class="page-sub">按功能模块、审计对象与动作分类查看变更记录；当前仅记录「产品定义」与「字段元信息」的改动</div>
+      <h2 class="page-title" th:text="#{page.audit.title}">审计日志</h2>
+      <div class="page-sub" th:text="#{page.audit.subtitle}">按功能模块、审计对象与动作分类查看变更记录；当前仅记录「产品定义」与「字段元信息」的改动</div>
     </div>
     <div class="page-head-actions">
       <span class="chip muted" id="auditTotal"></span>
-      <button class="icon-btn" id="auditReload" title="重新加载" aria-label="重新加载">
+      <button class="icon-btn" id="auditReload" th:title="#{page.audit.reload}" th:aria-label="#{page.audit.reload}">
         <span aria-hidden="true">↻</span>
       </button>
     </div>
   </div>
 
   <div class="toolbar">
-    <select id="auditModule" aria-label="功能模块">
-      <option value="">全部模块</option>
+    <select id="auditModule" th:aria-label="#{page.audit.module}">
+      <option value="" th:text="#{page.audit.allModules}">全部模块</option>
     </select>
-    <select id="auditEntity" aria-label="审计对象">
-      <option value="">全部对象</option>
+    <select id="auditEntity" th:aria-label="#{page.audit.entity}">
+      <option value="" th:text="#{page.audit.allEntities}">全部对象</option>
     </select>
-    <select id="auditAction" aria-label="动作">
-      <option value="">全部动作</option>
+    <select id="auditAction" th:aria-label="#{page.audit.action}">
+      <option value="" th:text="#{page.audit.allActions}">全部动作</option>
     </select>
-    <input type="search" id="auditSearch" placeholder="搜索对象 ID / 动作 / 详情" aria-label="搜索对象 ID / 动作 / 详情">
-    <label class="toolbar-date">日期
-      <input type="date" id="auditFrom" aria-label="起始日期">
+    <input type="search" id="auditSearch" th:placeholder="#{page.audit.search}"
+               th:aria-label="#{page.audit.search}">
+    <label class="toolbar-date"><span th:text="#{page.audit.date}">日期</span>
+      <input type="date" id="auditFrom" th:aria-label="#{page.audit.dateFrom}">
       <span class="muted">–</span>
-      <input type="date" id="auditTo" aria-label="结束日期">
+      <input type="date" id="auditTo" th:aria-label="#{page.audit.dateTo}">
     </label>
-    <button class="tool-btn" id="auditReset">重置筛选</button>
+    <button class="tool-btn" id="auditReset" th:text="#{page.audit.reset}">重置筛选</button>
   </div>
 
   <section class="panel">
@@ -42,12 +43,12 @@
       <table id="auditTable">
         <thead>
         <tr>
-          <th>时间</th>
-          <th>功能模块</th>
-          <th>审计对象</th>
-          <th>动作</th>
-          <th>对象 ID</th>
-          <th data-no-resize="true">详情</th>
+          <th th:text="#{page.audit.col.time}">时间</th>
+          <th th:text="#{page.audit.col.module}">功能模块</th>
+          <th th:text="#{page.audit.col.entity}">审计对象</th>
+          <th th:text="#{page.audit.col.action}">动作</th>
+          <th th:text="#{page.audit.col.entityId}">对象 ID</th>
+          <th data-no-resize="true" th:text="#{page.audit.col.detail}">详情</th>
         </tr>
         </thead>
         <tbody id="auditRows"></tbody>

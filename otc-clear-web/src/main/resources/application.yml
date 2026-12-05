@@ -43,15 +43,22 @@ app:
     # show the tenant identifier in the top bar and on the about page; off by default because a
     # deployment normally serves a single tenant
     show-tenant: false
+    # language a browser without the "lang" cookie starts with: zh-CN / zh-HK / en
+    default-locale: zh-CN
+    # theme a browser without a stored choice starts with: light / theme-dark / theme-warm /
+    # theme-forest / theme-midnight / theme-ocean / theme-graphite / theme-violet / theme-sunset /
+    # theme-neon / theme-aurora
+    default-theme: light
     # issue lists preview five entries; up to this many they expand in place, beyond it a paginated
     # drawer is opened instead. Can be overridden per tenant through /api/settings/ui.
     issue-inline-limit: 10
     issue-preview-rows: 5
 
   seed:
-    # a new tenant database only receives the metadata (system sets with their required values and
-    # the built-in sets, empty); the sample dictionaries, product groups and starter products are
-    # created only when this is switched on. The integration tests enable it for their fixtures.
+    # the sample catalogue is a prepared tenant database shipped as seed/sample-catalogue.mv.db;
+    # the launcher copies it into a tenant that has no database yet. Read before the context starts,
+    # so it is a JVM property (-Dapp.seed.sample-catalogue=true) or a program argument, and it never
+    # replaces an existing database. A new tenant without the switch gets the required metadata only.
     sample-catalogue: false
 
 spring:

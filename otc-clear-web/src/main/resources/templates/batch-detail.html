@@ -1,43 +1,43 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('批次详情')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.batchDetail.title})}"></head>
 <body th:attr="data-batch-id=${batchId}">
 <header th:replace="~{fragments/layout :: topbar('tasks')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title" id="batchTitle">批次详情</h2>
+      <h2 class="page-title" id="batchTitle" th:text="#{page.batchDetail.title}">批次详情</h2>
       <div class="page-sub" id="batchSubtitle"></div>
     </div>
     <div class="row-actions">
-      <button class="tool-btn" id="backToListBtn">浏览模式</button>
-      <button class="tool-btn" id="backBtn">返回任务</button>
-      <button class="tool-btn" id="cloneBtn">克隆</button>
-      <button class="tool-btn" id="exportBtn">导出 CSV</button>
-      <button class="tool-btn danger" id="deleteBatchBtn">删除批次</button>
+      <button class="tool-btn" id="backToListBtn" th:text="#{page.batchDetail.browse}">浏览模式</button>
+      <button class="tool-btn" id="backBtn" th:text="#{page.batchDetail.backToTasks}">返回任务</button>
+      <button class="tool-btn" id="cloneBtn" th:text="#{page.batchDetail.clone}">克隆</button>
+      <button class="tool-btn" id="exportBtn" th:text="#{page.batchDetail.exportCsv}">导出 CSV</button>
+      <button class="tool-btn danger" id="deleteBatchBtn" th:text="#{page.batchDetail.delete}">删除批次</button>
     </div>
   </div>
 
   <div class="toolbar">
     <input type="search" id="caseSearch"
-           placeholder="搜索 $internal_data_id 或字段值（业务列 / 管理列 / 未映射列）"
-           aria-label="搜索 $internal_data_id 或字段值">
+           th:placeholder="#{page.batchDetail.search}"
+           th:aria-label="#{page.batchDetail.searchShort}">
     <label class="muted" style="display:flex;gap:6px;align-items:center;font-size:12px">
-      <input type="checkbox" id="onlyFormula"> 仅含公式
+      <input type="checkbox" id="onlyFormula"> <span th:text="#{page.cases.onlyFormula}">仅含公式</span>
     </label>
     <select id="pageSize">
-      <option value="25">25 / 页</option>
-      <option value="50" selected>50 / 页</option>
-      <option value="100">100 / 页</option>
+      <option value="25" th:text="#{pager.pageSize(25)}">25 / 页</option>
+      <option value="50" selected th:text="#{pager.pageSize(50)}">50 / 页</option>
+      <option value="100" th:text="#{pager.pageSize(100)}">100 / 页</option>
     </select>
     <div class="spacer"></div>
     <span class="muted" id="dupInfo" hidden></span>
-    <span class="muted" id="selectionInfo">未选择</span>
-    <button class="tool-btn" id="bulkFieldBtn">批量更新字段</button>
-    <button class="tool-btn" id="validateBatchBtn">批量校验</button>
-    <button class="tool-btn" id="bulkDeleteBtn" disabled>批量删除</button>
-    <button class="tool-btn" id="refreshCasesBtn">刷新</button>
+    <span class="muted" id="selectionInfo" th:text="#{page.cases.notSelected}">未选择</span>
+    <button class="tool-btn" id="bulkFieldBtn" th:text="#{page.cases.bulkUpdate}">批量更新字段</button>
+    <button class="tool-btn" id="validateBatchBtn" th:text="#{page.cases.bulkValidate}">批量校验</button>
+    <button class="tool-btn" id="bulkDeleteBtn" disabled th:text="#{page.cases.bulkDelete}">批量删除</button>
+    <button class="tool-btn" id="refreshCasesBtn" th:text="#{common.refresh}">刷新</button>
   </div>
 
   <section class="panel">
@@ -46,18 +46,18 @@
         <thead>
         <tr>
           <th class="checkbox-cell" data-no-resize="true"><input type="checkbox" id="selectAll"></th>
-          <th class="num">行号</th>
+          <th class="num" th:text="#{page.cases.col.row}">行号</th>
           <th class="pick-col"><button type="button" class="pick-btn" id="pickPrimary"
-              title="选择要显示的字段（表头即字段名）"></button></th>
+              th:title="#{page.cases.pickFieldsHint}"></button></th>
           <th class="pick-col"><button type="button" class="pick-btn" id="pickSecondary"
-              title="选择要显示的字段（表头即字段名）"></button></th>
-          <th title="原始记录 ID：sha256(文件名|Sheet 名|行号) 取前 32 位。只与出处有关——改数据不变，换文件 / Sheet / 行号会变；克隆行用 CLONE|源ID|序号 重新计算。">Original Record Id</th>
-          <th title="业务记录 ID：对产品定义的全部字段取值做 sha256 取前 32 位，含管理列 _TestCaseId、_Remarks。取值按原文本精确参与哈希（不做数值 / 日期归一）；有公式时用公式原文。">Business Record Id</th>
-          <th title="核心业务记录 ID：算法同 Business Record，但只取业务（交易）字段，不含 _TestCaseId、_Remarks 等管理列。用于判断「交易内容是否相同」。">Core Business Record Id</th>
+              th:title="#{page.cases.pickFieldsHint}"></button></th>
+          <th th:title="#{page.batchDetail.hint.original}">Original Record Id</th>
+          <th th:title="#{page.batchDetail.hint.business}">Business Record Id</th>
+          <th th:title="#{page.batchDetail.hint.core}">Core Business Record Id</th>
           <th class="pick-col"><button type="button" class="pick-btn" id="pickPreview"
-              title="最多选择 4 个字段，逐行堆叠显示"></button></th>
-          <th class="num">公式</th>
-          <th data-no-resize="true">操作</th>
+              th:title="#{page.cases.previewColumnsHint}"></button></th>
+          <th class="num" th:text="#{page.cases.col.formula}">公式</th>
+          <th data-no-resize="true" th:text="#{common.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="caseRows"></tbody>

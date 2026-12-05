@@ -1,46 +1,46 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('批次浏览')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.batches.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('batches')}"></header>
 
 <!-- recent and pinned batches; the toggle opens the management drawer -->
-<nav class="batch-dock" id="batchDock" aria-label="批次停靠栏"></nav>
-<aside class="batch-panel" id="batchPanel" aria-label="批次管理" hidden></aside>
-<aside class="batch-panel fav-panel" id="favoritesPanel" aria-label="收藏夹" hidden></aside>
+<nav class="batch-dock" id="batchDock" th:aria-label="#{page.batches.dock}"></nav>
+<aside class="batch-panel" id="batchPanel" th:aria-label="#{page.batches.panel}" hidden></aside>
+<aside class="batch-panel fav-panel" id="favoritesPanel" th:aria-label="#{page.batches.favorites}" hidden></aside>
 
 <main class="page console-page">
   <div class="console-bar">
     <div class="console-search">
       <input type="search" id="globalSearch" autocomplete="off"
-             placeholder="搜索批次 / 用例 / 字段值…  支持 tag: product: case: value: scope:"
-             title="回车执行全局搜索（G）；限定词：tag: product: batch: case: value: note: file: scope:" aria-label="搜索批次 / 用例 / 字段值…  支持 tag: product: case: value: scope:">
-      <button class="tool-btn" id="globalSearchBtn" title="全局搜索（G）">全局搜索</button>
-      <button class="tool-btn ghost" id="consoleHelpBtn" title="快捷键与语法（?）">?</button>
+             th:placeholder="#{page.batches.search}"
+             th:title="#{page.batches.searchHint}" th:aria-label="#{page.batches.search}">
+      <button class="tool-btn" id="globalSearchBtn" th:title="#{page.batches.globalSearchTitle}" th:text="#{page.batches.globalSearch}">全局搜索</button>
+      <button class="tool-btn ghost" id="consoleHelpBtn" th:title="#{page.batches.shortcuts}">?</button>
     </div>
     <div class="console-chips" id="filterChips"></div>
   </div>
 
   <div class="console-layout">
-    <aside class="console-side" id="consoleSide" aria-label="用例列表">
+    <aside class="console-side" id="consoleSide" th:aria-label="#{page.batches.caseList}">
       <div class="side-head">
-        <span class="side-title">用例</span>
+        <span class="side-title" th:text="#{common.cases}">用例</span>
         <span class="side-count" id="caseCount">0</span>
         <span class="side-nav" id="caseNav"></span>
       </div>
       <div class="side-filters">
-        <input type="search" id="caseSearch" placeholder="搜索 $internal_data_id / 字段值…" aria-label="搜索 $internal_data_id / 字段值…">
+        <input type="search" id="caseSearch" th:placeholder="#{page.batches.caseSearch}" th:aria-label="#{page.batches.caseSearch}">
         <div class="side-filter-row">
           <select id="caseSort">
-            <option value="row">原始顺序</option>
-            <option value="key_asc">Trade ID ↑</option>
-            <option value="key_desc">Trade ID ↓</option>
-            <option value="formulas_desc">公式数 ↓</option>
-            <option value="updated_desc">更新时间 ↓</option>
+            <option value="row" th:text="#{page.cases.orderRow}">原始顺序</option>
+            <option value="key_asc" th:text="#{page.cases.orderKeyAsc}">主键 ↑</option>
+            <option value="key_desc" th:text="#{page.cases.orderKeyDesc}">主键 ↓</option>
+            <option value="formulas_desc" th:text="#{page.cases.orderFormulas}">公式数 ↓</option>
+            <option value="updated_desc" th:text="#{page.cases.orderUpdated}">更新时间 ↓</option>
           </select>
           <select id="caseFormula">
-            <option value="">全部用例</option>
-            <option value="true">仅含公式</option>
+            <option value="" th:text="#{page.cases.allCases}">全部用例</option>
+            <option value="true" th:text="#{page.cases.onlyFormula}">仅含公式</option>
           </select>
         </div>
       </div>

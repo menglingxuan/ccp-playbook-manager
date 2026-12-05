@@ -1,24 +1,25 @@
 <!doctype html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('导出记录')}"></head>
+<head th:replace="~{fragments/layout :: head(#{page.exports.title})}"></head>
 <body>
 <header th:replace="~{fragments/layout :: topbar('exports')}"></header>
 
 <main class="page">
   <div class="page-head">
     <div>
-      <h2 class="page-title">导出记录</h2>
-      <div class="page-sub">导出先生成并存档为记录，需要时再下载文件；可随时重下或删除</div>
+      <h2 class="page-title" th:text="#{page.exports.title}">导出记录</h2>
+      <div class="page-sub" th:text="#{page.exports.subtitle}">导出先生成并存档为记录，需要时再下载文件；可随时重下或删除</div>
     </div>
   </div>
 
   <div class="toolbar">
-    <input type="search" id="exportSearch" placeholder="搜索文件名 / 产品 / 批次 ID / 导出 ID" aria-label="搜索文件名 / 产品 / 批次 ID / 导出 ID">
+    <input type="search" id="exportSearch" th:placeholder="#{page.exports.search}"
+           th:aria-label="#{page.exports.search}">
     <select id="exportProduct"></select>
-    <label class="toolbar-date">导出日期
-      <input type="date" id="exportFrom" aria-label="导出日期起">
+    <label class="toolbar-date"><span th:text="#{page.exports.date}">导出日期</span>
+      <input type="date" id="exportFrom" th:aria-label="#{page.exports.dateFrom}">
       <span class="muted">–</span>
-      <input type="date" id="exportTo" aria-label="导出日期止">
+      <input type="date" id="exportTo" th:aria-label="#{page.exports.dateTo}">
     </label>
     <div class="spacer"></div>
     <span class="muted" id="exportTotal"></span>
@@ -29,17 +30,17 @@
       <table id="exportTable">
         <thead>
         <tr>
-          <th class="th-sort" data-sort="created" tabindex="0">导出时间<span class="sort-arrow"></span></th>
-          <th>文件</th>
-          <th>产品</th>
-          <th>范围</th>
-          <th class="num th-sort" data-sort="rows" tabindex="0">行数<span class="sort-arrow"></span></th>
-          <th class="num th-sort" data-sort="size" tabindex="0">大小<span class="sort-arrow"></span></th>
-          <th>选项</th>
-          <th>临时更新</th>
-          <th>公式重算错误</th>
-          <th class="remark-col">备注</th>
-          <th data-no-resize="true">操作</th>
+          <th class="th-sort" data-sort="created" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.exports.col.created}">导出时间</span><span class="sort-arrow"></span></th>
+          <th th:text="#{page.exports.col.file}">文件</th>
+          <th th:text="#{common.product}">产品</th>
+          <th th:text="#{page.exports.col.scope}">范围</th>
+          <th class="num th-sort" data-sort="rows" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.exports.col.rows}">行数</span><span class="sort-arrow"></span></th>
+          <th class="num th-sort" data-sort="size" tabindex="0" th:title="#{common.sortHint}"><span th:text="#{page.exports.col.size}">大小</span><span class="sort-arrow"></span></th>
+          <th th:text="#{page.exports.col.options}">选项</th>
+          <th th:text="#{page.exports.col.overrides}">临时更新</th>
+          <th th:text="#{page.exports.col.formulaErrors}">公式重算错误</th>
+          <th class="remark-col" th:text="#{common.remark}">备注</th>
+          <th data-no-resize="true" th:text="#{common.actions}">操作</th>
         </tr>
         </thead>
         <tbody id="exportRows"></tbody>
