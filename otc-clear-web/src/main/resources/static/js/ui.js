@@ -245,6 +245,9 @@ const ICONS = {
   // transfer arrows of the custom column picker
   'arrow-right': 'M3.2 8h9.2M8.8 4.4L12.4 8l-3.6 3.6',
   'arrow-left': 'M12.8 8H3.6M7.2 4.4L3.6 8l3.6 3.6',
+  // the workbook kept by a formula recalculation: a sheet with a download arrow leaving it
+  'download-sheet': 'M4.4 2.6h4.2l2.6 2.6v3.2M8.6 2.6v2.8h2.6M6.2 8h3M6.2 10.2h1.8'
+    + 'M11.6 8.8v3.6M9.9 10.7l1.7 1.7 1.7-1.7',
 };
 
 /** Returns an inline SVG icon that inherits the current text color. */
@@ -1107,11 +1110,12 @@ function storeColumnWidths(key, widths) {
  * Adds a drag handle to every header cell so columns can be resized.
  *
  * <p>Widths are remembered per table key, header cells marked {@code data-no-resize} (the action
- * column) stay fixed. Call after the table has been rendered at least once; re-rendering the rows
- * keeps the widths because they live on the header cells.
+ * column) stay fixed. The call is idempotent and safe to repeat after a re-render: header cells that
+ * already carry a grip keep it (their width is what the user dragged), freshly rendered ones get the
+ * stored width and a new grip, so a table rebuilt on every keystroke still resizes.
  */
 export function enableColumnResize(table, key) {
-  if (!table || table.dataset.resizeReady === 'true') {
+  if (!table) {
     return;
   }
   table.dataset.resizeReady = 'true';
@@ -1127,8 +1131,13 @@ export function enableColumnResize(table, key) {
       th.style.width = `${saved}px`;
       th.style.minWidth = `${saved}px`;
     }
+    if (th.querySelector(':scope > .col-grip')) {
+      return;
+    }
     const grip = document.createElement('span');
     grip.className = 'col-grip';
+    // a sortable header would toggle its sort on the click that ends a resize
+    grip.addEventListener('click', (event) => event.stopPropagation());
     grip.addEventListener('mousedown', (event) => {
       event.preventDefault();
       event.stopPropagation();

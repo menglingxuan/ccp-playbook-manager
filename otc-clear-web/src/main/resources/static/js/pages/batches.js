@@ -3,12 +3,14 @@ import * as ui from '../ui.js';
 import * as batchCard from '../batch-card.js';
 import { parseQuery, QUERY_HELP } from '../query.js';
 import { openCaseDrawer } from './case-drawer.js';
+import { openBatchCompare } from '../batch-compare.js';
 import { openCaseQueryHelp } from '../case-query-help.js';
 import { openBatchQueryHelp } from '../batch-query-help.js';
 import {
   bindValueShapeHover, hideValuePopover, matchesValueFilter, valueModeLabel, valueModeOptionsHtml,
 } from '../value-shape.js';
 import { openValidationPanel } from '../validation-panel.js';
+import { bindTagEditor, predefinedTags, tagEditorHtml } from '../tag-editor.js';
 
 /*
  * Batch console: dock (recent batches) -> drawer (batch management) -> sidebar (cases) ->
@@ -353,7 +355,6 @@ function renderDock() {
     <div class="bd-sep"></div>
     <div class="bd-recent">${chips.join('') || '<span class="bd-empty">没有批次</span>'}</div>
     <div class="bd-sep"></div>
-    <span class="bd-count" title="当前筛选下的批次数">${state.panel.total || state.panel.dock.length}</span>
     <button class="bd-btn" id="dockFlip" title="停靠到${state.panel.side === 'left' ? '右' : '左'}侧"
             aria-label="切换停靠侧">⇄</button>
     <button class="bd-btn" id="dockRefresh" title="刷新批次数据" aria-label="刷新">↻</button>`;
@@ -1025,113 +1026,9 @@ async function toggleFavorite(batchId) {
   }
 }
 
-/** Predefined tags offered by the meta sets, empty when the request fails. */
-async function predefinedTags() {
-  try {
-    return await get('/api/meta/tags');
-  } catch (error) {
-    return [];
-  }
-}
-
-/**
- * Tag editor of the batch dialog: chips with their own remove button plus an add row, so tags are
- * edited one by one instead of as a comma separated string.
- *
- * @param root dialog root holding the tag list, input and suggestions
- * @param initial tags of the batch
- * @param presets predefined tags offered as suggestions
- * @returns the live draft list of tags
- */
-function bindTagEditor(root, initial, presets) {
-  const draft = (initial || []).slice();
-  const listEl = root.querySelector('#metaTagList');
-  const inputEl = root.querySelector('#metaTagInput');
-  const suggestEl = root.querySelector('#metaTagSuggest');
-
-  const render = () => {
-    listEl.innerHTML = draft.length
-      ? draft.map((tag, index) => `<span class="tag-pill">${escapeHtml(tag)}
-          <button type="button" class="tag-pill-del" data-tag-remove="${index}"
-            title="移除" aria-label="移除 ${escapeHtml(tag)}">✕</button></span>`).join('')
-      : '<span class="tag-empty">还没有标签，可添加自由标签或点选常用标签</span>';
-    if (suggestEl) {
-      suggestEl.querySelectorAll('[data-tag-suggest]').forEach((button) => {
-        const on = draft.some((tag) => tag.toLowerCase() === button.dataset.tagSuggest.toLowerCase());
-        button.classList.toggle('on', on);
-        button.textContent = `${on ? '✓' : '+'} ${button.dataset.tagSuggest}`;
-      });
-    }
-  };
-
-  const add = (value) => {
-    const tag = String(value || '').trim().slice(0, 32);
-    if (!tag) {
-      return;
-    }
-    if (tag.includes(',')) {
-      ui.toast('单个标签不能包含逗号', 'bad');
-      return;
-    }
-    if (draft.some((item) => item.toLowerCase() === tag.toLowerCase())) {
-      ui.toast(`标签「${tag}」已存在`, 'bad');
-      inputEl.select();
-      return;
-    }
-    if (draft.length >= 10) {
-      ui.toast('最多 10 个标签', 'bad');
-      inputEl.select();
-      return;
-    }
-    draft.push(tag);
-    inputEl.value = '';
-    render();
-  };
-
-  const toggle = (tag) => {
-    const index = draft.findIndex((item) => item.toLowerCase() === tag.toLowerCase());
-    if (index >= 0) {
-      draft.splice(index, 1);
-      render();
-    } else {
-      add(tag);
-    }
-  };
-
-  root.querySelector('#metaTagAdd').addEventListener('click', () => add(inputEl.value));
-  inputEl.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      add(inputEl.value);
-    }
-  });
-  listEl.addEventListener('click', (event) => {
-    const remove = event.target.closest('[data-tag-remove]');
-    if (!remove) {
-      return;
-    }
-    draft.splice(Number(remove.dataset.tagRemove), 1);
-    render();
-  });
-  if (suggestEl) {
-    suggestEl.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-tag-suggest]');
-      if (button) {
-        toggle(button.dataset.tagSuggest);
-      }
-    });
-  }
-  render();
-  return draft;
-}
-
 async function openMetaEditor(batchId) {
   const batch = findBatch(batchId) || { id: batchId, note: '', tags: [] };
   const presets = await predefinedTags();
-  const suggestHtml = presets.length
-    ? `<div class="tag-suggest" id="metaTagSuggest">${presets.map((tag) => `<button type="button"
-        data-tag-suggest="${escapeHtml(tag)}">+ ${escapeHtml(tag)}</button>`).join('')}</div>`
-    : '';
   const modal = ui.openModal('编辑批次信息', `
     <div class="be-field">
       <label class="be-label" for="metaName">批次名称</label>
@@ -1145,12 +1042,7 @@ async function openMetaEditor(batchId) {
     </div>
     <div class="be-field">
       <label class="be-label" for="metaTagInput">标签</label>
-      <div class="tag-list" id="metaTagList"></div>
-      <div class="tag-add-row">
-        <input id="metaTagInput" type="text" maxlength="32" placeholder="输入标签后按回车添加">
-        <button class="tool-btn small" type="button" id="metaTagAdd">添加</button>
-      </div>
-      ${suggestHtml}
+      ${tagEditorHtml(presets)}
     </div>`, `
     <button class="tool-btn" data-act="cancel">取消</button>
     <button class="tool-btn primary" data-act="save">保存</button>`);
@@ -1249,9 +1141,18 @@ function renderSidebar() {
       <button class="side-btn" id="casePrev" title="上一条（K）" aria-label="上一条">↑</button>
       <button class="side-btn" id="caseNext" title="下一条（J）" aria-label="下一条">↓</button>
       <button class="side-btn" id="caseValidate" title="批量校验当前批次的字段值"
-        aria-label="批量校验"${batchId ? '' : ' disabled'}>${ui.icon('validate', 14)}</button>`;
+        aria-label="批量校验"${batchId ? '' : ' disabled'}>${ui.icon('validate', 14)}</button>
+      <button class="side-btn" id="caseCompare" title="批量对比：把当前批次与另一个批次逐行对比"
+        aria-label="批量对比"${batchId ? '' : ' disabled'}>${ui.icon('diff', 14)}</button>`;
     ui.byId('casePrev').addEventListener('click', () => moveCase(-1));
     ui.byId('caseNext').addEventListener('click', () => moveCase(1));
+    ui.byId('caseCompare').addEventListener('click', () => {
+      if (!batchId) {
+        return;
+      }
+      const batch = findBatch(batchId);
+      openBatchCompare(batchId, { currentTaskId: (batch && batch.taskId) || '' });
+    });
     ui.byId('caseValidate').addEventListener('click', () => {
       if (!batchId) {
         return;
@@ -1825,6 +1726,8 @@ function renderDetailBody() {
       }
     });
   });
+  // the table is rebuilt on every filter keystroke, so the widths are re-applied each time
+  ui.enableColumnResize(body.querySelector('.detail-table'), 'batch-fields');
   // same interaction as the vertical drawer: with a shape filter on, hovering a value marks the
   // characters the filter targets in a small popover, an empty value shows its ∅ mark instead
   const shape = state.detail.col.shape;

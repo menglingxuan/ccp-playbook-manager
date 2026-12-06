@@ -4,6 +4,7 @@ import ac.core.service.product.ProductCatalog;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Runtime product schema view used by import, export and the context banner.
@@ -52,6 +53,8 @@ public record ProductView(
      * @param keyField      whether the field is the unique key of the product
      * @param duplicate     true when another field shares the header
      * @param tags          field tags
+     * @param enumValues      allowed values for an {@code ENUM} field, empty otherwise
+     * @param valueTypeLabel  label of the value type the definition picked, blank when unknown
      */
     public record FieldView(
             String key,
@@ -63,31 +66,40 @@ public record ProductView(
             boolean businessKey,
             boolean keyField,
             boolean duplicate,
-            List<String> tags) {
+            List<String> tags,
+            List<String> enumValues,
+            String valueTypeLabel) {
 
         public FieldView {
             tags = List.copyOf(tags);
+            enumValues = List.copyOf(enumValues);
+            valueTypeLabel = valueTypeLabel == null ? "" : valueTypeLabel;
         }
 
-        public static FieldView of(FieldDef field) {
+        public static FieldView of(FieldDef field, String valueTypeLabel) {
             return new FieldView(field.key(), field.order(), field.header(), field.type().name(),
                     field.role().name(), field.required(), field.businessKey(), field.isKey(),
-                    field.hasDuplicateHeader(), field.tags());
+                    field.hasDuplicateHeader(), field.tags(), field.enumValues(), valueTypeLabel);
         }
     }
 
     public static ProductView of(ProductSchema schema) {
         return new ProductView(schema.id(), schema.name(), schema.description(), schema.schemaHash(),
-                schema.hasDuplicateHeaders(), schema.definitionValid(),
-                schema.fields().stream().map(FieldView::of).toList());
+                schema.hasDuplicateHeaders(), schema.definitionValid(), fieldViews(schema));
     }
 
     /** View of a product of the catalogue, including the base product it derives from. */
     public static ProductView of(ProductCatalog.ProductWithBase entry) {
         ProductSchema schema = entry.schema();
         return new ProductView(schema.id(), schema.name(), schema.description(), schema.schemaHash(),
-                schema.hasDuplicateHeaders(), schema.definitionValid(),
-                schema.fields().stream().map(FieldView::of).toList(),
+                schema.hasDuplicateHeaders(), schema.definitionValid(), fieldViews(schema),
                 entry.baseProductId(), entry.baseProductName());
+    }
+
+    private static List<FieldView> fieldViews(ProductSchema schema) {
+        Map<String, String> labels = schema.valueTypeLabels();
+        return schema.fields().stream()
+                .map((field) -> FieldView.of(field, labels.get(field.key())))
+                .toList();
     }
 }

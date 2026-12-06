@@ -80,10 +80,29 @@ public class MetaService {
      *                    value type set holds as a member referencing this set
      * @param valueTypeUsage  number of field definitions using that linked value type, so the switch
      *                    can be locked while the value type is in use
+     * @param name        name shown to the user, without the prefix of its group
+     * @param storedName  name actually stored, which carries the group prefix
+     * @param groupId     group the set belongs to, {@code null} when it is not grouped
+     * @param groupName   name of that group, {@code null} when it is not grouped
+     * @param groupPrefix prefix of that group, {@code null} when it is not grouped
      */
-    public record SetView(String id, String name, String nickName, String description, boolean builtIn,
-            int sortOrder, String type, String kind, long itemCount, boolean valueTypeLinked,
-            long valueTypeUsage) {
+    public record SetView(String id, String name, String storedName, String nickName, String description,
+            boolean builtIn, int sortOrder, String type, String kind, long itemCount, boolean valueTypeLinked,
+            long valueTypeUsage, String groupId, String groupName, String groupPrefix) {
+    }
+
+    /**
+     * One group of the meta sets: a member of the built-in {@code _META_SET_GROUP} dictionary.
+     *
+     * @param id        id of the dictionary value that names the group
+     * @param name      group name shown in the tree
+     * @param prefix    prefix prepended to the stored name of every set of the group
+     * @param sortOrder display order of the group
+     * @param enabled   false for a group that can no longer take new sets
+     * @param setCount  number of sets currently grouped here
+     */
+    public record SetGroupView(String id, String name, String prefix, int sortOrder, boolean enabled,
+            long setCount) {
     }
 
     /**
@@ -148,14 +167,81 @@ public class MetaService {
         Map<String, MetaRepository.MetaItemRow> links = valueTypeLinks(tenantId);
         // the usage is only read when a set is offered as a value type, and is read once for all sets
         Map<String, Long> usage = links.isEmpty() ? Map.of() : fieldUsage(tenantId);
+        Map<String, String> prefixes = groupPrefixes(tenantId);
+        Map<String, String> groupNames = groupNames(tenantId);
         List<SetView> views = new ArrayList<>();
         for (MetaRepository.MetaSetRow row : meta.sets(tenantId)) {
             MetaRepository.MetaItemRow link = links.get(row.id());
-            views.add(new SetView(row.id(), row.name(), row.nickName(), row.description(), row.builtIn(),
-                    row.sortOrder(), row.setType(), displayKind(row), counts.getOrDefault(row.id(), 0L),
-                    link != null, link == null ? 0L : usageOf(usage, link.id(), false)));
+            // only a set the user created can be grouped, so a system or built-in set never shows one
+            String groupId = row.builtIn() || isSystemSet(row) ? null : row.groupId();
+            String prefix = groupId == null ? null : prefixes.get(groupId);
+            views.add(new SetView(row.id(), MetaSetNames.displayName(row.name(), prefix), row.name(),
+                    row.nickName(), row.description(), row.builtIn(), row.sortOrder(), row.setType(),
+                    displayKind(row), counts.getOrDefault(row.id(), 0L), link != null,
+                    link == null ? 0L : usageOf(usage, link.id(), false), groupId,
+                    groupId == null ? null : groupNames.get(groupId), prefix));
         }
         return views;
+    }
+
+    /**
+     * Groups of the meta sets, in dictionary order.
+     *
+     * <p>Only values of the built-in {@code _META_SET_GROUP} dictionary are groups; their content is
+     * the prefix every set of the group is stored with.
+     */
+    public List<SetGroupView> setGroups(String tenantId) {
+        List<SetGroupView> groups = new ArrayList<>();
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.META_SET_GROUP_SET_ID)) {
+            groups.add(new SetGroupView(item.id(), item.label(), MetaSetNames.normalizePrefix(item.content()),
+                    item.sortOrder(), item.enabled(),
+                    meta.countSetsInGroup(tenantId, item.id())));
+        }
+        return groups;
+    }
+
+    /** Group id to the prefix its sets are stored with. */
+    private Map<String, String> groupPrefixes(String tenantId) {
+        Map<String, String> prefixes = new LinkedHashMap<>();
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.META_SET_GROUP_SET_ID)) {
+            prefixes.put(item.id(), MetaSetNames.normalizePrefix(item.content()));
+        }
+        return prefixes;
+    }
+
+    /** Group id to its name. */
+    private Map<String, String> groupNames(String tenantId) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (MetaRepository.MetaItemRow item : meta.items(tenantId, RequiredMeta.META_SET_GROUP_SET_ID)) {
+            names.put(item.id(), item.label());
+        }
+        return names;
+    }
+
+    /**
+     * Resolves the group a set is created in or moved to.
+     *
+     * @param groupId requested group, must name a value of the group dictionary
+     * @return the group id, or {@code null} when the set stays outside any group
+     * @throws ApiException invalid when the group does not exist
+     */
+    private MetaRepository.MetaItemRow requireGroup(String tenantId, String groupId) {
+        if (groupId == null || groupId.isBlank()) {
+            return null;
+        }
+        return meta.item(tenantId, RequiredMeta.META_SET_GROUP_SET_ID, groupId.trim())
+                .orElseThrow(() -> ApiException.invalid("Meta set group does not exist"));
+    }
+
+    /** Stored name of a set the user named, with the prefix of its group in front. */
+    private static String storedSetName(String displayName, MetaRepository.MetaItemRow group) {
+        String prefix = group == null ? null : MetaSetNames.normalizePrefix(group.content());
+        String stored = MetaSetNames.storedName(displayName, prefix);
+        if (stored.length() > MetaSetNames.MAX_LENGTH) {
+            throw ApiException.invalid("The set name with its group prefix exceeds "
+                    + MetaSetNames.MAX_LENGTH + " characters: " + stored);
+        }
+        return stored;
     }
 
     public List<ItemView> items(String tenantId, String setId) {
@@ -208,14 +294,18 @@ public class MetaService {
     /**
      * Creates a set the user maintains.
      *
+     * @param groupId     group of the dictionary the set belongs to, {@code null} leaves it ungrouped;
+     *                    the group prefix is prepended to the stored name
      * @param asValueType true links the new set as a selectable field value type, which adds a member
      *                    referencing it to the built-in value type set
      */
     @Transactional
     public SetView createSet(String tenantId, String name, String nickName, String description,
-            Integer sortOrder, String type, Boolean asValueType) {
+            Integer sortOrder, String type, Boolean asValueType, String groupId) {
         String label = requireSetName(name);
-        requireFreeSetName(tenantId, label, null);
+        MetaRepository.MetaItemRow group = requireGroup(tenantId, groupId);
+        String stored = storedSetName(label, group);
+        requireFreeSetName(tenantId, stored, null);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.setNickNameTaken(tenantId, nick, null)) {
             throw new ApiException(ErrorCode.CONFLICT,
@@ -224,31 +314,51 @@ public class MetaService {
         String id = Ids.newId();
         int order = sortOrder == null || sortOrder <= 0 ? meta.sets(tenantId).size() + 1 : sortOrder;
         String setType = requireSetType(type).name();
-        // the value type member is created first, so a rejected name leaves no half created set behind
+        // the value type member is created first, so a rejected name leaves no half created set behind;
+        // its label is the name the user typed, so the field editor lists sets without their prefix
         MetaRepository.MetaItemRow link = Boolean.TRUE.equals(asValueType)
                 ? linkValueType(tenantId, id, label, setType) : null;
-        meta.insertSet(tenantId, new MetaRepository.MetaSetRow(id, label, nick, description, false, order,
-                setType), time.nowUtc());
+        meta.insertSet(tenantId, new MetaRepository.MetaSetRow(id, stored, nick, description, false, order,
+                setType, group == null ? null : group.id()), time.nowUtc());
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, id, "CREATE",
-                Map.of("name", label, "type", setType, "valueType", link != null));
+                Map.of("name", stored, "type", setType, "valueType", link != null));
         schemas.refreshAll(tenantId);
-        return new SetView(id, label, nick, description, false, order, setType, setType, 0,
-                link != null, 0);
+        return new SetView(id, label, stored, nick, description, false, order, setType, setType, 0,
+                link != null, 0, group == null ? null : group.id(),
+                group == null ? null : group.label(),
+                group == null ? null : MetaSetNames.normalizePrefix(group.content()));
     }
 
     /**
      * Updates a set; {@code null} type keeps the stored kind and {@code null} value type flag keeps the
      * current link state.
      *
+     * @param groupId     group to move the set into, blank clears the grouping, {@code null} keeps it;
+     *                    moving a set rewrites its stored name with the prefix of its new group
      * @param asValueType true links the set as a field value type, false removes the link
      */
     @Transactional
     public void updateSet(String tenantId, String setId, String name, String nickName, String description,
-            Integer sortOrder, String type, Boolean asValueType) {
+            Integer sortOrder, String type, Boolean asValueType, String groupId) {
         MetaRepository.MetaSetRow row = requireSet(tenantId, setId);
         requireEditableSet(row);
         String label = requireSetName(name, setId);
-        requireFreeSetName(tenantId, label, setId);
+        MetaRepository.MetaItemRow group;
+        MetaRepository.MetaItemRow currentGroup = row.groupId() == null ? null
+                : meta.item(tenantId, RequiredMeta.META_SET_GROUP_SET_ID, row.groupId()).orElse(null);
+        if (groupId == null) {
+            group = currentGroup;
+        } else {
+            group = requireGroup(tenantId, groupId);
+            if (row.builtIn() || isSystemSet(row)) {
+                if (group != null) {
+                    throw ApiException.invalid("A system or built-in meta set cannot be grouped");
+                }
+                group = null;
+            }
+        }
+        String stored = storedSetName(label, group);
+        requireFreeSetName(tenantId, stored, setId);
         String nick = normalizeNickName(nickName);
         if (nick != null && meta.setNickNameTaken(tenantId, nick, setId)) {
             throw new ApiException(ErrorCode.CONFLICT,
@@ -269,7 +379,8 @@ public class MetaService {
                             + "' is offered as a field value type; turn that off before changing its content type",
                     Map.of("setId", setId));
         }
-        meta.updateSet(tenantId, setId, label, nick, description, order, setType, time.nowUtc());
+        meta.updateSet(tenantId, setId, stored, nick, description, order, setType,
+                group == null ? null : group.id(), time.nowUtc());
         if (link == null) {
             if (Boolean.TRUE.equals(asValueType)) {
                 linkValueType(tenantId, setId, label, setType);
@@ -278,14 +389,14 @@ public class MetaService {
             requireUnusedValueTypeLink(tenantId, label, link);
             meta.deleteItem(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID, link.id());
         } else if (!link.label().equals(label)) {
-            // the member carries the set name, so a rename keeps both in step
+            // the member carries the name the user typed, so a rename keeps both in step
             requireFreeValueTypeName(tenantId, label, link.id());
             meta.updateItem(tenantId, RequiredMeta.FIELD_VALUE_TYPE_SET_ID, link.id(), label, link.nickName(),
                     setId, link.sortOrder(), link.enabled(), link.remark(), null, null,
                     normalizedSeverity(link.severity()), time.nowUtc());
         }
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_SET, row.id(), "UPDATE",
-                Map.of("name", label, "type", setType, "valueType", link != null || Boolean.TRUE.equals(asValueType)));
+                Map.of("name", stored, "type", setType, "valueType", link != null || Boolean.TRUE.equals(asValueType)));
         schemas.refreshAll(tenantId);
     }
 
@@ -338,6 +449,12 @@ public class MetaService {
         schemas.refreshAll(tenantId);
     }
 
+    /**
+     * Creates one member of a set.
+     *
+     * <p>A member of the group dictionary also carries the prefix its sets are stored with, so two
+     * groups can never share a prefix: the stored names would collide.
+     */
     @Transactional
     public ItemView createItem(String tenantId, String setId, String label, String nickName, String refSetId,
             Integer sortOrder, String remark, String content, String ruleType, String severity) {
@@ -355,6 +472,7 @@ public class MetaService {
         String ref = normalizeRef(tenantId, refSetId, set);
         requireLinkableValueType(set, ref);
         String itemContent = requireContent(set, content);
+        requireFreeGroupPrefix(tenantId, setId, itemContent, null);
         String type = requireRuleType(set, itemContent, ruleType);
         String level = requireSeverity(set, severity);
         int order = sortOrder == null || sortOrder <= 0
@@ -389,7 +507,7 @@ public class MetaService {
     public BulkCreateResult createItems(String tenantId, String setId, String text) {
         MetaRepository.MetaSetRow set = requireSet(tenantId, setId);
         requireEditableSet(set);
-        if (!isNameOnlySet(set)) {
+        if (!isNameOnlySet(set) || RequiredMeta.META_SET_GROUP_SET_ID.equals(setId)) {
             throw ApiException.invalid("Batch add is only available for value and tag sets; set '"
                     + set.name() + "' holds rich members");
         }
@@ -494,14 +612,76 @@ public class MetaService {
             requireUnusedGroup(tenantId, setId, itemId);
         }
         String itemContent = requireContent(set, content);
+        requireFreeGroupPrefix(tenantId, setId, itemContent, itemId);
         String type = requireRuleType(set, itemContent, ruleType == null ? row.ruleType() : ruleType);
         String level = severity == null || severity.isBlank()
                 ? normalizedSeverity(row.severity()) : requireSeverity(set, severity);
         meta.updateItem(tenantId, setId, itemId, text, nick, ref, order, on,
                 remark, itemContent, type, level, time.nowUtc());
+        // a new prefix renames every set of the group: their stored name carries it
+        if (RequiredMeta.META_SET_GROUP_SET_ID.equals(setId)) {
+            applyGroupPrefix(tenantId, itemId, row.content(), itemContent);
+        }
         audit.record(tenantId, AuditModule.META_DICTIONARY, AuditService.ENTITY_META_ITEM, row.id(), "UPDATE",
                 Map.of("label", text, "enabled", on, "setName", set.name()));
         schemas.refreshAll(tenantId);
+    }
+
+    /**
+     * Rejects a prefix another group already uses: the stored set names are unique on their own, so two
+     * groups sharing a prefix could not hold a set of the same name.
+     *
+     * @throws ApiException conflict when the prefix belongs to another group of the dictionary
+     */
+    private void requireFreeGroupPrefix(String tenantId, String setId, String prefix, String currentItemId) {
+        if (!RequiredMeta.META_SET_GROUP_SET_ID.equals(setId) || prefix == null) {
+            return;
+        }
+        for (MetaRepository.MetaItemRow other : meta.items(tenantId, setId)) {
+            if (currentItemId != null && currentItemId.equals(other.id())) {
+                continue;
+            }
+            if (prefix.equalsIgnoreCase(other.content())) {
+                throw new ApiException(ErrorCode.CONFLICT,
+                        "Prefix '" + prefix + "' is already used by group '" + other.label() + "'",
+                        Map.of("itemId", other.id()));
+            }
+        }
+    }
+
+    /**
+     * Rewrites the stored name of every set of a group whose prefix changed, keeping the name the user
+     * sees.
+     *
+     * @param oldPrefix prefix before the edit, may be {@code null} for a member created without one
+     * @param newPrefix prefix after the edit
+     * @throws ApiException conflict when a rewritten name would collide with another set
+     */
+    private void applyGroupPrefix(String tenantId, String groupId, String oldPrefix, String newPrefix) {
+        if (newPrefix == null || newPrefix.equalsIgnoreCase(oldPrefix)) {
+            return;
+        }
+        String from = oldPrefix == null || oldPrefix.isBlank() ? null : oldPrefix;
+        List<MetaRepository.MetaSetRow> sets = meta.setsInGroup(tenantId, groupId);
+        if (sets.isEmpty()) {
+            return;
+        }
+        List<String> planned = new ArrayList<>();
+        for (MetaRepository.MetaSetRow set : sets) {
+            String shortName = MetaSetNames.displayName(set.name(), from);
+            String stored = MetaSetNames.storedName(shortName, newPrefix);
+            meta.setByName(tenantId, stored).ifPresent(existing -> {
+                if (!existing.id().equals(set.id())) {
+                    throw new ApiException(ErrorCode.CONFLICT,
+                            "Prefix '" + newPrefix + "' would make set '" + stored + "' collide with '"
+                                    + existing.name() + "'");
+                }
+            });
+            planned.add(stored);
+        }
+        for (int index = 0; index < sets.size(); index++) {
+            meta.updateSetName(tenantId, sets.get(index).id(), planned.get(index), time.nowUtc());
+        }
     }
 
     /**
@@ -518,12 +698,21 @@ public class MetaService {
     }
 
     /**
-     * Refuses deleting or disabling a product group that base products still belong to: the group is
-     * the only place the definition screens read the grouping from, so the base products would lose it.
+     * Refuses deleting or disabling a grouping value that sets or base products still belong to: the
+     * dictionary is the only place the grouping is read from, so they would lose it.
      *
-     * @throws ApiException conflict when base products of the tenant point at the value
+     * @throws ApiException conflict when sets or base products of the tenant point at the value
      */
     private void requireUnusedGroup(String tenantId, String setId, String itemId) {
+        if (RequiredMeta.META_SET_GROUP_SET_ID.equals(setId)) {
+            long sets = meta.countSetsInGroup(tenantId, itemId);
+            if (sets > 0) {
+                throw new ApiException(ErrorCode.CONFLICT,
+                        "This meta set group holds " + sets + " set(s); move them to another group first",
+                        Map.of("usage", sets));
+            }
+            return;
+        }
         if (!RequiredMeta.BASE_PRODUCT_GROUP_SET_ID.equals(setId)) {
             return;
         }
@@ -737,8 +926,11 @@ public class MetaService {
      */
     public Map<String, String> valueTypeSetNames(String tenantId) {
         Map<String, String> names = new LinkedHashMap<>();
+        Map<String, String> prefixes = groupPrefixes(tenantId);
         for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
-            names.put(set.id(), set.name());
+            // the marker shows the name the user sees, so a grouped set loses its prefix here
+            String prefix = set.groupId() == null ? null : prefixes.get(set.groupId());
+            names.put(set.id(), MetaSetNames.displayName(set.name(), prefix));
         }
         Map<String, String> sets = new LinkedHashMap<>();
         for (String valueTypeSet : List.of(RequiredMeta.VALUE_TYPE_SET_ID,
@@ -1095,6 +1287,10 @@ public class MetaService {
      * value itself, so any content sent for those sets is dropped.
      */
     private static String requireContent(MetaRepository.MetaSetRow set, String content) {
+        // a group of the meta sets carries the prefix its sets are stored with
+        if (RequiredMeta.META_SET_GROUP_SET_ID.equals(set.id())) {
+            return MetaSetNames.normalizePrefix(content);
+        }
         String text = content == null ? "" : content.trim();
         String type = set.setType();
         if (text.isEmpty()) {

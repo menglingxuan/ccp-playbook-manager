@@ -30,20 +30,22 @@ const EXAMPLES = [
 ];
 
 /** Opens the syntax sheet of the case search boxes. */
-export function openCaseQueryHelp() {
-  ui.openModal('用例搜索语法', `
-    <p class="muted">空格分隔多个条件即「同时满足」，条件前加 <code>!</code> 或
-      <code>not:</code> 表示取反，含空格的取值用双引号。字段后面接的是与字段筛选框相同的一套表达式。</p>
+export function openCaseQueryHelp(overrides = {}) {
+  const scopes = overrides.scopes || SCOPE_HELP;
+  const examples = overrides.examples || EXAMPLES;
+  ui.openModal(overrides.title || '用例搜索语法', `
+    <p class="muted">${overrides.intro || `空格分隔多个条件即「同时满足」，条件前加 <code>!</code> 或
+      <code>not:</code> 表示取反，含空格的取值用双引号。字段后面接的是与字段筛选框相同的一套表达式。`}</p>
     <table class="help-table"><tbody>
       <tr><td colspan="2" class="help-group">条件写法：字段与范围</td></tr>
-      ${SCOPE_HELP.map(([syntax, description]) => `<tr><td>${syntax
+      ${scopes.map(([syntax, description]) => `<tr><td>${syntax
     ? `<code>${ui.escapeHtml(syntax)}</code>` : '<span class="muted">（无）</span>'}</td>
         <td>${ui.escapeHtml(description)}</td></tr>`).join('')}
       <tr><td colspan="2" class="help-group">表达式：运算符与取值</td></tr>
       ${QUERY_HELP.map(([syntax, description]) => `<tr><td><code>${ui.escapeHtml(syntax)}</code></td>
         <td>${ui.escapeHtml(description)}</td></tr>`).join('')}
       <tr><td colspan="2" class="help-group">示例</td></tr>
-      ${EXAMPLES.map(([syntax, description]) => `<tr><td><code>${ui.escapeHtml(syntax)}</code></td>
+      ${examples.map(([syntax, description]) => `<tr><td><code>${ui.escapeHtml(syntax)}</code></td>
         <td>${ui.escapeHtml(description)}</td></tr>`).join('')}
     </tbody></table>`);
 }

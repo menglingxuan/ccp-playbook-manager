@@ -39,4 +39,19 @@ public enum MetaSetType {
             throw new IllegalArgumentException("Unknown meta set type '" + raw + "'");
         }
     }
+
+    /**
+     * Kind shown by the screens: a system set still holds plain values, so it reports {@link #VALUE},
+     * while the format dictionary reports {@link #FORMAT} because its members carry a spec.
+     *
+     * @param setId  id of the set
+     * @param stored type stored on the set
+     * @return the kind the page displays
+     */
+    public static String displayKind(String setId, String stored) {
+        if (RequiredMeta.VALUE_FORMAT_SET_ID.equals(setId)) {
+            return FORMAT.name();
+        }
+        return SYSTEM.name().equals(stored) ? VALUE.name() : stored;
+    }
 }

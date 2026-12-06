@@ -112,11 +112,48 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     type: backdrop.querySelector('#fieldTypeFilter').value,
   });
 
-  // the type select lists the types a field row can carry, Chinese name first
-  backdrop.querySelector('#fieldTypeFilter').innerHTML = ['<option value="">全部类型</option>']
-    .concat(Object.keys(ui.TYPE_LABELS)
-      .map((code) => `<option value="${code}">${ui.escapeHtml(ui.typeLabel(code))}</option>`))
-    .join('');
+  /**
+   * Fills the type select with the value types: the ones the fields of this record carry (already
+   * the value type label, e.g. a custom set name) plus every value type of the tenant, so a named
+   * type shows its own name instead of the logical "枚举".
+   */
+  let tenantValueTypes = null;
+  const fillTypeOptions = () => {
+    const select = backdrop.querySelector('#fieldTypeFilter');
+    if (!select) {
+      return;
+    }
+    const current = select.value;
+    const options = new Map();
+    (view && view.sections ? view.sections : []).forEach((section) => {
+      (section.rows || []).forEach((row) => {
+        if (row.type) {
+          options.set(row.type, ui.typeLabel(row.type));
+        }
+      });
+    });
+    (tenantValueTypes || []).forEach((label) => {
+      if (!options.has(label)) {
+        options.set(label, ui.typeLabel(label));
+      }
+    });
+    select.innerHTML = ['<option value="">全部类型</option>']
+      .concat([...options.entries()].map(([value, label]) => `<option value="${ui.escapeHtml(value)}">${
+        ui.escapeHtml(label)}</option>`))
+      .join('');
+    select.value = options.has(current) ? current : '';
+  };
+
+  // the value types of the tenant arrive once; the select is refilled when they do
+  get('/api/meta/options').then((options) => {
+    const items = (options && options.valueTypes && options.valueTypes.items) || [];
+    tenantValueTypes = items
+      .filter((item) => item && item.label && item.enabled !== false)
+      .map((item) => item.label);
+    fillTypeOptions();
+  }).catch(() => {
+    // the types of this record are enough to filter it
+  });
 
   /** First level of the search syntax: the three things a field row carries. */
   const searchScopes = {
@@ -165,7 +202,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         if (current.onlyFormula && !row.formula) {
           return false;
         }
-        if (current.type && String(row.type || '').toUpperCase() !== current.type) {
+        if (current.type && (row.type || '') !== current.type) {
           return false;
         }
         if (!matchesValueFilter(row.value, current.value)) {
@@ -221,6 +258,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
         editButton.textContent = '编辑';
       }
       renderHeader();
+      fillTypeOptions();
       renderRows();
     } catch (error) {
       if (token()) {
@@ -339,7 +377,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     ? `<div class="vformula">ƒ ${ui.escapeHtml(row.formula)}</div>` : ''}</div>
         <div><input type="text" ${attr}="${ui.escapeHtml(row.fieldKey)}"
           value="${ui.escapeHtml(row.value)}" class="vrow-input"></div>
-        <div class="mono-sm">${ui.escapeHtml(role === 'trade' ? row.type : 'TEXT')}</div>
+        <div class="mono-sm">${ui.escapeHtml(ui.typeLabel(role === 'trade' ? row.type : 'TEXT'))}</div>
       </div>`;
   }
 
@@ -359,7 +397,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
           <input class="adv-input" type="text" hidden value="${ui.escapeHtml(row.value)}">
           <select class="adv-items" hidden aria-label="集合取值"></select>
         </div>
-        <div class="mono-sm">${ui.escapeHtml(role === 'trade' ? row.type : 'TEXT')}${row.key
+        <div class="mono-sm">${ui.escapeHtml(ui.typeLabel(role === 'trade' ? row.type : 'TEXT'))}${row.key
     ? ' · 主键' : ''}</div>
       </div>`;
   }

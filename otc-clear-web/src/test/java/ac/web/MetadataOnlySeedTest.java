@@ -44,7 +44,7 @@ class MetadataOnlySeedTest {
             types.add(entry.get("set").get("type").asString());
         }
         assertThat(names).containsExactlyInAnyOrder("$FIELD_VALUE_TYPE", "$FIELD_ROLE_TYPE",
-                "_FIELD_VALUE_TYPE", "_BASE_PRODUCT_GROUP", "$FIELD_VALUE_FORMAT");
+                "_FIELD_VALUE_TYPE", "_BASE_PRODUCT_GROUP", "_META_SET_GROUP", "$FIELD_VALUE_FORMAT");
         assertThat(types).containsExactlyInAnyOrder("SYSTEM", "VALUE");
         // the sample dictionaries of the sample database are not part of a metadata only tenant
         assertThat(names).doesNotContain("FIELD_TAG", "CONV_METHOD");

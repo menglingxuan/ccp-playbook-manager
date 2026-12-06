@@ -46,6 +46,11 @@ public final class RequiredMeta {
     public static final String BASE_PRODUCT_GROUP_SET_ID = "10000000-0000-4000-8000-000000000005";
     /** The value formats the application supports, read only. */
     public static final String VALUE_FORMAT_SET_ID = "10000000-0000-4000-8000-000000000006";
+    /**
+     * Grouping values for the meta sets the user created: a member names a group and carries the
+     * prefix its sets are stored with.
+     */
+    public static final String META_SET_GROUP_SET_ID = "10000000-0000-4000-8000-000000000008";
 
     public static final String TEXT_ID = "20000000-0000-4000-8000-000000000001";
     public static final String INTEGER_ID = "20000000-0000-4000-8000-000000000002";
@@ -89,7 +94,9 @@ public final class RequiredMeta {
             new OwnedSetDef(FIELD_VALUE_TYPE_SET_ID, "_FIELD_VALUE_TYPE",
                     "内置集合：自定义字段值类型，与 $FIELD_VALUE_TYPE 合并成产品字段的值类型总集"),
             new OwnedSetDef(BASE_PRODUCT_GROUP_SET_ID, "_BASE_PRODUCT_GROUP",
-                    "内置集合：基产品分组，供产品定义归类使用"));
+                    "内置集合：基产品分组，供产品定义归类使用"),
+            new OwnedSetDef(META_SET_GROUP_SET_ID, "_META_SET_GROUP",
+                    "内置集合：元数据集合分组，成员内容写分组前缀（前缀自动补下划线，拼在其集合名称前面）"));
 
     /**
      * The value formats the application ships: display label, {@code TYPE|pattern} spec and note. The

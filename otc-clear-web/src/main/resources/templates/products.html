@@ -23,12 +23,21 @@
     <aside class="sidebar">
       <div class="sidebar-head">
         <span th:text="#{products.sidebar.baseProducts}">基产品</span>
-        <button class="icon-btn primary sm" id="btnNewBase" th:title="#{products.btn.newBase}">
-          <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-               stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <path d="M8 3v10M3 8h10"></path>
-          </svg>
-        </button>
+        <div class="row-actions">
+          <button class="icon-btn sm" id="btnGlobalSearch" th:title="#{products.search.button}">
+            <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                 stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"></circle>
+              <path d="M10.4 10.4L13.6 13.6"></path>
+            </svg>
+          </button>
+          <button class="icon-btn primary sm" id="btnNewBase" th:title="#{products.btn.newBase}">
+            <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 3v10M3 8h10"></path>
+            </svg>
+          </button>
+        </div>
       </div>
       <div id="baseList"></div>
     </aside>
@@ -41,13 +50,6 @@
             <div class="panel-sub hidden" id="baseDescription"></div>
           </div>
           <div class="row-actions">
-            <button class="icon-btn" id="btnGlobalSearch" th:title="#{products.search.button}">
-              <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                   stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="7" cy="7" r="4.5"></circle>
-                <path d="M10.4 10.4L13.6 13.6"></path>
-              </svg>
-            </button>
             <button class="icon-btn" id="btnCompareBase" disabled th:title="#{products.btn.compare}">
               <svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

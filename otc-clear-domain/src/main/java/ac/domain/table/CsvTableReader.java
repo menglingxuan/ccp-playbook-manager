@@ -116,6 +116,98 @@ public final class CsvTableReader {
                 options == null ? CsvParseOptions.DEFAULT : options);
     }
 
+    /** Visitor of one record of a delimited file, called in file order. */
+    @FunctionalInterface
+    public interface RowVisitor {
+
+        /**
+         * @param rowNumber one based record number, so the header row is {@code 1}
+         * @param row       cells of the record
+         * @return {@code false} to stop walking, which is how a caller that already has what it needs
+         *         avoids reading the rest of a large file
+         */
+        boolean visit(int rowNumber, RawRow row);
+    }
+
+    /**
+     * Walks the records of a delimited file without keeping them.
+     *
+     * <p>Used to filter and count a stored file in one pass: the rows are handed to the visitor and
+     * dropped, so even a file of a hundred thousand rows costs one row of memory. The delimiter and the
+     * record separator follow the given options, exactly like {@link #readPage}; the size guards are the
+     * ones of the tabular reads.
+     *
+     * @param file    source file
+     * @param options delimiter and record separator the file was written with
+     * @param limits  size guards of the file
+     * @param visitor callback of every record, header row included
+     * @return number of records visited
+     * @throws TableReadException when the file is missing, cannot be read or breaks a guard
+     */
+    public static int walk(Path file, CsvParseOptions options, TableLimits limits, RowVisitor visitor) {
+        if (file == null || !Files.isRegularFile(file)) {
+            throw new TableReadException("The source file is no longer available");
+        }
+        CsvParseOptions parse = options == null ? CsvParseOptions.DEFAULT : options;
+        TableLimits guards = limits == null ? TableLimits.DEFAULT : limits;
+        String name = sheetName(file);
+        Charset charset = CharsetDetector.detect(file);
+        try (BufferedReader reader = open(file, charset)) {
+            char delimiter = parse.delimiter() == null
+                    ? detectDelimiter(readHead(file, charset)) : parse.delimiter();
+            if (parse.fixedLineEnding()) {
+                StringBuilder buffer = new StringBuilder();
+                String record;
+                int records = 0;
+                while ((record = nextRecord(reader, parse.separator(), buffer)) != null) {
+                    records++;
+                    String[] texts = splitFields(record, delimiter);
+                    check(name, records, texts, guards);
+                    if (!visitor.visit(records, RawRow.plain(texts))) {
+                        break;
+                    }
+                }
+                return records;
+            }
+            CSVFormat format = CSVFormat.Builder.create()
+                    .setDelimiter(delimiter)
+                    .setQuote('"')
+                    .setIgnoreSurroundingSpaces(false)
+                    .setAllowMissingColumnNames(true)
+                    .setRecordSeparator('\n')
+                    .get();
+            int records = 0;
+            try (CSVParser parser = CSVParser.parse(reader, format)) {
+                for (CSVRecord record : parser) {
+                    records++;
+                    guards.checkColumns(name, records, record.size());
+                    String[] texts = new String[record.size()];
+                    for (int column = 0; column < record.size(); column++) {
+                        texts[column] = record.get(column);
+                        guards.checkCell(name, records, column + 1, texts[column]);
+                    }
+                    if (!visitor.visit(records, RawRow.plain(texts))) {
+                        break;
+                    }
+                }
+            }
+            return records;
+        } catch (IOException e) {
+            throw new TableReadException("Cannot read the delimited file: " + e.getMessage(), e);
+        } catch (java.io.UncheckedIOException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            throw new TableReadException("Cannot parse CSV content: " + cause.getMessage(), cause);
+        }
+    }
+
+    /** Applies the width and cell guards of one already split record. */
+    private static void check(String sheetName, int rowNumber, String[] texts, TableLimits limits) {
+        limits.checkColumns(sheetName, rowNumber, texts.length);
+        for (int column = 0; column < texts.length; column++) {
+            limits.checkCell(sheetName, rowNumber, column + 1, texts[column]);
+        }
+    }
+
     private static RawTable readWindow(Path file, int skipRows, int keepRows, String sheetName,
             TableLimits limits, boolean failOnOverflow) {
         return readWindow(file, skipRows, keepRows, sheetName, limits, failOnOverflow,

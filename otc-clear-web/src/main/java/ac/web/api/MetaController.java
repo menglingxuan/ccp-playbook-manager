@@ -1,5 +1,6 @@
 package ac.web.api;
 
+import ac.core.service.meta.MetaSearchService;
 import ac.core.service.meta.MetaService;
 import ac.web.config.TenantProvider;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -24,10 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class MetaController {
 
     private final MetaService meta;
+    private final MetaSearchService metaSearch;
     private final TenantProvider tenantProvider;
 
-    public MetaController(MetaService meta, TenantProvider tenantProvider) {
+    public MetaController(MetaService meta, MetaSearchService metaSearch, TenantProvider tenantProvider) {
         this.meta = meta;
+        this.metaSearch = metaSearch;
         this.tenantProvider = tenantProvider;
     }
 
@@ -72,14 +76,32 @@ public class MetaController {
     @PostMapping("/sets")
     public MetaService.SetView createSet(@RequestBody SetRequest request) {
         return meta.createSet(tenantProvider.tenantId(), request.name(), request.nickName(),
-                request.description(), request.sortOrder(), request.type(), request.asValueType());
+                request.description(), request.sortOrder(), request.type(), request.asValueType(),
+                request.groupId());
     }
 
     @PatchMapping("/sets/{setId}")
     public List<MetaService.SetView> updateSet(@PathVariable String setId, @RequestBody SetRequest request) {
         meta.updateSet(tenantProvider.tenantId(), setId, request.name(), request.nickName(),
-                request.description(), request.sortOrder(), request.type(), request.asValueType());
+                request.description(), request.sortOrder(), request.type(), request.asValueType(),
+                request.groupId());
         return meta.sets(tenantProvider.tenantId());
+    }
+
+    /** Groups of the meta sets: the values of the built-in {@code _META_SET_GROUP} dictionary. */
+    @GetMapping("/set-groups")
+    public List<MetaService.SetGroupView> setGroups() {
+        return meta.setGroups(tenantProvider.tenantId());
+    }
+
+    /**
+     * Searches the dictionaries by set name, member name or member remark.
+     *
+     * @param q search expression, may carry the {@code name:}, {@code member:} and {@code remark:} scopes
+     */
+    @GetMapping("/search")
+    public MetaSearchService.Result search(@RequestParam("q") String query) {
+        return metaSearch.search(tenantProvider.tenantId(), query);
     }
 
     @DeleteMapping("/sets/{setId}")
@@ -188,8 +210,7 @@ public class MetaController {
     /**
      * Meta set payload.
      *
-     * @param name        display name, unique inside the tenant
-     * @param name        display name
+     * @param name        display name, unique inside its group
      * @param description free form note
      * @param sortOrder   display order; {@code null} appends the set at the end
      * @param type        {@code VALUE}, {@code FORMULA} or {@code TAG}; {@code null} keeps the stored
@@ -197,9 +218,12 @@ public class MetaController {
      * @param asValueType true offers the set as a selectable field value type, which adds a member
      *                    referencing it to the built-in value type set; {@code null} keeps the stored
      *                    link state
+     * @param groupId     group of the dictionary the set belongs to, {@code null} keeps the stored
+     *                    group and a blank value clears it; the group prefix is prepended to the
+     *                    stored name
      */
     public record SetRequest(String name, String nickName, String description, Integer sortOrder,
-            String type, Boolean asValueType) {
+            String type, Boolean asValueType, String groupId) {
     }
 
     /**

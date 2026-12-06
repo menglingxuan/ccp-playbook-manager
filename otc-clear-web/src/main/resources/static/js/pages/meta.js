@@ -7,11 +7,40 @@ const t = ui.t;
 
 const state = {
   sets: [],
+  groups: [],
   setId: null,
+  /** Tab of the group bar whose sets the sidebar lists. */
+  groupKey: null,
 };
 
 /** Built-in value type set the user extends; the id is fixed by the seed (see RequiredMeta). */
 const BUILT_IN_VALUE_TYPE_SET_ID = '10000000-0000-4000-8000-000000000004';
+
+/** Built-in dictionary holding the groups the sets can be filed under (see RequiredMeta). */
+const META_SET_GROUP_SET_ID = '10000000-0000-4000-8000-000000000008';
+
+/** Tab key of the sets that belong to no custom group; a group tab is keyed {@code g:<id>}. */
+const SECTION_DEFAULT = 'default';
+
+/**
+ * Tab a set is listed under: the system sets, the built-in sets and the custom sets without a group
+ * share the default tab, a custom set filed under a group has a tab of its own.
+ */
+function groupKeyOfSet(set) {
+  return !set.builtIn && set.type !== 'SYSTEM' && set.groupId ? `g:${set.groupId}` : SECTION_DEFAULT;
+}
+
+/** Group id of the active tab, {@code null} when the tab is not a custom group. */
+function activeGroupId() {
+  return state.groupKey && state.groupKey.startsWith('g:') ? state.groupKey.slice(2) : null;
+}
+
+/** The group a new set goes to: the one of the active tab, or none under the default tab. */
+function activeGroup() {
+  const groupId = activeGroupId();
+  return groupId ? state.groups.find((row) => row.id === groupId) || null : null;
+}
+
 
 /** Display label of a meta set kind. */
 function kindLabel(type) {
@@ -53,11 +82,11 @@ function isRuleSet() {
 
 /**
  * True when a member carries a content besides its name; such a set cannot take a name-only batch,
- * because a formula, an expression or a format spec is what the member means.
+ * because a formula, an expression, a format spec or the prefix of a group is what the member means.
  */
 function carriesContent(set) {
   return Boolean(set) && (set.type === 'FORMULA' || set.type === 'VALIDATION'
-    || (set.kind || set.type) === 'FORMAT');
+    || (set.kind || set.type) === 'FORMAT' || isSetGroupSet(set));
 }
 
 function currentSet() {
@@ -72,31 +101,13 @@ function refSetName(setId) {
 
 function renderSetList() {
   const host = ui.byId('setList');
-  if (!state.sets.length) {
-    host.innerHTML = `<div class="item muted">${ui.escapeHtml(t('meta.sidebar.empty'))}</div>`;
+  const entries = visibleSets();
+  if (!entries.length) {
+    host.innerHTML = `<div class="item muted">${ui.escapeHtml(state.sets.length
+      ? t('meta.tree.emptyGroup') : t('meta.sidebar.empty'))}</div>`;
     return;
   }
-  host.innerHTML = state.sets
-    .map(({ set }) => {
-      const active = set.id === state.setId ? 'active' : '';
-      const source = set.type === 'SYSTEM'
-        ? t('meta.kind.system')
-        : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
-      const setKind = kindLabel(set.kind || set.type);
-      const alias = set.nickName ? ` · ${set.nickName}` : '';
-      // a custom set switched on as a field value type is worth calling out: it also feeds the
-      // field editor's type dropdown, which the source / kind line alone does not tell
-      const valueBadge = !set.builtIn && set.valueTypeLinked
-        ? `<span class="item-tag" title="${ui.escapeHtml(t('meta.valueType'))}">${
-          ui.escapeHtml(t('meta.valueTypeBadge'))}</span>`
-        : '';
-      return `<div class="item ${active}" data-set="${ui.escapeHtml(set.id)}">
-        <div class="item-id">${ui.escapeHtml(set.name)}${valueBadge}</div>
-        <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(source)} · ${
-  ui.escapeHtml(setKind)} · ${set.itemCount}</div>
-      </div>`;
-    })
-    .join('');
+  host.innerHTML = entries.map((entry) => setItemHtml(entry)).join('');
   host.querySelectorAll('.item[data-set]').forEach((node) => {
     node.addEventListener('click', () => {
       state.setId = node.dataset.set;
@@ -104,6 +115,107 @@ function renderSetList() {
       renderSetPanel();
     });
   });
+}
+
+/** Sets of the active tab, in the order the API returns them. */
+function visibleSets() {
+  return state.sets.filter((entry) => groupKeyOfSet(entry.set) === state.groupKey);
+}
+
+/**
+ * Tabs of the group bar: the default tab first, which gathers the system sets, the built-in sets and
+ * the custom sets that belong to no group, then one tab per group in dictionary order.
+ */
+function groupTabs() {
+  const counts = new Map();
+  state.sets.forEach((entry) => {
+    const key = groupKeyOfSet(entry.set);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  const tabs = [{
+    key: SECTION_DEFAULT,
+    title: t('meta.tree.default'),
+    count: counts.get(SECTION_DEFAULT) || 0,
+    hint: defaultTabHint(),
+  }];
+  state.groups.forEach((group) => {
+    const count = counts.get(`g:${group.id}`) || 0;
+    tabs.push({
+      key: `g:${group.id}`,
+      title: group.name,
+      count,
+      summary: `${group.prefix} · ${t('meta.tree.setCount', count)}`,
+      hint: t('meta.tree.prefixHint'),
+    });
+  });
+  return tabs;
+}
+
+/** Breakdown of the default tab, shown as its tooltip. */
+function defaultTabHint() {
+  const countOf = (predicate) => state.sets.filter((entry) => predicate(entry.set)).length;
+  return [
+    `${t('meta.tree.system')} ${countOf((set) => set.type === 'SYSTEM')}`,
+    `${t('meta.tree.builtIn')} ${countOf((set) => set.builtIn && set.type !== 'SYSTEM')}`,
+    `${t('meta.tree.ungrouped')} ${countOf((set) => groupKeyOfSet(set) === SECTION_DEFAULT
+      && !set.builtIn && set.type !== 'SYSTEM')}`,
+  ].join(' · ');
+}
+
+/** Renders the group bar and keeps the selection inside a tab that still exists. */
+function renderGroupTabs() {
+  const host = ui.byId('metaGroupTabs');
+  if (!host) {
+    return;
+  }
+  const tabs = groupTabs();
+  if (!tabs.some((tab) => tab.key === state.groupKey)) {
+    state.groupKey = tabs.length ? tabs[0].key : null;
+  }
+  host.innerHTML = tabs.map((tab) => {
+    const active = tab.key === state.groupKey ? 'active' : '';
+    const summary = tab.summary || t('meta.tree.setCount', tab.count);
+    const hint = tab.hint ? ` title="${ui.escapeHtml(tab.hint)}"` : '';
+    return `<button class="step ${active}" data-group-key="${ui.escapeHtml(tab.key)}"${hint}>
+      ${ui.escapeHtml(tab.title)}<span class="pg-info">${ui.escapeHtml(summary)}</span>
+    </button>`;
+  }).join('');
+  host.querySelectorAll('button[data-group-key]').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (button.dataset.groupKey === state.groupKey) {
+        return;
+      }
+      state.groupKey = button.dataset.groupKey;
+      // the panel follows the tab, so it never keeps showing a set of another group
+      const entries = visibleSets();
+      state.setId = entries.length ? entries[0].set.id : null;
+      renderGroupTabs();
+      renderSetList();
+      renderSetPanel();
+    });
+  });
+}
+
+/** One set row of the sidebar. */
+function setItemHtml(entry) {
+  const set = entry.set;
+  const active = set.id === state.setId ? 'active' : '';
+  const source = set.type === 'SYSTEM'
+    ? t('meta.kind.system')
+    : (set.builtIn ? t('meta.builtIn') : t('meta.customSet'));
+  const setKind = kindLabel(set.kind || set.type);
+  const alias = set.nickName ? ` · ${set.nickName}` : '';
+  // a custom set switched on as a field value type is worth calling out: it also feeds the
+  // field editor's type dropdown, which the source / kind line alone does not tell
+  const valueBadge = !set.builtIn && set.valueTypeLinked
+    ? `<span class="item-tag" title="${ui.escapeHtml(t('meta.valueType'))}">${
+      ui.escapeHtml(t('meta.valueTypeBadge'))}</span>`
+    : '';
+  return `<div class="item ${active}" data-set="${ui.escapeHtml(set.id)}">
+    <div class="item-id">${ui.escapeHtml(set.name)}${valueBadge}</div>
+    <div class="item-sub">${ui.escapeHtml(alias)}${ui.escapeHtml(source)} · ${
+  ui.escapeHtml(setKind)} · ${set.itemCount}</div>
+  </div>`;
 }
 
 function renderSetPanel() {
@@ -138,6 +250,8 @@ function renderSetPanel() {
       <span class="v">${ui.escapeHtml(typeSummary)}</span>
       <span class="k">${kvLabel('meta.column.items')}</span>
       <span class="v">${set.itemCount}</span>
+      ${set.groupId ? `<span class="k">${kvLabel('meta.form.group')}</span>
+      <span class="v">${ui.escapeHtml(`${set.groupName} · ${set.groupPrefix}`)}</span>` : ''}
       <span class="k">${kvLabel('common.description')}</span>
       <span class="v">${ui.escapeHtml(set.description || '—')}</span>
     </div>`;
@@ -147,6 +261,8 @@ function renderSetPanel() {
   const contentHead = ui.byId('thContent');
   if (contentHead) {
     contentHead.hidden = !showContent;
+    // a group stores the prefix its sets are named with, which is its content
+    contentHead.textContent = isSetGroupSet(set) ? t('meta.column.setPrefix') : t('meta.column.content');
   }
 
   // a system set is read-only, so its order cannot change either
@@ -211,10 +327,22 @@ function renderSetPanel() {
 }
 
 async function load() {
-  state.sets = await api.get('/api/meta/sets');
-  if (!state.sets.some((entry) => entry.set.id === state.setId)) {
-    state.setId = state.sets.length ? state.sets[0].set.id : null;
+  const [sets, groups] = await Promise.all([
+    api.get('/api/meta/sets'),
+    api.get('/api/meta/set-groups'),
+  ]);
+  state.sets = sets;
+  state.groups = groups;
+  // the tab may have disappeared with its last set, so the selection is checked against the list
+  const tabs = groupTabs();
+  if (!tabs.some((tab) => tab.key === state.groupKey)) {
+    state.groupKey = tabs.length ? tabs[0].key : null;
   }
+  const entries = visibleSets();
+  if (!entries.some((entry) => entry.set.id === state.setId)) {
+    state.setId = entries.length ? entries[0].set.id : null;
+  }
+  renderGroupTabs();
   renderSetList();
   renderSetPanel();
 }
@@ -230,6 +358,11 @@ function setOptions(excludeSetId, kind) {
     .map((entry) => `<option value="${ui.escapeHtml(entry.set.id)}">${ui.escapeHtml(
       `${entry.set.name}`)}</option>`)
     .join('');
+}
+
+/** True when the set is the dictionary naming the meta set groups. */
+function isSetGroupSet(set) {
+  return Boolean(set) && set.id === META_SET_GROUP_SET_ID;
 }
 
 // the first character marks the owner: '$' for a system set, '_' for a built-in set, a letter otherwise
@@ -250,29 +383,60 @@ function setNameError(value, builtIn) {
 }
 
 /**
- * Live validation of the set name field: highlights the hint and disables the save button while the
- * value is empty or does not match the name rule.
+ * Live validation of a set name: the format rule plus the stored name, which has to stay unique once
+ * the prefix of the group is in front of it.
  *
- * @param root dialog root
- * @param inputSelector name input
- * @param hintSelector hint element below the input
- * @param saveSelector save button
+ * @param root    dialog root
+ * @param options selectors, the built-in flag, the group the set is filed under and the id of the set
+ *                being edited (null when it is about to be created)
  * @returns function telling whether the current value can be saved
  */
-function bindSetNameInput(root, inputSelector, hintSelector, saveSelector, builtIn) {
-  const input = root.querySelector(inputSelector);
-  const hint = root.querySelector(hintSelector);
-  const save = root.querySelector(saveSelector);
+function bindSetNameGuard(root, options) {
+  const input = root.querySelector(options.nameSelector);
+  const hint = root.querySelector(options.hintSelector);
+  const save = root.querySelector(options.saveSelector);
+  const normalHint = t(options.builtIn ? 'meta.form.setNameHintBuiltIn' : 'meta.form.setNameHint');
   const check = () => {
-    const error = setNameError(input.value, builtIn);
-    hint.classList.toggle('error', Boolean(error));
-    hint.textContent = error || t(builtIn ? 'meta.form.setNameHintBuiltIn' : 'meta.form.setNameHint');
-    save.disabled = Boolean(error);
-    return !error;
+    const text = input.value.trim();
+    const problem = setNameError(text, options.builtIn)
+      || storedNameProblem(text, options.groupId, options.currentSetId);
+    hint.classList.toggle('error', Boolean(problem));
+    hint.textContent = problem || normalHint;
+    save.disabled = Boolean(problem);
+    return !problem;
   };
   input.addEventListener('input', check);
   check();
   return check;
+}
+
+/**
+ * Reason the name is not free once the prefix of the group is in front of it, or null when it is. The
+ * check mirrors the server: the stored name is unique across the whole tenant, so the same display
+ * name may live in two groups while a name that carries another group's prefix may not.
+ */
+function storedNameProblem(name, groupId, currentSetId) {
+  if (!name) {
+    return null;
+  }
+  const stored = storedNameOf(name, groupId);
+  if (stored.length > 64) {
+    return t('meta.form.setNameTooLong', stored.length);
+  }
+  const owner = state.sets.find((entry) => entry.set.id !== currentSetId
+    && (entry.set.storedName || entry.set.name).toLowerCase() === stored.toLowerCase());
+  return owner ? t('meta.form.setNameTaken', stored, ownerLocation(owner.set)) : null;
+}
+
+/** Name a set is stored with, exactly as the server builds it. */
+function storedNameOf(name, groupId) {
+  const group = state.groups.find((row) => row.id === groupId) || null;
+  return group ? `${group.prefix}${name}` : name;
+}
+
+/** Where an existing set is filed, so a name conflict can point at it. */
+function ownerLocation(set) {
+  return set.groupName ? `${set.groupName} · ${set.groupPrefix}` : t('meta.tree.ungrouped');
 }
 
 /**
@@ -282,6 +446,10 @@ function bindSetNameInput(root, inputSelector, hintSelector, saveSelector, built
 function setHelpDoc(editing, set) {
   const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
   const sections = [{ title: t('meta.help.name.title'), bullets: bullets('meta.help.name', 2) }];
+  // a built-in set never belongs to a group, so its dialog says nothing about the grouping
+  if (!set || !set.builtIn) {
+    sections.push({ title: t('meta.help.group.title'), bullets: bullets('meta.help.group', 3) });
+  }
   if (editing) {
     sections.push({ title: t('meta.help.sort.title'), bullets: bullets('meta.help.sort', 1) });
   }
@@ -390,6 +558,9 @@ function valueTypeFlag(root, prefix, kind) {
 }
 
 function openSetEditor() {
+  // the tab decides the group: a set created under a group tab is filed there, the default tab means
+  // no group and therefore no prefix
+  const group = activeGroup();
   const modal = ui.openModal(t('meta.btn.newSet'), `
     <div class="params">
       <div class="field"><label>${ui.escapeHtml(t('products.form.displayName'))}</label>
@@ -409,9 +580,12 @@ function openSetEditor() {
   `<button class="tool-btn" id="msCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="msSave">${ui.escapeHtml(t('common.add'))}</button>`,
   { help: () => setHelpDoc(false) });
-  const checkName = bindSetNameInput(modal.root, '#msName', '#msNameHint', '#msSave');
   const msKind = modal.root.querySelector('#msKind');
   bindValueTypeSwitch(modal.root, 'ms', msKind);
+  const checkName = bindSetNameGuard(modal.root, {
+    nameSelector: '#msName', hintSelector: '#msNameHint', saveSelector: '#msSave', builtIn: false,
+    groupId: group ? group.id : null, currentSetId: null,
+  });
   modal.root.querySelector('#msCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#msSave').addEventListener('click', async () => {
     if (!checkName()) {
@@ -423,6 +597,7 @@ function openSetEditor() {
         description: modal.root.querySelector('#msDesc').value.trim() || null,
         type: msKind.value,
         asValueType: valueTypeFlag(modal.root, 'ms', msKind) === true,
+        groupId: group ? group.id : null,
       });
       modal.close();
       ui.toast(t('meta.toast.setCreated', created.name), 'ok');
@@ -465,12 +640,16 @@ function openSetMetaEditor() {
   `<button class="tool-btn" id="esCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="esSave">${ui.escapeHtml(t('common.save'))}</button>`,
   { help: () => setHelpDoc(true, set) });
-  const checkName = bindSetNameInput(modal.root, '#esName', '#esNameHint', '#esSave', set.builtIn);
   const esKind = modal.root.querySelector('#esKind');
   // a built-in set is composed by the application, so it never offers itself as a field value type
   if (!set.builtIn) {
     bindValueTypeSwitch(modal.root, 'es', esKind);
   }
+  const checkName = bindSetNameGuard(modal.root, {
+    nameSelector: '#esName', hintSelector: '#esNameHint', saveSelector: '#esSave', builtIn: set.builtIn,
+    // the set keeps its own stored name, so it must not count as a conflict with itself
+    groupId: set.builtIn ? null : set.groupId, currentSetId: set.id,
+  });
   modal.root.querySelector('.modal-head h3').title = `ID: ${set.id}`;
   modal.root.querySelector('#esCancel').addEventListener('click', modal.close);
   modal.root.querySelector('#esSave').addEventListener('click', async () => {
@@ -486,6 +665,8 @@ function openSetMetaEditor() {
         sortOrder: Number(modal.root.querySelector('#esOrder').value) || set.sortOrder,
         type: esKind.value,
         asValueType: set.builtIn ? null : valueTypeFlag(modal.root, 'es', esKind),
+        // null keeps the set in the group it is listed under
+        groupId: null,
       });
       modal.close();
       ui.toast(t('meta.toast.setSaved'), 'ok');
@@ -532,6 +713,8 @@ function itemHelpDoc(entry, editing) {
     sections.push({ title: t('meta.help.item.rule.title'), bullets: bullets('meta.help.item.rule', 3) });
   } else if (entry.set.type === 'FORMULA') {
     sections.push({ title: t('meta.help.item.content.title'), bullets: bullets('meta.help.item.content', 1) });
+  } else if (isSetGroupSet(entry.set)) {
+    sections.push({ title: t('meta.help.item.prefix.title'), bullets: bullets('meta.help.item.prefix', 3) });
   }
   sections.push({ title: t('meta.help.item.remark.title'), bullets: bullets('meta.help.item.remark', 1) });
   const notes = ['c1', 'c2', 'c3'].map((key) => t(`meta.help.item.notes.${key}`));
@@ -553,13 +736,14 @@ function itemHelpDoc(entry, editing) {
   };
 }
 
-function openItemEditor(item) {
-  const entry = currentSet();
+function openItemEditor(item, explicitEntry) {
+  const entry = explicitEntry || currentSet();
   if (!entry) {
     return;
   }
   const editing = Boolean(item);
   const isRule = entry.set.type === 'VALIDATION';
+  const groupSet = isSetGroupSet(entry.set);
   const ruleType = editing && item.ruleType ? item.ruleType : 'REGEX';
   const severity = editing && item.severity ? item.severity : 'WARN';
   const ruleForm = isRule ? `
@@ -592,22 +776,32 @@ function openItemEditor(item) {
       <textarea id="miContent" rows="2" placeholder="=D2*E2">${
   editing ? ui.escapeHtml(item.content || '') : ''}</textarea>
       <div class="hint">${ui.escapeHtml(t('meta.form.contentHint'))}</div></div>` : '';
-  const modal = ui.openModal(editing ? `${t('common.edit')} · ${item.label}` : t('meta.btn.newItem'), `
-    <div class="params">
-      <div class="field"><label>${ui.escapeHtml(t('meta.form.label'))}</label>
-        <input id="miLabel" type="text" value="${editing ? ui.escapeHtml(item.label) : ''}">
-        <div class="hint">${ui.escapeHtml(t('meta.form.labelHint'))}</div></div>
-      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
-        <input id="miNick" type="text" value="${editing ? ui.escapeHtml(item.nickName || '') : ''}"
-               placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
-      ${isValueTypeSet(entry) ? `<div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
+  // a group is defined by the prefix its sets are stored with, so its member content is that prefix
+  const prefixForm = groupSet ? `
+    <div class="field"><label>${ui.escapeHtml(t('meta.form.setPrefix'))}</label>
+      <input id="miContent" type="text" class="mono" maxlength="16" placeholder="CFG" value="${
+  editing ? ui.escapeHtml(item.content || '') : ''}">
+      <div class="hint" id="miPrefixState">${ui.escapeHtml(t('meta.form.setPrefixHint'))}</div></div>` : '';
+  // a group names no value, so it references no dictionary
+  const refField = groupSet ? '' : isValueTypeSet(entry) ? `
+      <div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
         <div class="hint">${ui.escapeHtml(t('meta.form.valueTypeRefHint'))}</div></div>` : `
       <div class="field"><label>${ui.escapeHtml(t('meta.form.refSet'))}</label>
         <select id="miRef">
           <option value=""></option>
           ${setOptions(entry.set.id, entry.set.kind || entry.set.type)}
         </select>
-      </div>`}
+      </div>`;
+  const modal = ui.openModal(editing ? `${t('common.edit')} · ${item.label}` : t('meta.btn.newItem'), `
+    <div class="params">
+      <div class="field"><label>${ui.escapeHtml(t('meta.form.label'))}</label>
+        <input id="miLabel" type="text" value="${editing ? ui.escapeHtml(item.label) : ''}">
+        <div class="hint">${ui.escapeHtml(t(groupSet
+          ? 'meta.form.groupLabelHint' : 'meta.form.labelHint'))}</div></div>
+      <div class="field"><label>${ui.escapeHtml(t('products.form.nickName'))}</label>
+        <input id="miNick" type="text" value="${editing ? ui.escapeHtml(item.nickName || '') : ''}"
+               placeholder="${ui.escapeHtml(t('products.form.optionalHint'))}"></div>
+      ${refField}
       <div class="field"><label>${ui.escapeHtml(t('products.form.sortOrder'))}</label>
         <input id="miOrder" type="number" min="0" value="${editing ? item.sortOrder : entry.items.length + 1}"></div>
       <div class="field"><label>${ui.escapeHtml(t('meta.form.status'))}</label>
@@ -618,11 +812,12 @@ function openItemEditor(item) {
       </div>
     </div>
     ${ruleForm}
+    ${prefixForm}
     <div class="field"><label>${ui.escapeHtml(t('common.remark'))}</label>
       <textarea id="miRemark" rows="2" placeholder="${ui.escapeHtml(t('products.form.remarkHint'))}">${
   editing ? ui.escapeHtml(item.remark || '') : ''}</textarea></div>
     ${isRule ? '' : contentForm}
-    ${isValueTypeSet(entry) ? '' : `<div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`}`,
+    ${isValueTypeSet(entry) || groupSet ? '' : `<div class="hint">${ui.escapeHtml(t('meta.form.refHint'))}</div>`}`,
   `<button class="tool-btn" id="miCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary" id="miSave">${ui.escapeHtml(t('common.save'))}</button>`,
   { help: () => itemHelpDoc(entry, editing) });
@@ -696,9 +891,28 @@ function openItemEditor(item) {
     });
     checkPattern();
   }
+  // the prefix is letters only; the dictionary appends the underscore that separates it from a name
+  const prefixState = modal.root.querySelector('#miPrefixState');
+  const checkPrefix = () => {
+    const raw = patternInput.value.trim().replace(/_+$/, '');
+    const valid = /^[A-Za-z]{1,15}$/.test(raw);
+    prefixState.className = valid ? 'hint' : 'hint error';
+    prefixState.textContent = valid
+      ? t('meta.form.setPrefixStored', `${raw}_`)
+      : t('meta.form.setPrefixInvalid');
+    saveBtn.disabled = !valid;
+    return valid;
+  };
+  if (groupSet) {
+    patternInput.addEventListener('input', checkPrefix);
+    checkPrefix();
+  }
   modal.root.querySelector('#miCancel').addEventListener('click', modal.close);
   saveBtn.addEventListener('click', async () => {
     if (isRule && !(await checkPattern())) {
+      return;
+    }
+    if (groupSet && !checkPrefix()) {
       return;
     }
     const order = Number(modal.root.querySelector('#miOrder').value) || null;
@@ -785,6 +999,164 @@ function openBulkItemEditor() {
       ui.showError(error);
     }
   });
+}
+
+// ------------------------------------------------------------------- search
+
+/** Qualifiers the meta search understands, in the order the help lists them. */
+const SEARCH_SCOPES = ['name', 'member', 'remark'];
+
+/** Help document of the search dialog: the qualifiers and the shared syntax. */
+function searchHelpDoc() {
+  const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
+  return {
+    title: t('meta.search.help.title'),
+    body: ui.helpDoc({
+      intro: t('meta.search.help.intro'),
+      sections: [
+        { title: t('meta.search.help.scope.title'), bullets: SEARCH_SCOPES.map((scope) => t(`meta.search.scope.${scope}`)) },
+        { title: t('meta.search.help.syntax.title'), bullets: bullets('meta.search.help.syntax', 4) },
+      ],
+      notesTitle: t('common.notes'),
+      notes: bullets('meta.search.help.notes', 3),
+    }),
+  };
+}
+
+/** One set row of the search result. */
+function searchSetRow(hit, query) {
+  const chips = [
+    hit.system ? t('meta.kind.system') : (hit.builtIn ? t('meta.builtIn') : null),
+    hit.groupName,
+    hit.kind,
+  ].filter(Boolean)
+    .map((text) => `<span class="chip muted">${ui.escapeHtml(text)}</span>`)
+    .join('');
+  const badge = `<span class="chip warn">${ui.escapeHtml(t(`meta.search.matched.${hit.matchedIn}`))}</span>`;
+  const snippet = hit.snippet ? ` ${ui.highlight(ui.escapeHtml(hit.snippet), query)}` : '';
+  return `<div class="gs-row" role="button" tabindex="0" data-set="${ui.escapeHtml(hit.setId)}">
+    <span class="gs-path">${chips}</span>
+    <span class="gs-title">${ui.highlight(ui.escapeHtml(hit.name), query)}</span>
+    <span class="gs-snippet">${badge}${snippet}</span>
+    <span class="gs-goto">${ui.escapeHtml(t('search.goto'))} ›</span>
+  </div>`;
+}
+
+/** One member row of the search result. */
+function searchMemberRow(hit, query) {
+  const chips = [hit.setName, hit.setKind]
+    .map((text) => `<span class="chip muted">${ui.escapeHtml(text)}</span>`)
+    .join(' ');
+  const badge = `<span class="chip warn">${ui.escapeHtml(t(`meta.search.matched.${hit.matchedIn}`))}</span>`;
+  const snippet = hit.snippet ? ` ${ui.highlight(ui.escapeHtml(hit.snippet), query)}` : '';
+  return `<div class="gs-row" role="button" tabindex="0" data-set="${ui.escapeHtml(hit.setId)}"
+      data-item="${ui.escapeHtml(hit.itemId)}">
+    <span class="gs-path">${chips}</span>
+    <span class="gs-title">${ui.highlight(ui.escapeHtml(hit.label), query)}</span>
+    <span class="gs-snippet">${badge}${snippet}</span>
+    <span class="gs-goto">${ui.escapeHtml(t('search.goto'))} ›</span>
+  </div>`;
+}
+
+/**
+ * Selects a set found by the search, switching to the tab it is filed under and flashing the member
+ * row when the hit was a member.
+ */
+function revealSet(setId, itemId) {
+  const entry = state.sets.find((row) => row.set.id === setId);
+  if (!entry) {
+    return;
+  }
+  state.groupKey = groupKeyOfSet(entry.set);
+  state.setId = setId;
+  renderGroupTabs();
+  renderSetList();
+  renderSetPanel();
+  if (itemId) {
+    ui.flashElement(document.querySelector(`#itemRows tr[data-item="${itemId}"]`));
+  } else {
+    ui.flashElement(document.querySelector(`#setList .item[data-set="${setId}"]`));
+  }
+}
+
+/** Opens the global dictionary search dialog. */
+function openSearch() {
+  const modal = ui.openModal(t('meta.search.title'), `
+    <input class="gs-input" id="msSearchInput" type="search" autocomplete="off"
+      placeholder="${ui.escapeHtml(t('meta.search.placeholder'))}">
+    <div class="gs-results" id="msSearchResults"></div>`, '', { help: searchHelpDoc });
+  modal.root.classList.add('gs-modal');
+  const input = modal.root.querySelector('#msSearchInput');
+  const host = modal.root.querySelector('#msSearchResults');
+  let timer = null;
+  let sequence = 0;
+
+  const render = (data, query) => {
+    const head = `<div class="gs-results-head">
+        <span>${ui.escapeHtml(t('meta.search.scopeAll'))}</span>
+        <span>${ui.escapeHtml(t('search.resultCount', data.total))}</span>
+      </div>`;
+    if (!data.total) {
+      host.innerHTML = `${head}<div class="gs-empty">${ui.escapeHtml(t('search.noResults'))}</div>`;
+      return;
+    }
+    const sets = data.sets.length ? `<section class="gs-group">
+        <div class="gs-group-head">${ui.escapeHtml(t('meta.search.group.sets'))}
+          <span class="count">${data.sets.length}</span></div>
+        ${data.sets.map((hit) => searchSetRow(hit, query)).join('')}
+      </section>` : '';
+    const members = data.members.length ? `<section class="gs-group">
+        <div class="gs-group-head">${ui.escapeHtml(t('meta.search.group.members'))}
+          <span class="count">${data.members.length}</span></div>
+        ${data.members.map((hit) => searchMemberRow(hit, query)).join('')}
+      </section>` : '';
+    host.innerHTML = head + sets + members;
+    host.querySelectorAll('.gs-row').forEach((row) => {
+      const activate = () => {
+        modal.close();
+        revealSet(row.dataset.set, row.dataset.item || null);
+      };
+      row.addEventListener('click', activate);
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          activate();
+        }
+      });
+    });
+  };
+
+  const run = async () => {
+    const query = input.value.trim();
+    const current = ++sequence;
+    if (!query) {
+      host.innerHTML = '';
+      return;
+    }
+    try {
+      const data = await api.get(`/api/meta/search?q=${encodeURIComponent(query)}`);
+      if (current === sequence) {
+        render(data, query);
+      }
+    } catch (error) {
+      if (current === sequence) {
+        ui.showError(error);
+      }
+    }
+  };
+
+  input.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(run, 180);
+  });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      window.clearTimeout(timer);
+      run();
+    }
+  });
+  window.setTimeout(() => input.focus(), 40);
 }
 
 async function deleteItem(item) {
@@ -901,6 +1273,7 @@ async function init() {
     return;
   }
   ui.on('btnNewSet', 'click', openSetEditor);
+  ui.on('btnSearchSets', 'click', openSearch);
   ui.on('btnEditSet', 'click', openSetMetaEditor);
   ui.on('btnDeleteSet', 'click', deleteSet);
   ui.on('btnNewItem', 'click', () => openItemEditor(null));

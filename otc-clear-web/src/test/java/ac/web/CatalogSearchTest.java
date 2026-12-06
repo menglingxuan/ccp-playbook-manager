@@ -61,6 +61,68 @@ class CatalogSearchTest extends AbstractIntegrationTest {
         assertThat(cfets.json().get("total").asInt()).isZero();
     }
 
+    @Test
+    void aQualifierNarrowsAWordToASingleAttribute() {
+        // field: reaches the column header, so the remark of a field cannot answer it
+        var byField = api.get("/api/catalog/search?q=" + encode("field:Notional"));
+        assertThat(byField.ok()).as(byField.body()).isTrue();
+        assertThat(hasKind(byField.json().get("hits"), "BASE_FIELD")).isTrue();
+        for (JsonNode hit : byField.json().get("hits")) {
+            assertThat(hit.get("matchedIn").asString()).isIn("HEADER", "ALIAS");
+        }
+
+        // tags: reaches the tags and their labels
+        var byTag = api.get("/api/catalog/search?q=" + encode("tags:" + "清算"));
+        assertThat(byTag.ok()).as(byTag.body()).isTrue();
+        assertThat(byTag.json().get("total").asInt()).isPositive();
+        for (JsonNode hit : byTag.json().get("hits")) {
+            assertThat(hit.get("matchedIn").asString()).isEqualTo("TAG");
+            assertThat(hit.get("kind").asString()).isIn("BASE_FIELD", "PRODUCT_FIELD");
+        }
+
+        // product: names a derived product, so a base product is never a hit
+        var byProduct = api.get("/api/catalog/search?q=" + encode("product:IRS Simple"));
+        assertThat(byProduct.ok()).as(byProduct.body()).isTrue();
+        JsonNode productHits = byProduct.json().get("hits");
+        assertThat(hasKind(productHits, "PRODUCT")).isTrue();
+        for (JsonNode hit : productHits) {
+            assertThat(hit.get("matchedIn").asString()).isEqualTo("PRODUCT");
+        }
+
+        // the qualifier belongs to the word only: the next word is a plain one again
+        var mixed = api.get("/api/catalog/search?q=" + encode("field:Notional 清算"));
+        assertThat(mixed.ok()).as(mixed.body()).isTrue();
+        assertThat(mixed.json().get("total").asInt()).as("both words have to match").isZero();
+    }
+
+    @Test
+    void aWordMayBeNegatedAndQuoted() {
+        // a word and its own negation can never hold at the same time
+        var contradiction = api.get("/api/catalog/search?q=" + encode("tags:清算 !tags:清算"));
+        assertThat(contradiction.ok()).as(contradiction.body()).isTrue();
+        assertThat(contradiction.json().get("total").asInt()).isZero();
+
+        var tagged = api.get("/api/catalog/search?q=" + encode("tags:清算"));
+        var negated = api.get("/api/catalog/search?q=" + encode("!清算"));
+        assertThat(tagged.json().get("total").asInt()).isPositive();
+        for (JsonNode hit : negated.json().get("hits")) {
+            assertThat(hit.get("tags").toString()).as("a negated tag").doesNotContain("CLEARING");
+        }
+
+        var quoted = api.get("/api/catalog/search?q=" + encode("\"IRS Simple\""));
+        assertThat(quoted.ok()).as(quoted.body()).isTrue();
+        assertThat(hasKind(quoted.json().get("hits"), "PRODUCT")).isTrue();
+
+        var notPrefixed = api.get("/api/catalog/search?q=" + encode("not:清算"));
+        assertThat(notPrefixed.ok()).as(notPrefixed.body()).isTrue();
+        assertThat(notPrefixed.json().get("total").asInt())
+                .as("not: and ! answer the same").isEqualTo(negated.json().get("total").asInt());
+    }
+
+    private static String encode(String query) {
+        return java.net.URLEncoder.encode(query, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     private static boolean hasKind(JsonNode hits, String kind) {
         return firstOfKind(hits, kind) != null;
     }

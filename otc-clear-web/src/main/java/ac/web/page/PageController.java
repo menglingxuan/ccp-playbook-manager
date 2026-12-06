@@ -66,8 +66,15 @@ public class PageController {
     @GetMapping("/exports")
     public String exports(Model model) {
         model.addAttribute("page", "exports");
-        model.addAttribute("title", "导出记录");
+        model.addAttribute("title", "导出管理");
         return "exports";
+    }
+
+    @GetMapping("/exports/browse")
+    public String exportBrowse(Model model) {
+        model.addAttribute("page", "export-browse");
+        model.addAttribute("title", "导出浏览");
+        return "export-browse";
     }
 
     @GetMapping("/outputs")

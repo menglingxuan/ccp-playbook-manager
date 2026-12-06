@@ -252,6 +252,8 @@ public class DefinitionImportService {
                 writer.update(classified);
             }
         }
+        // the grouping of the sets is not a column of the file: it is read back from the prefixes
+        writer.regroupMetaSets();
         writer.refreshSchemaHashes();
 
         Result result = new Result(stored.plan().scope().name(), mode.name(), writer.created, writer.updated,
@@ -943,23 +945,27 @@ public class DefinitionImportService {
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || stored.enabled() != row.getBoolean("enabled", true)
                 || !sameText(stored.remark(), row.get("remark"))
-                || !sameText(stored.content(), storedContent(setType, row.get("content")))
+                || !sameText(stored.content(), storedContent(stored.setId(), setType, row.get("content")))
                 || !sameText(stored.ruleType(), row.get("rule_type"))
                 || !ValidationSeverity.of(stored.severity()).name()
                         .equals(ValidationSeverity.of(row.get("severity")).name());
     }
 
     /**
-     * Content kept for an item of the given set kind: only formulas and rule expressions have one,
-     * the name of a value or tag item is the value itself.
+     * Content kept for an item of the given set: a formula, a rule expression and the prefix of a set
+     * group are what the member means, while the name of a value or tag item is the value itself.
+     *
+     * @param setId   set the member belongs to
+     * @param setType content type of that set
+     * @param content content cell of the row
      */
-    private static String storedContent(String setType, String content) {
+    private static String storedContent(String setId, String setType, String content) {
         String text = content == null ? "" : content.trim();
         if (text.isEmpty()) {
             return null;
         }
         return MetaSetType.FORMULA.name().equals(setType) || MetaSetType.VALIDATION.name().equals(setType)
-                ? text : null;
+                || RequiredMeta.META_SET_GROUP_SET_ID.equals(setId) ? text : null;
     }
 
     /** Blank and null are the same value, everything else compares as trimmed text. */
@@ -1028,7 +1034,21 @@ public class DefinitionImportService {
         private void create(Classified classified) {
             DefinitionBundle.Row row = classified.row();
             switch (classified.table()) {
-                case PRODUCT_GROUP -> meta.insertItem(tenantId, groupRow(row), now);
+                // a product group is a value of a built-in dictionary: a full restore keeps the
+                // dictionary values, so the row may already be there and is brought up to date
+                case PRODUCT_GROUP -> {
+                    var stored = meta.item(tenantId, RequiredMeta.BASE_PRODUCT_GROUP_SET_ID, row.get("id"));
+                    if (stored.isPresent()) {
+                        MetaRepository.MetaItemRow current = stored.get();
+                        meta.updateItem(tenantId, current.setId(), current.id(),
+                                row.get("name", current.label()), current.nickName(), null,
+                                row.getInt("sort_order", current.sortOrder()),
+                                row.getBoolean("enabled", current.enabled()), current.remark(), null, null,
+                                ValidationSeverity.of(current.severity()).name(), now);
+                    } else {
+                        meta.insertItem(tenantId, groupRow(row), now);
+                    }
+                }
                 case BASE_PRODUCT -> bases.insert(baseProductRow(row));
                 case BASE_FIELD -> bases.insertField(baseFieldRow(row));
                 case PRODUCT -> products.insert(productRow(row));
@@ -1038,7 +1058,7 @@ public class DefinitionImportService {
                     if (meta.setExists(tenantId, row.get("id"))) {
                         meta.updateSet(tenantId, row.get("id"), row.get("name", ""), row.get("nick_name"), row.get("description"),
                                 row.getInt("sort_order", 0),
-                                row.get("type", "VALUE").toUpperCase(Locale.ROOT), now);
+                                row.get("type", "VALUE").toUpperCase(Locale.ROOT), null, now);
                     } else {
                         meta.insertSet(tenantId, metaSetRow(row), now);
                     }
@@ -1049,7 +1069,7 @@ public class DefinitionImportService {
                         meta.updateItem(tenantId, row.get("set_id"), row.get("id"), row.get("label", ""), row.get("nick_name"),
                                 row.get("ref_set_id"), row.getInt("sort_order", 0),
                                 row.getBoolean("enabled", true), row.get("remark"),
-                                storedContent(setType, row.get("content")),
+                                storedContent(row.get("set_id"), setType, row.get("content")),
                                 row.get("rule_type"), ValidationSeverity.of(row.get("severity")).name(), now);
                     } else {
                         meta.insertItem(tenantId, metaItemRow(row, setType), now);
@@ -1096,14 +1116,14 @@ public class DefinitionImportService {
                     MetaRepository.MetaSetRow stored = (MetaRepository.MetaSetRow) classified.existing();
                     meta.updateSet(tenantId, stored.id(), row.get("name", stored.name()), row.get("nick_name", stored.nickName()),
                             row.get("description"), row.getInt("sort_order", stored.sortOrder()),
-                            row.get("type", stored.setType()).toUpperCase(Locale.ROOT), now);
+                            row.get("type", stored.setType()).toUpperCase(Locale.ROOT), stored.groupId(), now);
                 }
                 case META_ITEM -> {
                     MetaRepository.MetaItemRow stored = (MetaRepository.MetaItemRow) classified.existing();
                     meta.updateItem(tenantId, stored.setId(), stored.id(), row.get("label", stored.label()), row.get("nick_name", stored.nickName()),
                             row.get("ref_set_id"), row.getInt("sort_order", stored.sortOrder()),
                             row.getBoolean("enabled", stored.enabled()), row.get("remark"),
-                            storedContent(setTypeOf(stored.setId()), row.get("content")), row.get("rule_type"),
+                            storedContent(stored.setId(), setTypeOf(stored.setId()), row.get("content")), row.get("rule_type"),
                             ValidationSeverity.of(row.get("severity")).name(), now);
                 }
             }
@@ -1230,19 +1250,58 @@ public class DefinitionImportService {
         private MetaRepository.MetaSetRow metaSetRow(DefinitionBundle.Row row) {
             return new MetaRepository.MetaSetRow(row.get("id"), row.get("name", ""), row.get("nick_name"), row.get("description"),
                     row.getBoolean("built_in", false), row.getInt("sort_order", 0),
-                    row.get("type", "VALUE").toUpperCase(Locale.ROOT));
+                    row.get("type", "VALUE").toUpperCase(Locale.ROOT), null);
         }
 
         private MetaRepository.MetaItemRow metaItemRow(DefinitionBundle.Row row, String setType) {
             return new MetaRepository.MetaItemRow(row.get("set_id"), row.get("id"), row.get("label", ""), row.get("nick_name"),
                     row.get("ref_set_id"), row.getInt("sort_order", 0), row.getBoolean("enabled", true),
-                    row.get("remark"), storedContent(setType, row.get("content")), row.get("rule_type"),
+                    row.get("remark"), storedContent(row.get("set_id"), setType, row.get("content")), row.get("rule_type"),
                     ValidationSeverity.of(row.get("severity")).name());
         }
 
         /** Kind of a set written earlier in the same import (or already stored), null when unknown. */
         private String setTypeOf(String setId) {
             return meta.set(tenantId, setId).map(MetaRepository.MetaSetRow::setType).orElse(null);
+        }
+
+        /**
+         * Restores the grouping of the sets from the prefixes the group dictionary holds.
+         *
+         * <p>A stored set name carries the prefix of its group, so the grouping survives an export and
+         * import without extra columns; the pass runs after every row was written, because a group may
+         * be created by a row that sorts behind the sets it groups.
+         */
+        private void regroupMetaSets() {
+            Map<String, String> prefixes = new LinkedHashMap<>();
+            for (MetaRepository.MetaItemRow group : meta.items(tenantId,
+                    RequiredMeta.META_SET_GROUP_SET_ID)) {
+                prefixes.put(group.id(), MetaSetNames.normalizePrefix(group.content()));
+            }
+            if (prefixes.isEmpty()) {
+                return;
+            }
+            for (MetaRepository.MetaSetRow set : meta.sets(tenantId)) {
+                if (set.builtIn() || MetaSetType.SYSTEM.name().equals(set.setType())) {
+                    continue;
+                }
+                // the longest matching prefix wins, so a group named CFG_ beats one named C_
+                String best = null;
+                int bestLength = 0;
+                for (Map.Entry<String, String> entry : prefixes.entrySet()) {
+                    String prefix = entry.getValue();
+                    if (prefix.length() > bestLength
+                            && set.name().toLowerCase(Locale.ROOT).startsWith(prefix.toLowerCase(Locale.ROOT))
+                            && set.name().length() > prefix.length()) {
+                        best = entry.getKey();
+                        bestLength = prefix.length();
+                    }
+                }
+                if (best != null && !best.equals(set.groupId())) {
+                    meta.updateSet(tenantId, set.id(), set.name(), set.nickName(), set.description(),
+                            set.sortOrder(), set.setType(), best, now);
+                }
+            }
         }
 
         /** Recomputes the fingerprints of every definition, meta values influence them as well. */

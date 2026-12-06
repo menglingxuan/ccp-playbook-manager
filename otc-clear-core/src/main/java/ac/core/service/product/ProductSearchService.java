@@ -18,9 +18,13 @@ import org.springframework.stereotype.Service;
 /**
  * Global search across the product catalogue: base products, derived products and their fields.
  *
- * <p>Matches column headers, aliases, tags, remarks, and the names and aliases of base products and
- * products. The result is a flat
- * list ordered by kind so the UI can group it without a second round trip.
+ * <p>The query is a list of words separated by blanks, all of which have to match (AND). A word may
+ * carry a scope, {@code field:} for the column header and its aliases, {@code tag:} (or
+ * {@code tags:}) for the field tags, {@code remark:} for the field remark, {@code product:} for the
+ * name of a derived product and {@code name:} for the name of a base or derived product; a word
+ * without a scope matches any attribute the kind of row carries. A quoted word keeps its blanks, and
+ * {@code !} or {@code not:} in front of a word negates it. The result is a flat list ordered by kind
+ * so the UI can group it without a second round trip.
  */
 @Service
 public class ProductSearchService {
@@ -51,7 +55,16 @@ public class ProductSearchService {
 
     /** Attributes a hit was matched on. */
     public enum Match {
-        NAME, NICK_NAME, HEADER, ALIAS, TAG, REMARK
+        NAME, NICK_NAME, HEADER, ALIAS, TAG, REMARK, PRODUCT
+    }
+
+    /** Attribute a word of the query is limited to; {@code ANY} matches every attribute of the row. */
+    private enum Scope {
+        ANY, NAME, FIELD, TAG, REMARK, PRODUCT
+    }
+
+    /** One search word with its optional scope and negation. */
+    private record Term(Scope scope, String text, boolean negate) {
     }
 
     /**
@@ -105,8 +118,8 @@ public class ProductSearchService {
      * @param groupId product group filter, {@code null} or blank searches every group
      */
     public Result search(String tenantId, String groupId, String query) {
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        if (q.isEmpty()) {
+        List<Term> terms = parse(query);
+        if (terms.isEmpty()) {
             return new Result("", null, 0, List.of());
         }
         String groupFilter = groupId == null || groupId.isBlank() ? null : groupId.trim();
@@ -130,14 +143,14 @@ public class ProductSearchService {
                     + productFieldHits.size() >= HIT_LIMIT) {
                 break;
             }
-            collectBaseProduct(base, groupName, q, baseHits);
+            collectBaseProduct(base, groupName, terms, baseHits);
             for (BaseFieldRow field : baseRepository.listFields(tenantId, base.id())) {
-                collectField(field, q, tagLabels, base, groupName, null, Kind.BASE_FIELD, baseFieldHits);
+                collectField(field, terms, tagLabels, base, groupName, null, Kind.BASE_FIELD, baseFieldHits);
             }
             for (ProductRow product : productRepository.listByBaseProduct(tenantId, base.id())) {
-                collectProduct(base, groupName, product, q, productHits);
+                collectProduct(base, groupName, product, terms, productHits);
                 for (ProductFieldRow field : productRepository.listFields(tenantId, product.id())) {
-                    collectProductField(field, q, tagLabels, base, groupName, product, productFieldHits);
+                    collectProductField(field, terms, tagLabels, base, groupName, product, productFieldHits);
                 }
             }
         }
@@ -150,137 +163,302 @@ public class ProductSearchService {
         if (hits.size() > HIT_LIMIT) {
             hits = hits.subList(0, HIT_LIMIT);
         }
-        return new Result(q, groupFilter, hits.size(), hits);
+        return new Result(normalized(query), groupFilter, hits.size(), hits);
     }
 
-    private void collectBaseProduct(BaseProductRow base, String groupName, String q, List<Hit> sink) {
-        Match match = matchNameOrCode(base.name(), base.nickName(), q);
-        if (match == null) {
-            return;
-        }
-        String source = match == Match.NAME ? base.name() : base.nickName();
-        sink.add(new Hit(Kind.BASE_PRODUCT, base.groupId(), groupName, base.id(), base.name(),
-                null, null, null, null, null, List.of(), match, snippet(source, q)));
-    }
-
-    private void collectProduct(BaseProductRow base, String groupName, ProductRow product, String q,
+    private void collectBaseProduct(BaseProductRow base, String groupName, List<Term> terms,
             List<Hit> sink) {
-        Match match = matchNameOrCode(product.name(), product.nickName(), q);
+        Candidate candidate = Candidate.ofName(base.name(), base.nickName());
+        Match match = match(candidate, terms);
         if (match == null) {
             return;
         }
-        String source = match == Match.NAME ? product.name() : product.nickName();
+        sink.add(new Hit(Kind.BASE_PRODUCT, base.groupId(), groupName, base.id(), base.name(),
+                null, null, null, null, null, List.of(), match, snippet(candidate.text(match), terms)));
+    }
+
+    private void collectProduct(BaseProductRow base, String groupName, ProductRow product,
+            List<Term> terms, List<Hit> sink) {
+        Candidate candidate = Candidate.ofProduct(product.name(), product.nickName());
+        Match match = match(candidate, terms);
+        if (match == null) {
+            return;
+        }
         sink.add(new Hit(Kind.PRODUCT, base.groupId(), groupName, base.id(), base.name(),
                 product.id(), product.name(), product.nickName(), null, null, List.of(), match,
-                snippet(source, q)));
+                snippet(candidate.text(match), terms)));
     }
 
-    private void collectField(BaseFieldRow field, String q, Map<String, String> tagLabels,
+    private void collectField(BaseFieldRow field, List<Term> terms, Map<String, String> tagLabels,
             BaseProductRow base, String groupName, ProductRow product, Kind kind, List<Hit> sink) {
-        Match match = matchField(field.header(), field.aliases(), field.tags(), field.remark(), q, tagLabels);
+        Candidate candidate = Candidate.ofField(field.header(), field.aliases(), field.tags(),
+                field.remark(), null, null, tagLabels);
+        Match match = match(candidate, terms);
         if (match == null) {
             return;
         }
         sink.add(new Hit(kind, base.groupId(), groupName, base.id(), base.name(),
                 product == null ? null : product.id(), product == null ? null : product.name(),
                 product == null ? null : product.nickName(), field.id(), field.header(), field.tags(),
-                match,
-                snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
-                        q, tagLabels), q)));
+                match, snippet(candidate.text(match), terms)));
     }
 
-    private void collectProductField(ProductFieldRow field, String q, Map<String, String> tagLabels,
-            BaseProductRow base, String groupName, ProductRow product, List<Hit> sink) {
-        Match match = matchField(field.header(), field.aliases(), field.tags(), field.remark(), q, tagLabels);
+    private void collectProductField(ProductFieldRow field, List<Term> terms,
+            Map<String, String> tagLabels, BaseProductRow base, String groupName, ProductRow product,
+            List<Hit> sink) {
+        Candidate candidate = Candidate.ofField(field.header(), field.aliases(), field.tags(),
+                field.remark(), product.name(), product.nickName(), tagLabels);
+        Match match = match(candidate, terms);
         if (match == null) {
             return;
         }
         sink.add(new Hit(Kind.PRODUCT_FIELD, base.groupId(), groupName, base.id(), base.name(),
                 product.id(), product.name(), product.nickName(), field.id(), field.header(), field.tags(),
-                match,
-                snippet(matchSource(match, field.header(), field.aliases(), field.tags(), field.remark(),
-                        q, tagLabels), q)));
+                match, snippet(candidate.text(match), terms)));
     }
 
-    private static Match matchNameOrCode(String name, String nickName, String q) {
-        if (contains(name, q)) {
-            return Match.NAME;
-        }
-        if (contains(nickName, q)) {
-            return Match.NICK_NAME;
-        }
-        return null;
-    }
-
-    private static Match matchField(String header, List<String> aliases, List<String> tags, String remark,
-            String q, Map<String, String> tagLabels) {
-        if (contains(header, q)) {
-            return Match.HEADER;
-        }
-        for (String alias : aliases) {
-            if (contains(alias, q)) {
-                return Match.ALIAS;
+    /**
+     * Matches one row against every word of the query.
+     *
+     * @return the attribute the first positive word matched, {@code null} when the row is not a hit
+     */
+    private static Match match(Candidate candidate, List<Term> terms) {
+        Match matchedIn = null;
+        for (Term term : terms) {
+            boolean found = switch (term.scope()) {
+                case ANY -> candidate.anyContains(term.text());
+                case NAME -> candidate.nameContains(term.text());
+                case FIELD -> candidate.fieldContains(term.text());
+                case TAG -> candidate.tagContains(term.text());
+                case REMARK -> candidate.remarkContains(term.text());
+                case PRODUCT -> candidate.productContains(term.text());
+            };
+            // a negated word has to be absent, a positive one present
+            if (found == term.negate()) {
+                return null;
+            }
+            if (found && matchedIn == null) {
+                matchedIn = candidate.detail(term);
             }
         }
-        for (String tag : tags) {
-            if (contains(tag, q) || contains(tagLabels.get(tag), q)) {
-                return Match.TAG;
-            }
-        }
-        if (contains(remark, q)) {
-            return Match.REMARK;
-        }
-        return null;
+        // a query built only of negations is reported on the attribute the kind always has
+        return matchedIn == null ? (candidate.isField() ? Match.HEADER : Match.NAME) : matchedIn;
     }
 
-    private static String matchSource(Match match, String header, List<String> aliases, List<String> tags,
-            String remark, String q, Map<String, String> tagLabels) {
-        return switch (match) {
-            case HEADER -> header;
-            case ALIAS -> firstContaining(aliases, q, null);
-            case TAG -> tagText(tags, q, tagLabels);
-            case REMARK -> remark;
-            case NAME, NICK_NAME -> header;
+    /** The searchable attributes of one row. */
+    private record Candidate(String name, String nickName, String productName, String productNickName,
+            String header, List<String> aliases, List<String> tags, String remark,
+            Map<String, String> tagLabels) {
+
+        static Candidate ofName(String name, String nickName) {
+            return new Candidate(name, nickName, null, null, null, List.of(), List.of(), null, Map.of());
+        }
+
+        /** A derived product: its own name answers both the plain words and the {@code product:} scope. */
+        static Candidate ofProduct(String name, String nickName) {
+            return new Candidate(name, nickName, name, nickName, null, List.of(), List.of(), null, Map.of());
+        }
+
+        static Candidate ofField(String header, List<String> aliases, List<String> tags, String remark,
+                String productName, String productNickName, Map<String, String> tagLabels) {
+            return new Candidate(null, null, productName, productNickName, header, aliases, tags, remark,
+                    tagLabels);
+        }
+
+        boolean isField() {
+            return header != null;
+        }
+
+        /** Text the hit is reported on, empty when the row has no such attribute. */
+        String text(Match match) {
+            String value = switch (match) {
+                case NAME -> name;
+                case NICK_NAME -> nickName;
+                case HEADER -> header;
+                case ALIAS -> String.join(", ", aliases);
+                case TAG -> String.join(", ", tags);
+                case REMARK -> remark;
+                case PRODUCT -> productName;
+            };
+            return value == null ? "" : value;
+        }
+
+        /** True when the word appears in any attribute the kind of row offers without a scope. */
+        boolean anyContains(String text) {
+            return isField()
+                    ? fieldContains(text) || tagContains(text) || remarkContains(text)
+                    : nameContains(text);
+        }
+
+        boolean nameContains(String text) {
+            return !isField() && (contains(name, text) || contains(nickName, text));
+        }
+
+        boolean fieldContains(String text) {
+            if (!isField()) {
+                return false;
+            }
+            return headerContains(text) || aliasContains(text);
+        }
+
+        boolean tagContains(String text) {
+            if (!isField()) {
+                return false;
+            }
+            for (String tag : tags) {
+                if (contains(tag, text) || contains(tagLabels.get(tag), text)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        boolean remarkContains(String text) {
+            return isField() && contains(remark, text);
+        }
+
+        boolean productContains(String text) {
+            return contains(productName, text) || contains(productNickName, text);
+        }
+
+        /** Attribute a positive word hit, used for the badge the page shows. */
+        Match detail(Term term) {
+            return switch (term.scope()) {
+                case FIELD -> headerContains(term.text()) ? Match.HEADER : Match.ALIAS;
+                case TAG -> Match.TAG;
+                case REMARK -> Match.REMARK;
+                case PRODUCT -> Match.PRODUCT;
+                case NAME -> contains(name, term.text()) ? Match.NAME : Match.NICK_NAME;
+                case ANY -> anyDetail(term.text());
+            };
+        }
+
+        private Match anyDetail(String text) {
+            if (!isField()) {
+                return contains(name, text) ? Match.NAME : Match.NICK_NAME;
+            }
+            if (headerContains(text)) {
+                return Match.HEADER;
+            }
+            return aliasContains(text) ? Match.ALIAS : tagContains(text) ? Match.TAG : Match.REMARK;
+        }
+
+        private boolean headerContains(String text) {
+            return contains(header, text);
+        }
+
+        private boolean aliasContains(String text) {
+            return aliases.stream().anyMatch(alias -> contains(alias, text));
+        }
+    }
+
+    /** One normalized word of the query. */
+    private static String normalized(String query) {
+        return query == null ? "" : query.trim();
+    }
+
+    /**
+     * Splits a query into words, honouring quotes and the {@code !} / {@code not:} prefixes.
+     *
+     * @param query raw query text
+     * @return the words in typing order, empty when the query holds nothing searchable
+     */
+    private static List<Term> parse(String query) {
+        List<Term> terms = new ArrayList<>();
+        if (query == null) {
+            return terms;
+        }
+        String text = query.trim();
+        int index = 0;
+        while (index < text.length()) {
+            if (Character.isWhitespace(text.charAt(index))) {
+                index++;
+                continue;
+            }
+            boolean negate = false;
+            if (text.charAt(index) == '!') {
+                negate = true;
+                index++;
+            }
+            // "not:" may sit in front of a qualifier as well, so it is read before the scope
+            if (text.regionMatches(true, index, "not:", 0, 4)) {
+                negate = true;
+                index += 4;
+            }
+            int start = index;
+            Scope scope = Scope.ANY;
+            int colon = text.indexOf(':', start);
+            if (colon > start && scopeOf(text.substring(start, colon)) != null) {
+                scope = scopeOf(text.substring(start, colon));
+                index = colon + 1;
+            }
+            while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+                index++;
+            }
+            StringBuilder word = new StringBuilder();
+            if (index < text.length() && text.charAt(index) == '"') {
+                index++;
+                while (index < text.length() && text.charAt(index) != '"') {
+                    word.append(text.charAt(index));
+                    index++;
+                }
+                index++;
+            } else {
+                int wordStart = index;
+                while (index < text.length() && !Character.isWhitespace(text.charAt(index))) {
+                    index++;
+                }
+                word.append(text, wordStart, index);
+            }
+            String value = word.toString().trim();
+            if (!value.isEmpty()) {
+                terms.add(new Term(scope, value.toLowerCase(Locale.ROOT), negate));
+            }
+        }
+        return terms;
+    }
+
+    /** Scope of a qualifier token, {@code null} when the token is not a qualifier. */
+    private static Scope scopeOf(String token) {
+        return switch (token.toLowerCase(Locale.ROOT)) {
+            case "field" -> Scope.FIELD;
+            case "tag", "tags" -> Scope.TAG;
+            case "remark" -> Scope.REMARK;
+            case "product" -> Scope.PRODUCT;
+            case "name" -> Scope.NAME;
+            default -> null;
         };
-    }
-
-    private static String tagText(List<String> tags, String q, Map<String, String> tagLabels) {
-        for (String tag : tags) {
-            if (contains(tag, q) || contains(tagLabels.get(tag), q)) {
-                String label = tagLabels.get(tag);
-                return label == null ? tag : label;
-            }
-        }
-        return String.join(", ", tags);
-    }
-
-    private static String firstContaining(List<String> values, String q, String fallback) {
-        for (String value : values) {
-            if (contains(value, q)) {
-                return value;
-            }
-        }
-        return fallback;
     }
 
     private static boolean contains(String haystack, String needle) {
         return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(needle);
     }
 
-    /** Returns the text around the first match, collapsed to a single line. */
-    static String snippet(String text, String q) {
+    /** Returns the text around the first match of a positive word, collapsed to a single line. */
+    static String snippet(String text, List<Term> terms) {
         if (text == null || text.isBlank()) {
             return "";
         }
-        String flat = text.replaceAll("\\s+", " ");
+        String flat = text.replaceAll("\\s+", " ").trim();
         String lower = flat.toLowerCase(Locale.ROOT);
-        int index = lower.indexOf(q);
+        int index = -1;
+        String needle = "";
+        for (Term term : terms) {
+            if (term.negate()) {
+                continue;
+            }
+            index = lower.indexOf(term.text());
+            if (index >= 0) {
+                needle = term.text();
+                break;
+            }
+        }
         if (index < 0) {
             return flat.length() > SNIPPET_BEFORE + SNIPPET_AFTER
                     ? flat.substring(0, SNIPPET_BEFORE + SNIPPET_AFTER) + "…" : flat;
         }
         int start = Math.max(0, index - SNIPPET_BEFORE);
-        int end = Math.min(flat.length(), index + q.length() + SNIPPET_AFTER);
+        int end = Math.min(flat.length(), index + needle.length() + SNIPPET_AFTER);
         String slice = flat.substring(start, end);
         return (start > 0 ? "…" : "") + slice + (end < flat.length() ? "…" : "");
     }

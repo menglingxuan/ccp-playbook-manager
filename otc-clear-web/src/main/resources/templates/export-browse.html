@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{page.exportBrowse.title})}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar('export-browse')}"></header>
+
+<!-- recent export records; the toggle opens the record panel -->
+<nav class="batch-dock" id="exportDock" th:aria-label="#{page.exportBrowse.dock}"></nav>
+<aside class="batch-panel" id="exportPanel" th:aria-label="#{page.exportBrowse.panel}" hidden></aside>
+<aside class="batch-panel fav-panel" id="exportFavorites"
+       th:aria-label="#{page.exportBrowse.favorites}" hidden></aside>
+
+<main class="page console-page">
+  <div class="console-bar">
+    <div class="console-search">
+      <input type="search" id="recordSearch" autocomplete="off"
+             th:placeholder="#{page.exportBrowse.search}"
+             th:title="#{page.exportBrowse.searchHint}" th:aria-label="#{page.exportBrowse.search}">
+      <button class="tool-btn" id="recordSearchBtn" th:title="#{page.exportBrowse.searchTitle}"
+              th:text="#{page.exportBrowse.searchButton}">搜索</button>
+      <button class="tool-btn ghost" id="consoleHelpBtn" th:title="#{page.exportBrowse.help}">?</button>
+    </div>
+    <div class="console-chips" id="filterChips"></div>
+  </div>
+
+  <div class="console-layout">
+    <aside class="console-side" id="consoleSide" th:aria-label="#{page.exportBrowse.rowList}">
+      <div class="side-head">
+        <span class="side-title" th:text="#{page.exportBrowse.rows}">数据行</span>
+        <span class="side-count" id="rowCount">0</span>
+        <span class="side-nav" id="rowNav"></span>
+      </div>
+      <div class="side-filters">
+        <div class="side-search">
+          <input type="search" id="rowSearch" th:placeholder="#{page.exportBrowse.rowSearchPlaceholder}"
+                 th:title="#{page.exportBrowse.rowSearch}"
+                 th:aria-label="#{page.exportBrowse.rowSearch}">
+          <button class="df-help" id="rowSearchHelp" type="button"
+                  th:text="#{common.searchSyntax}">语法</button>
+        </div>
+        <div class="side-filter-row">
+          <select id="rowSort" style="flex:1 1 auto" th:aria-label="#{page.exportBrowse.rowSort}">
+            <option value="row" th:text="#{page.exportBrowse.sortRow}">原始顺序</option>
+            <option value="key_asc" th:text="#{page.exportBrowse.sortKeyAsc}">主键 ↑</option>
+            <option value="key_desc" th:text="#{page.exportBrowse.sortKeyDesc}">主键 ↓</option>
+          </select>
+          <select id="rowFilter" style="flex:1 1 auto" th:aria-label="#{page.exportBrowse.rowFilter}">
+            <option value="all" th:text="#{page.exportBrowse.filterAll}">全部导出记录</option>
+            <option value="formula" th:text="#{page.exportBrowse.filterFormula}">仅含重算公式</option>
+            <option value="error" th:text="#{page.exportBrowse.filterError}">仅含重算错误公式</option>
+          </select>
+        </div>
+      </div>
+      <div class="side-list" id="rowList"></div>
+      <div class="side-foot" id="rowFoot"></div>
+    </aside>
+
+    <section class="console-main" id="consoleMain">
+      <div class="detail-head" id="detailHead"></div>
+      <div class="detail-filters" id="detailFilters"></div>
+      <div class="detail-body" id="detailBody"></div>
+    </section>
+  </div>
+</main>
+
+<div id="drawerHost"></div>
+<div id="modalHost"></div>
+<div th:replace="~{fragments/layout :: toast}"></div>
+<th:block th:replace="~{fragments/layout :: scripts('export-browse')}"></th:block>
+</body>
+</html>

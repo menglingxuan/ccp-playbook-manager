@@ -69,6 +69,31 @@ public final class CaseQuery {
         /** Every formula of the row, the {@code formula:} scope. */
         Collection<String> formulas();
 
+        /**
+         * Extra texts a bare (unscoped) word is matched against.
+         *
+         * <p>The batch list answers with the case id and the key, which is what its search box always
+         * did; a row of a stored export file carries no identity, so it offers every cell here and a
+         * bare word searches the whole row.
+         *
+         * @return texts of the {@code PLAIN} scope beyond the id and the key
+         */
+        default Collection<String> plainTexts() {
+            return List.of();
+        }
+
+        /**
+         * Whether a bare word is matched against the case id as well.
+         *
+         * <p>The batch list always did; a stored export file may not even carry the id column, and the
+         * export browser searches only the product key with a bare word, so it turns this off.
+         *
+         * @return true to include {@link #testCaseId()} in the {@code PLAIN} scope
+         */
+        default boolean plainMatchesId() {
+            return true;
+        }
+
         /** Internal key of a field named in the query, null when this row's product has no such field. */
         String resolveField(String name);
     }
@@ -85,8 +110,11 @@ public final class CaseQuery {
             List<String> texts = new ArrayList<>();
             switch (scope) {
                 case PLAIN -> {
-                    add(texts, row.testCaseId());
+                    if (row.plainMatchesId()) {
+                        add(texts, row.testCaseId());
+                    }
                     add(texts, row.keyValue());
+                    texts.addAll(row.plainTexts());
                 }
                 case ID -> add(texts, row.testCaseId());
                 case KEY -> add(texts, row.keyValue());

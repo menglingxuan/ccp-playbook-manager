@@ -50,7 +50,8 @@ public class ResourceStatsService {
                     "导入时的源文件副本；超过保留期（app.limits.upload-ttl-minutes）由定时任务清理"},
             new String[] {"batches", "批次基线",
                     "每个批次不可变的 source.xlsx，用于导出时重算公式；批次删除后才会清理"},
-            new String[] {"exports", "导出文件", "导出管理中已存档的 CSV，删除记录时一并删除"},
+            new String[] {"exports", "导出文件",
+                    "导出管理中已存档的 CSV，以及重算公式时一并保留的工作簿；删除记录时一起删除"},
             new String[] {"jobs", "外部任务", "外部派发的中间产物"},
             new String[] {"db", "数据库文件", "H2 数据文件与跟踪日志，随批次数与用例数增长"});
 

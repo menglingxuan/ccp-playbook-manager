@@ -38,19 +38,20 @@ function rowLabel(row, position) {
 
 /** One comparable side: a title, a subtitle and one entry per column. */
 async function loadExportSide(exportId, rowIndex) {
-  const preview = await get(
-    `/api/exports/${encodeURIComponent(exportId)}/preview?limit=${PREVIEW_LIMIT}`);
-  const row = preview.rows[rowIndex];
-  if (!row) {
-    throw new Error(`该导出记录只载入了前 ${preview.shownRows} 行，第 ${rowIndex + 1} 行无法比较`);
+  const page = await get(`/api/exports/${encodeURIComponent(exportId)}/rows`
+    + query({ from: rowIndex, size: 1 }));
+  const entry = page.rows[0];
+  if (!entry) {
+    throw new Error(`该导出记录只有 ${page.total} 行，第 ${rowIndex + 1} 行无法比较`);
   }
   return {
     kind: 'EXPORT',
-    title: preview.fileName,
-    subtitle: `导出行 #${rowIndex + 1} / 共 ${preview.rowCount} 行`,
-    fields: preview.headers.map((header, column) => ({
+    title: page.fileName,
+    subtitle: `导出行 #${entry.rowNo} / 共 ${page.total} 行`,
+    fields: page.headers.map((header, column) => ({
       header: header || `列 ${column + 1}`,
-      value: row[column] === undefined || row[column] === null ? '' : String(row[column]),
+      value: entry.cells[column] === undefined || entry.cells[column] === null
+        ? '' : String(entry.cells[column]),
       scope: 'TRADE',
     })),
   };

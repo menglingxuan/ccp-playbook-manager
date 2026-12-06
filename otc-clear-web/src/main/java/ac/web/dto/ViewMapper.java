@@ -70,6 +70,7 @@ public final class ViewMapper {
         view.put("scopeType", row.scopeType());
         view.put("batchId", row.batchId());
         view.put("rowCount", row.rowCount());
+        view.put("name", row.displayName());
         view.put("fileName", row.fileName());
         view.put("fileSize", row.fileSize());
         view.put("status", row.status());

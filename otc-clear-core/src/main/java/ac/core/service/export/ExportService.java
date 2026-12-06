@@ -63,6 +63,12 @@ public class ExportService {
     private static final int VALIDATION_MAX_ROWS = 2000;
     /** Failed formula cells stored per export record; the count keeps the full total. */
     private static final int FORMULA_ERROR_LIMIT = 200;
+    /** Upper bound of the user tags of one record. */
+    private static final int MAX_TAGS = 10;
+    /** Upper bound of a single tag. */
+    private static final int MAX_TAG_LENGTH = 32;
+    /** Upper bound of the display name of a record, matching the column width. */
+    private static final int NAME_MAX = 256;
 
     private final CaseService caseService;
     private final TestCaseRepository caseRepository;
@@ -106,7 +112,7 @@ public class ExportService {
     /** Precheck that also reports the recalculation warnings it produced. */
     private ExportPrecheck precheck(String tenantId, ExportRequest request, List<ValidationIssue> issues) {
         Selection selection = select(tenantId, request);
-        return precheck(request, selection, resolve(tenantId, request, selection, issues), issues);
+        return precheck(request, selection, resolve(tenantId, request, selection, issues, null), issues);
     }
 
     /**
@@ -114,15 +120,18 @@ public class ExportService {
      *
      * <p>The batch is looked up once instead of once per exported row, and the tenant export options
      * are read once instead of once per helper.
+     *
+     * @param recalcWorkbook file the recalculated workbook is kept in, {@code null} keeps nothing
      */
     private ResolvedCase resolve(String tenantId, ExportRequest request, Selection selection,
-            List<ValidationIssue> issues) {
+            List<ValidationIssue> issues, Path recalcWorkbook) {
         CsvFormatOptions options = options(tenantId, request);
         ImportBatchRow batch = request.batchId() == null ? null
                 : batchRepository.find(tenantId, request.batchId()).orElse(null);
         List<Column> columns = columns(request, selection, options, batch);
         Overlay overlay = overlay(tenantId, request, selection);
-        Recalculated recalculated = recalculate(tenantId, request, selection, overlay, issues);
+        Recalculated recalculated = recalculate(tenantId, request, selection, overlay, issues,
+                recalcWorkbook);
         return new ResolvedCase(options, columns, overlay, recalculated, batch);
     }
 
@@ -190,14 +199,23 @@ public class ExportService {
         ExportRequest storedRequest = new ExportRequest(request.batchId(), request.caseIds(),
                 request.options(), Boolean.FALSE, request.overrides());
         ExportPrecheck precheck = precheck(storedRequest, selection,
-                resolve(tenantId, storedRequest, selection, precheckIssues), precheckIssues);
+                resolve(tenantId, storedRequest, selection, precheckIssues, null), precheckIssues);
         if (!precheck.valid()) {
             throw new ApiException(ac.core.common.ErrorCode.INVALID_REQUEST,
                     "Export precheck failed", Map.of("issues", precheck.issues()));
         }
 
+        LocalDate today = LocalDate.now(TimeProvider.DISPLAY_ZONE);
+        String fileName = "%s_%s_%s.csv".formatted(fileSlug(selection.schema().name()),
+                Ids.shortId(request.batchId() != null ? request.batchId() : Ids.newId()),
+                LocalDateTime.now(TimeProvider.DISPLAY_ZONE).format(FILE_STAMP));
+        Path directory = dataLayout.exportsDir(tenantId, today);
+        // the recalculated workbook is kept next to the CSV, so one folder holds everything of the record
+        Path workbook = directory.resolve(fileName.substring(0, fileName.length() - ".csv".length())
+                + ".recalc.xlsx");
+
         List<ValidationIssue> issues = new ArrayList<>();
-        ResolvedCase resolved = resolve(tenantId, request, selection, issues);
+        ResolvedCase resolved = resolve(tenantId, request, selection, issues, workbook);
         // a formula that cannot be recomputed blocks the run unless the caller asked to accept the
         // error text in the CSV; the precheck above only sees the stored values, so the
         // recalculation errors are checked here, before anything is written
@@ -205,6 +223,8 @@ public class ExportService {
                 .filter(issue -> issue.level() == ac.domain.casefile.IssueLevel.ERROR)
                 .toList();
         if (!recalculationErrors.isEmpty()) {
+            // the workbook describes a run that is refused, so it must not survive as a record
+            deleteQuietly(workbook);
             throw new ApiException(ac.core.common.ErrorCode.INVALID_REQUEST,
                     "Formulas could not be recalculated",
                     Map.of("issues", recalculationErrors,
@@ -217,17 +237,14 @@ public class ExportService {
         List<ExportResult.ExportOverrideView> overrides = overrideViews(resolved.overlay());
         CsvFormatOptions options = resolved.options();
 
-        LocalDate today = LocalDate.now(TimeProvider.DISPLAY_ZONE);
-        String fileName = "%s_%s_%s.csv".formatted(fileSlug(selection.schema().name()),
-                Ids.shortId(request.batchId() != null ? request.batchId() : Ids.newId()),
-                LocalDateTime.now(TimeProvider.DISPLAY_ZONE).format(FILE_STAMP));
-        Path directory = dataLayout.exportsDir(tenantId, today);
         Path temp = directory.resolve(fileName + ".tmp");
         Path target = dataLayout.resolveInside(directory, fileName);
         try (BufferedWriter writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
             CsvWriter.write(writer, options, headers, rows);
         } catch (IOException e) {
             deleteQuietly(temp);
+            // nothing was recorded, so the workbook of the run must not stay behind either
+            deleteQuietly(workbook);
             log.warn("Cannot write export file {}", target, e);
             throw new ApiException(ac.core.common.ErrorCode.INTERNAL_ERROR,
                     "The export file could not be written, check the free space of the data directory");
@@ -236,6 +253,7 @@ public class ExportService {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             deleteQuietly(temp);
+            deleteQuietly(workbook);
             log.warn("Cannot finalize export file {}", target, e);
             throw new ApiException(ac.core.common.ErrorCode.INTERNAL_ERROR,
                     "The export file could not be finalized, check the free space of the data directory");
@@ -259,6 +277,8 @@ public class ExportService {
         }
         storedOptions.put("bom", options.bom());
         storedOptions.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
+        // stored so the row browser knows whether the first record of the file is a header
+        storedOptions.put("includeHeader", options.includeHeader());
         if (!overrides.isEmpty()) {
             storedOptions.put("overrides", overrides);
         }
@@ -268,11 +288,43 @@ public class ExportService {
             storedOptions.put("formulaErrorCount", formulaErrors.size());
             storedOptions.put("formulaErrors", formulaErrorViews(formulaErrors, exportRows(selection)));
         }
+        // the workbook of the recalculation is kept with the record: it holds the formulas and the
+        // values they were computed from, which is what a failed formula has to be traced in
+        if (Files.isRegularFile(workbook)) {
+            Map<String, Object> kept = new LinkedHashMap<>();
+            kept.put("fileName", workbook.getFileName().toString());
+            kept.put("storagePath", dataLayout.tenantRoot(tenantId).relativize(workbook).toString()
+                    .replace('\\', '/'));
+            try {
+                kept.put("size", Files.size(workbook));
+            } catch (IOException e) {
+                kept.put("size", 0L);
+            }
+            storedOptions.put("recalcWorkbook", kept);
+        }
+        // the CSV keeps only the values, so the formulas of the run are stored next to it: the record
+        // browser shows which formula produced the value of every exported cell
+        if (resolved.recalculated().ran()) {
+            Path formulas = writeFormulas(directory, fileName, selection, resolved, headers);
+            if (formulas != null) {
+                Map<String, Object> kept = new LinkedHashMap<>();
+                kept.put("fileName", formulas.getFileName().toString());
+                kept.put("storagePath", dataLayout.tenantRoot(tenantId).relativize(formulas).toString()
+                        .replace('\\', '/'));
+                try {
+                    kept.put("size", Files.size(formulas));
+                } catch (IOException e) {
+                    kept.put("size", 0L);
+                }
+                storedOptions.put("recalcFormulas", kept);
+            }
+        }
         ExportJobRow job = new ExportJobRow(exportId, tenantId, selection.schema().id(),
                 selection.schema().name(),
-                request.batchId() != null ? "BATCH" : "SELECTION", scopeBatchId, rows.size(), fileName,
-                relativePath, size, json.toJson(storedOptions),
-                "COMPLETED", null, null, "system", time.nowUtc());
+                request.batchId() != null ? "BATCH" : "SELECTION", scopeBatchId, rows.size(),
+                // the name defaults to the file name; the console lets the user rename it later
+                fileName, fileName, relativePath, size, json.toJson(storedOptions),
+                "COMPLETED", null, null, false, null, "system", time.nowUtc());
         exportRepository.insert(job);
 
         return new ExportResult(exportId, fileName, rows.size(), size, TimeProvider.display(job.createdAt()),
@@ -345,10 +397,106 @@ public class ExportService {
         }
     }
 
-    /** Removes one history entry together with its stored file. */
+    /**
+     * One file kept next to the CSV of an export record.
+     *
+     * @param fileName    name the file was stored with
+     * @param storagePath path relative to the tenant directory
+     * @param size        size in bytes, zero when it could not be read
+     */
+    public record KeptFile(String fileName, String storagePath, long size) {
+    }
+
+    /**
+     * Workbook kept by the recalculation of one export, {@code null} when the export did not
+     * recalculate or the file is no longer there.
+     */
+    public KeptFile recalcWorkbook(ExportJobRow job) {
+        return keptFile(job, "recalcWorkbook");
+    }
+
+    /**
+     * Formulas the recalculation of one export worked on, {@code null} when the run kept none.
+     *
+     * <p>The formulas cannot be read back from the CSV, so they travel in a small side file next to
+     * it: the console shows the formula of every exported cell with the value it produced.
+     */
+    public KeptFile recalcFormulas(ExportJobRow job) {
+        return keptFile(job, "recalcFormulas");
+    }
+
+    /** Resolves the side file holding the formulas of one export, {@code null} when it is gone. */
+    public Path recalcFormulasFile(String tenantId, ExportJobRow job) {
+        KeptFile kept = recalcFormulas(job);
+        if (kept == null) {
+            return null;
+        }
+        try {
+            Path path = dataLayout.resolveInside(dataLayout.tenantRoot(tenantId), kept.storagePath());
+            return Files.isRegularFile(path) ? path : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private KeptFile keptFile(ExportJobRow job, String key) {
+        Map<String, Object> options = json.toMapOrEmpty(job.optionsJson());
+        Object raw = options.get(key);
+        if (!(raw instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Object fileName = map.get("fileName");
+        Object storagePath = map.get("storagePath");
+        if (fileName == null || storagePath == null) {
+            return null;
+        }
+        long size = map.get("size") instanceof Number number ? number.longValue() : 0L;
+        return new KeptFile(String.valueOf(fileName), String.valueOf(storagePath), size);
+    }
+
+    /** True when the recalculated workbook of one export is still on disk. */
+    public boolean recalcWorkbookExists(String tenantId, ExportJobRow job) {
+        KeptFile kept = recalcWorkbook(job);
+        if (kept == null) {
+            return false;
+        }
+        try {
+            return Files.isRegularFile(dataLayout.resolveInside(dataLayout.tenantRoot(tenantId),
+                    kept.storagePath()));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Resolves the download path of the recalculated workbook and verifies it stays inside. */
+    public Path requireRecalcWorkbook(String tenantId, String exportId) {
+        ExportJobRow job = requireJob(tenantId, exportId);
+        KeptFile kept = recalcWorkbook(job);
+        if (kept == null) {
+            throw ApiException.notFound("This export kept no recalculated workbook");
+        }
+        Path path = dataLayout.resolveInside(dataLayout.tenantRoot(tenantId), kept.storagePath());
+        if (!Files.isRegularFile(path)) {
+            throw ApiException.notFound("The recalculated workbook is no longer available");
+        }
+        return path;
+    }
+
+    /** Removes one history entry together with its stored files. */
     @Transactional
     public void delete(String tenantId, String exportId) {
         ExportJobRow job = requireJob(tenantId, exportId);
+        for (KeptFile kept : new KeptFile[] {recalcWorkbook(job), recalcFormulas(job)}) {
+            if (kept == null) {
+                continue;
+            }
+            try {
+                Files.deleteIfExists(dataLayout.resolveInside(dataLayout.tenantRoot(tenantId),
+                        kept.storagePath()));
+            } catch (IOException | RuntimeException e) {
+                log.warn("Cannot delete the kept file {} of {}: {}", kept.fileName(), exportId, e.toString());
+            }
+        }
         try {
             Path path = dataLayout.resolveInside(dataLayout.tenantRoot(tenantId), job.storagePath());
             Files.deleteIfExists(path);
@@ -365,6 +513,119 @@ public class ExportService {
         String note = ac.core.common.Notes.normalize(rawNote);
         exportRepository.updateNote(tenantId, exportId, note);
         return note;
+    }
+
+    /**
+     * Renames one export record.
+     *
+     * <p>The name labels the record in the console; a blank name falls back to the stored file name,
+     * which is what an export writes when nobody renames it.
+     *
+     * @param tenantId bound tenant
+     * @param exportId record to rename
+     * @param rawName  requested name, may be blank to restore the default
+     * @return the stored name
+     */
+    @Transactional
+    public String updateName(String tenantId, String exportId, String rawName) {
+        ExportJobRow job = requireJob(tenantId, exportId);
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            name = job.fileName();
+        } else if (name.length() > NAME_MAX) {
+            throw ApiException.invalid("The record name is longer than " + NAME_MAX + " characters");
+        }
+        exportRepository.updateName(tenantId, exportId, name);
+        return name;
+    }
+
+    /**
+     * Stars or unstars one record.
+     *
+     * @param tenantId bound tenant
+     * @param exportId record to star
+     * @param favorite {@code true} to keep it in the favorites
+     * @return the stored flag
+     */
+    @Transactional
+    public boolean updateFavorite(String tenantId, String exportId, boolean favorite) {
+        requireJob(tenantId, exportId);
+        exportRepository.updateFavorite(tenantId, exportId, favorite);
+        return favorite;
+    }
+
+    /**
+     * Replaces the tags of one record.
+     *
+     * <p>Tags are free text the browser groups and filters by, so they are trimmed, de-duplicated
+     * case insensitively and bounded like the tags of a batch.
+     *
+     * @param tenantId bound tenant
+     * @param exportId record to tag
+     * @param rawTags  replacement list, empty to clear every tag
+     * @return stored tags in their written order
+     */
+    @Transactional
+    public List<String> updateTags(String tenantId, String exportId, List<String> rawTags) {
+        requireJob(tenantId, exportId);
+        List<String> tags = normalizeTags(rawTags);
+        exportRepository.updateTags(tenantId, exportId, encodeTags(tags));
+        return tags;
+    }
+
+    /** Tag counters of the records the filter selects, the biggest count first. */
+    public List<Map<String, Object>> tagFacets(String tenantId, ExportFilter filter) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (String column : exportRepository.tagColumns(tenantId, filter)) {
+            if (column == null || column.isBlank()) {
+                continue;
+            }
+            for (String tag : column.split(",")) {
+                String trimmed = tag.trim();
+                if (!trimmed.isEmpty()) {
+                    counts.merge(trimmed, 1L, Long::sum);
+                }
+            }
+        }
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
+                .map(entry -> Map.<String, Object>of("value", entry.getKey(), "count", entry.getValue()))
+                .toList();
+    }
+
+    private static List<String> normalizeTags(List<String> rawTags) {
+        List<String> tags = new ArrayList<>();
+        if (rawTags == null) {
+            return tags;
+        }
+        for (String raw : rawTags) {
+            if (raw == null) {
+                continue;
+            }
+            String tag = raw.trim();
+            if (tag.isEmpty()) {
+                continue;
+            }
+            if (tag.indexOf(',') >= 0) {
+                throw ApiException.invalid("A tag must not contain a comma: " + tag);
+            }
+            if (tag.length() > MAX_TAG_LENGTH) {
+                throw ApiException.invalid("A tag must be at most " + MAX_TAG_LENGTH + " characters");
+            }
+            if (tags.stream().anyMatch(existing -> existing.equalsIgnoreCase(tag))) {
+                continue;
+            }
+            tags.add(tag);
+        }
+        if (tags.size() > MAX_TAGS) {
+            throw ApiException.invalid("An export record may carry at most " + MAX_TAGS + " tags");
+        }
+        return tags;
+    }
+
+    private static String encodeTags(List<String> tags) {
+        return tags.isEmpty() ? null : "," + String.join(",", tags) + ",";
     }
 
     public ExportJobRow requireJob(String tenantId, String exportId) {
@@ -467,7 +728,7 @@ public class ExportService {
      */
     public CsvContent content(String tenantId, ExportRequest request, List<ValidationIssue> issues) {
         Selection selection = select(tenantId, request);
-        return content(selection, resolve(tenantId, request, selection, issues));
+        return content(selection, resolve(tenantId, request, selection, issues, null));
     }
 
     /** Rendered CSV content of an already resolved request. */
@@ -746,10 +1007,11 @@ public class ExportService {
      *
      * <p>The baseline workbook of the batch is used as the base layer, so rows and helper columns
      * that were not imported still resolve, while the current case values are written back on top of
-     * their cells. Results replace the stored values only for the cells that actually computed.
+     * their cells. Results replace the stored values only for the cells that actually computed. When
+     * a target is given, the recalculated workbook is kept there so the record can offer it later.
      */
     private Recalculated recalculate(String tenantId, ExportRequest request, Selection selection,
-            Overlay overlay, List<ValidationIssue> issues) {
+            Overlay overlay, List<ValidationIssue> issues, Path keepWorkbook) {
         if (!request.recalculateEnabled() || selection.records().isEmpty()) {
             return Recalculated.NONE;
         }
@@ -781,7 +1043,7 @@ public class ExportService {
 
         List<WorkbookRecalculator.CaseTarget> targets = caseTargets(selection, batch, overlay);
         WorkbookRecalculator.Result result = WorkbookRecalculator.recalculate(baseline,
-                batch.sheetName(), targets);
+                batch.sheetName(), targets, keepWorkbook);
         // a formula that cannot be recomputed must not silently fall back to the value cached by the
         // source file: the export is refused instead, unless the caller accepted the error text, in
         // which case the cell carries that text and the messages only warn
@@ -809,7 +1071,7 @@ public class ExportService {
         if (result.evaluated() > 0) {
             log.info("Recalculated {} formula cell(s) for batch {}", result.evaluated(), batchId);
         }
-        return new Recalculated(result.values(), result.failures());
+        return new Recalculated(result.values(), result.failures(), true);
     }
 
     /** Puts the error text of every failed formula cell into the value map that feeds the CSV. */
@@ -884,9 +1146,71 @@ public class ExportService {
 
     /** Recalculated values keyed by case id, then by field key, plus the cells that failed. */
     private record Recalculated(Map<String, Map<String, String>> values,
-            List<WorkbookRecalculator.FailedCell> failures) {
+            List<WorkbookRecalculator.FailedCell> failures, boolean ran) {
 
-        static final Recalculated NONE = new Recalculated(Map.of(), List.of());
+        static final Recalculated NONE = new Recalculated(Map.of(), List.of(), false);
+    }
+
+    /**
+     * Writes the formulas of the exported rows next to the CSV.
+     *
+     * <p>One line per formula cell: the exported row, the header of its column and the formula. The
+     * file is small compared with the CSV and is the only place the formulas survive an export, since
+     * the CSV keeps the computed values only.
+     *
+     * @param directory folder of the CSV
+     * @param fileName  file name of the CSV, the side file takes the same base name
+     * @param headers   headers the CSV was written with; a field outside them has no column to show
+     * @return the written file, {@code null} when no row carried a formula
+     */
+    private Path writeFormulas(Path directory, String fileName, Selection selection, ResolvedCase resolved,
+            List<String> headers) {
+        Map<String, String> columns = new LinkedHashMap<>();
+        for (String header : headers) {
+            if (header != null && !header.isBlank()) {
+                columns.putIfAbsent(header.trim().toLowerCase(java.util.Locale.ROOT), header.trim());
+            }
+        }
+        List<String> lines = new ArrayList<>();
+        List<TestCaseRecord> records = selection.records();
+        for (int index = 0; index < records.size(); index++) {
+            Map<String, String> formulas = values(selection.schema(), records.get(index),
+                    resolved.overlay()).formulas();
+            if (formulas == null || formulas.isEmpty()) {
+                continue;
+            }
+            for (Map.Entry<String, String> entry : formulas.entrySet()) {
+                FieldDef field = selection.schema().byKey().get(entry.getKey());
+                String formula = entry.getValue() == null ? null : entry.getValue().trim();
+                if (field == null || formula == null || formula.isEmpty()) {
+                    continue;
+                }
+                String column = columns.get(field.header().trim().toLowerCase(java.util.Locale.ROOT));
+                if (column == null) {
+                    continue;
+                }
+                lines.add((index + 1) + "\t" + sanitize(column) + "\t"
+                        + sanitize(formula.startsWith("=") ? formula : "=" + formula));
+            }
+        }
+        if (lines.isEmpty()) {
+            return null;
+        }
+        Path target = directory.resolve(fileName.substring(0, fileName.length() - ".csv".length())
+                + ".formulas.tsv");
+        try {
+            Files.write(target, lines, StandardCharsets.UTF_8);
+            return target;
+        } catch (IOException e) {
+            log.warn("Cannot write the formulas of export {}: {}", fileName, e.toString());
+            deleteQuietly(target);
+            return null;
+        }
+    }
+
+    /** Keeps one field of a formula line free of the separator and of line breaks. */
+    private static String sanitize(String text) {
+        return text.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
     }
 
     /** Product name reduced to characters that are safe in a file name. */

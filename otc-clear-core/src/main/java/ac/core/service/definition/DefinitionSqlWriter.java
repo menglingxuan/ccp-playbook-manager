@@ -4,7 +4,10 @@ import ac.core.common.Ids;
 import ac.core.service.meta.RequiredMeta;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Writes a definition export as replayable SQL.
@@ -50,6 +53,10 @@ public final class DefinitionSqlWriter {
                 }
                 sql.append('\n');
             }
+        }
+
+        if (scope == DefinitionScope.META) {
+            writeSetGroups(sql, bundle);
         }
 
         sql.append("COMMIT;\n");
@@ -136,6 +143,52 @@ public final class DefinitionSqlWriter {
                     + text(row.get("rule_type")) + ", " + text(row.get("severity", "WARN"))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);";
         };
+    }
+
+    /**
+     * Restores the grouping of the sets from the prefixes the group dictionary carries.
+     *
+     * <p>The group of a set is not a column of the export: a stored name already carries the prefix of
+     * its group, so the assignment is recomputed here instead of widening the file format.
+     */
+    private static void writeSetGroups(StringBuilder sql, DefinitionBundle bundle) {
+        Map<String, String> prefixes = new LinkedHashMap<>();
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.META_ITEM)) {
+            if (RequiredMeta.META_SET_GROUP_SET_ID.equals(row.get("set_id"))) {
+                prefixes.put(row.get("id"), row.get("content"));
+            }
+        }
+        if (prefixes.isEmpty()) {
+            return;
+        }
+        List<String> updates = new ArrayList<>();
+        for (DefinitionBundle.Row row : bundle.rows(DefinitionTable.META_SET)) {
+            String name = row.get("name");
+            if (name == null || row.getBoolean("built_in", false)) {
+                continue;
+            }
+            String group = null;
+            int bestLength = 0;
+            for (Map.Entry<String, String> entry : prefixes.entrySet()) {
+                String prefix = entry.getValue();
+                if (prefix != null && prefix.length() > bestLength
+                        && name.regionMatches(true, 0, prefix, 0, prefix.length())
+                        && name.length() > prefix.length()) {
+                    group = entry.getKey();
+                    bestLength = prefix.length();
+                }
+            }
+            if (group != null) {
+                updates.add("UPDATE meta_set SET group_id = " + text(group) + " WHERE tenant_id = "
+                        + text(bundle.tenantId()) + " AND id = " + text(row.get("id")) + ";\n");
+            }
+        }
+        if (!updates.isEmpty()) {
+            sql.append("-- set groups: restored from the prefixes of \"")
+                    .append(RequiredMeta.META_SET_GROUP_SET_ID).append("\"\n");
+            updates.forEach(sql::append);
+            sql.append('\n');
+        }
     }
 
     private static String id() {

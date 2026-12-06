@@ -20,9 +20,29 @@ public class MetaRepository {
         this.jdbc = jdbc;
     }
 
-    /** Meta set row; {@code setType} is {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION}. */
+    /**
+     * Meta set row; {@code setType} is {@code VALUE}, {@code FORMULA}, {@code TAG} or {@code VALIDATION},
+     * {@code groupId} is the {@code _META_SET_GROUP} value the set belongs to, {@code null} outside any
+     * group and always {@code null} for the system and built-in sets.
+     */
     public record MetaSetRow(String id, String name, String nickName, String description, boolean builtIn,
-            int sortOrder, String setType) {
+            int sortOrder, String setType, String groupId) {
+
+        /** A row that belongs to no group, which is the state of every set without a grouping. */
+        public MetaSetRow(String id, String name, String nickName, String description, boolean builtIn,
+                int sortOrder, String setType) {
+            this(id, name, nickName, description, builtIn, sortOrder, setType, null);
+        }
+
+        /** Same row inside another group. */
+        public MetaSetRow withGroup(String newGroupId) {
+            return new MetaSetRow(id, name, nickName, description, builtIn, sortOrder, setType, newGroupId);
+        }
+
+        /** Same row under another stored name. */
+        public MetaSetRow withName(String newName) {
+            return new MetaSetRow(id, newName, nickName, description, builtIn, sortOrder, setType, groupId);
+        }
     }
 
     /**
@@ -40,26 +60,36 @@ public class MetaRepository {
     public void insertSet(String tenantId, MetaSetRow row, LocalDateTime now) {
         jdbc.sql("""
                         INSERT INTO meta_set (id, tenant_id, name, nick_name, description, built_in,
-                            sort_order, set_type, created_at, updated_at)
+                            sort_order, set_type, group_id, created_at, updated_at)
                         VALUES (:id, :tenantId, :name, :nickName, :description, :builtIn, :sortOrder,
-                            :setType, :now, :now)
+                            :setType, :groupId, :now, :now)
                         """)
                 .param("id", row.id()).param("tenantId", tenantId).param("name", row.name())
                 .param("nickName", row.nickName())
                 .param("description", row.description()).param("builtIn", row.builtIn())
                 .param("sortOrder", row.sortOrder()).param("setType", row.setType())
+                .param("groupId", row.groupId())
                 .param("now", now).update();
     }
 
     public void updateSet(String tenantId, String setId, String name, String nickName, String description,
-            int sortOrder, String setType, LocalDateTime now) {
+            int sortOrder, String setType, String groupId, LocalDateTime now) {
         jdbc.sql("""
                         UPDATE meta_set SET name = :name, nick_name = :nickName, description = :description,
-                            sort_order = :sortOrder, set_type = :setType, updated_at = :now
+                            sort_order = :sortOrder, set_type = :setType, group_id = :groupId,
+                            updated_at = :now
                         WHERE tenant_id = :tenantId AND id = :setId
                         """)
                 .param("name", name).param("nickName", nickName).param("description", description)
-                .param("sortOrder", sortOrder).param("setType", setType).param("now", now)
+                .param("sortOrder", sortOrder).param("setType", setType).param("groupId", groupId)
+                .param("now", now)
+                .param("tenantId", tenantId).param("setId", setId).update();
+    }
+
+    /** Writes only the stored name, used when a group prefix changes for every set of the group. */
+    public void updateSetName(String tenantId, String setId, String name, LocalDateTime now) {
+        jdbc.sql("UPDATE meta_set SET name = :name, updated_at = :now WHERE tenant_id = :tenantId AND id = :setId")
+                .param("name", name).param("now", now)
                 .param("tenantId", tenantId).param("setId", setId).update();
     }
 
@@ -76,7 +106,8 @@ public class MetaRepository {
      */
     public List<MetaSetRow> sets(String tenantId) {
         return jdbc.sql("""
-                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type, group_id
+                        FROM meta_set
                         WHERE tenant_id = :tenantId
                         ORDER BY CASE WHEN set_type = 'SYSTEM' THEN 0 WHEN built_in = TRUE THEN 1 ELSE 2 END,
                             sort_order, name
@@ -87,7 +118,8 @@ public class MetaRepository {
 
     public Optional<MetaSetRow> set(String tenantId, String setId) {
         return jdbc.sql("""
-                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type, group_id
+                        FROM meta_set
                         WHERE tenant_id = :tenantId AND id = :setId
                         """)
                 .param("tenantId", tenantId).param("setId", setId)
@@ -96,11 +128,30 @@ public class MetaRepository {
 
     public Optional<MetaSetRow> setByName(String tenantId, String name) {
         return jdbc.sql("""
-                        SELECT id, name, nick_name, description, built_in, sort_order, set_type FROM meta_set
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type, group_id
+                        FROM meta_set
                         WHERE tenant_id = :tenantId AND LOWER(name) = LOWER(:name)
                         """)
                 .param("tenantId", tenantId).param("name", name)
                 .query(this::mapSet).optional();
+    }
+
+    /** Sets that belong to one group of the dictionary. */
+    public List<MetaSetRow> setsInGroup(String tenantId, String groupId) {
+        return jdbc.sql("""
+                        SELECT id, name, nick_name, description, built_in, sort_order, set_type, group_id
+                        FROM meta_set
+                        WHERE tenant_id = :tenantId AND group_id = :groupId
+                        ORDER BY sort_order, name
+                        """)
+                .param("tenantId", tenantId).param("groupId", groupId)
+                .query(this::mapSet).list();
+    }
+
+    /** Number of sets that belong to one group, used before a group may go away. */
+    public long countSetsInGroup(String tenantId, String groupId) {
+        return jdbc.sql("SELECT COUNT(*) FROM meta_set WHERE tenant_id = :tenantId AND group_id = :groupId")
+                .param("tenantId", tenantId).param("groupId", groupId).query(Long.class).single();
     }
 
     /** True when another set of the tenant already carries the nickname. */
@@ -258,7 +309,7 @@ public class MetaRepository {
     private MetaSetRow mapSet(ResultSet rs, int rowNum) throws SQLException {
         return new MetaSetRow(rs.getString("id"), rs.getString("name"), rs.getString("nick_name"),
                 rs.getString("description"), rs.getBoolean("built_in"), rs.getInt("sort_order"),
-                rs.getString("set_type"));
+                rs.getString("set_type"), rs.getString("group_id"));
     }
 
     private MetaItemRow mapItem(ResultSet rs, int rowNum) throws SQLException {

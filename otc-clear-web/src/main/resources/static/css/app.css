@@ -1670,6 +1670,8 @@ html.batch-side-right .batch-panel .bp-resize { right: auto; left: -3px; }
 .bp-item {
   border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
   background: var(--surface); display: flex; flex-direction: column; gap: 4px;
+  /* the whole card is the hit area of the detail card, its own buttons keep their meaning */
+  cursor: pointer;
 }
 .bp-item.active { border-color: var(--accent); background: var(--accent-bg); }
 .bp-item-head { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
@@ -1833,8 +1835,9 @@ html.batch-side-right .batch-panel .bp-resize { right: auto; left: -3px; }
 .cs-item:hover { background: var(--hover); }
 .cs-item.active { background: var(--accent-bg); border-color: var(--accent); }
 /* a hairline between the cards: the 1px border is already reserved, recolouring it keeps the
-   layout still while a long list reads as separate rows */
-.cs-item + .cs-item { border-top-color: var(--border); }
+layout still while a long list reads as separate rows. The selected card keeps its accent border,
+so the rule skips it: otherwise the top edge alone would turn grey */
+.cs-item + .cs-item:not(.active) { border-top-color: var(--border); }
 /* always two lines: the case id and key on the left, the formula mark and the row number on the right */
 .cs-id { grid-area: 1 / 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-formula { grid-area: 1 / 2; color: var(--accent); font-size: 11px; justify-self: end; }
@@ -1911,6 +1914,13 @@ html.batch-side-right .batch-panel .bp-resize { right: auto; left: -3px; }
 .col-value { width: 40%; }
 .col-formula { width: 18%; }
 .col-type { width: 8%; white-space: nowrap; color: var(--muted); }
+/* the console field table resizes column by column, so its widths come from the header row */
+#detailBody .detail-table { table-layout: fixed; }
+#detailBody .detail-table th:nth-child(1) { width: 30%; }
+#detailBody .detail-table th:nth-child(3) { width: 18%; }
+#detailBody .detail-table th:nth-child(4) { width: 9%; }
+#detailBody .detail-table td:nth-child(1) { overflow: hidden; text-overflow: ellipsis; }
+#detailBody .detail-table td:nth-child(3) { overflow: hidden; }
 .ft-header { font-weight: 600; }
 .ft-badge {
   margin-left: 6px; font-size: 10px; border-radius: 999px; padding: 0 6px;
@@ -2447,3 +2457,32 @@ tr.row-open > td { background: var(--accent-bg); }
 .arch-pick-main .muted { font-size: 12px; }
 .arch-pick-id { flex: 0 1 auto; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
 .arch-pick.hidden { display: none; }
+/* ---------- export browser console ---------- */
+#fieldTable { table-layout: fixed; width: 100%; }
+#fieldTable th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fieldTable td { font-size: 12px; }
+#fieldTable td.mono { font-family: var(--mono); }
+/* the widths live on the header row: fixed layout is what makes the drag handles work */
+#fieldTable thead th:nth-child(1) { width: 190px; }
+#fieldTable thead th:nth-child(3) { width: 240px; }
+#fieldTable thead th:nth-child(4) { width: 130px; }
+/* the column name, the formula and the type stay on one line; the value column wraps instead of
+   forcing the table wider, so a long remark is readable in place */
+#fieldTable td:nth-child(1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fieldTable td:nth-child(2) { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+#fieldTable td:nth-child(3) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fieldTable td:nth-child(4) .muted { color: var(--muted); }
+#fieldTable td .exp-err-badge { margin-left: 4px; }
+/* the key and the failed formula of a column are marked next to its name, the same badge the batch
+   console uses for its key field */
+#fieldTable td .ft-badge { display: inline-block; vertical-align: middle; font-weight: 600; }
+#fieldTable td .ft-badge.is-err { background: var(--fail-bg); color: var(--fail); cursor: help; }
+/* an empty value stays empty: only the shape filter's ∅ marker (`.popable:empty`) marks it */
+.dh-chips { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+
+/* ---------- export console refinements ---------- */
+/* the row arrows sit close to their index instead of being spread across the header */
+.dh-nav.nav-tight { gap: 2px; }
+.dh-nav.nav-tight .dh-index { min-width: 26px; }
+.dh-nav.nav-tight .tool-btn { padding: 3px 7px; }

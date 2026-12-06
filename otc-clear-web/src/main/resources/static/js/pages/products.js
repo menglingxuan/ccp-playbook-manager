@@ -2052,6 +2052,29 @@ async function reorderProductFields(productId, fieldIds) {
 
 const SEARCH_GROUPS = ['BASE_PRODUCT', 'PRODUCT', 'BASE_FIELD', 'PRODUCT_FIELD'];
 
+/** Qualifiers the catalogue search understands, in the order the help lists them. */
+const SEARCH_QUALIFIERS = ['field', 'tags', 'remark', 'product', 'name'];
+
+/** Help document of the search dialog: the qualifiers and the shared syntax. */
+function searchHelpDoc() {
+  const bullets = (prefix, count) => Array.from({ length: count }, (_, index) => t(`${prefix}.b${index + 1}`));
+  return {
+    title: t('products.search.help.title'),
+    body: ui.helpDoc({
+      intro: t('products.search.help.intro'),
+      sections: [
+        {
+          title: t('products.search.help.scope.title'),
+          bullets: SEARCH_QUALIFIERS.map((qualifier) => t(`products.search.scope.${qualifier}`)),
+        },
+        { title: t('products.search.help.syntax.title'), bullets: bullets('products.search.help.syntax', 4) },
+      ],
+      notesTitle: t('common.notes'),
+      notes: bullets('products.search.help.notes', 3),
+    }),
+  };
+}
+
 function searchRow(hit, query) {
   const group = `<span class="chip muted">${ui.escapeHtml(hit.groupName || '')}</span>`;
   const base = `<span class="mono">${ui.escapeHtml(hit.baseProductName || '')}</span>`;
@@ -2085,22 +2108,17 @@ function searchRow(hit, query) {
 let searchTimer = null;
 let searchSequence = 0;
 
-function groupLabelOfCurrent() {
-  const group = currentGroup();
-  return group ? groupLabel(group) : '—';
-}
-
-/** Opens the global catalogue search dialog for the current product group. */
+/** Opens the global catalogue search dialog, which now spans every product group. */
 function openGlobalSearch() {
   const modal = ui.openModal(t('search.title'), `
     <input class="gs-input" id="gsInput" type="search" autocomplete="off"
       placeholder="${ui.escapeHtml(t('search.placeholder'))}">
-    <div class="gs-results" id="gsResults"></div>`);
+    <div class="gs-results" id="gsResults"></div>`, '', { help: searchHelpDoc });
   modal.root.classList.add('gs-modal');
 
   const input = modal.root.querySelector('#gsInput');
   const results = modal.root.querySelector('#gsResults');
-  const scopeText = t('search.scopeGroup', groupLabelOfCurrent());
+  const scopeText = t('search.scopeAll');
 
   let timer = null;
   let sequence = 0;
@@ -2149,9 +2167,9 @@ function openGlobalSearch() {
       results.innerHTML = '';
       return;
     }
-    const group = encodeURIComponent(state.groupId || '');
     try {
-      const data = await api.get(`/api/catalog/search?group=${group}&q=${encodeURIComponent(query)}`);
+      // the search spans every product group: the hits carry the id of the group they belong to
+      const data = await api.get(`/api/catalog/search?q=${encodeURIComponent(query)}`);
       if (current === sequence) {
         render(data, query);
       }

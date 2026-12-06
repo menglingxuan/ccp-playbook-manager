@@ -12,21 +12,36 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.CellValue;
+import org.apache.poi.ss.usermodel.ClientAnchor;
+import org.apache.poi.ss.usermodel.Comment;
 import org.apache.poi.ss.usermodel.CreationHelper;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.FormulaError;
 import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFCell;
+import org.apache.poi.xssf.usermodel.XSSFDrawing;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTCell;
+import org.openxmlformats.schemas.spreadsheetml.x2006.main.STCellType;
 
 /**
  * Recalculates the formulas of an imported sheet after the current case values have been written
@@ -43,6 +58,24 @@ public final class WorkbookRecalculator {
 
     /** Text written for a cell whose formula failed without an Excel error code. */
     public static final String UNKNOWN_ERROR_TEXT = "!ERR";
+
+    /** Shapes a cell text may carry for a date, the ISO form first. */
+    private static final List<DateTimeFormatter> DATE_FORMATS = List.of(
+            DateTimeFormatter.ISO_LOCAL_DATE,
+            DateTimeFormatter.ofPattern("yyyy/M/d"),
+            DateTimeFormatter.ofPattern("M/d/yyyy"),
+            DateTimeFormatter.ofPattern("d.M.yyyy"),
+            DateTimeFormatter.ofPattern("yyyy.M.d"),
+            DateTimeFormatter.ofPattern("yyyy年M月d日"));
+
+    /** Shapes a cell text may carry for a date and a time. */
+    private static final List<DateTimeFormatter> TEMPORAL_FORMATS = List.of(
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME,
+            DateTimeFormatter.ofPattern("yyyy-M-d H:m:s"),
+            DateTimeFormatter.ofPattern("yyyy/M/d H:m:s"),
+            DateTimeFormatter.ofPattern("M/d/yyyy H:m:s"));
+
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("H:m:s");
 
     private WorkbookRecalculator() {
     }
@@ -120,6 +153,25 @@ public final class WorkbookRecalculator {
     }
 
     public static Result recalculate(Path workbookFile, String sheetName, List<CaseTarget> cases) {
+        return recalculate(workbookFile, sheetName, cases, null);
+    }
+
+    /**
+     * Recalculates the formulas and, when a target is given, keeps the result as a workbook.
+     *
+     * <p>The kept workbook holds the case values written back onto the baseline, the restored
+     * formulas and a comment on every cell that could not be computed, which makes it the file to
+     * hand to someone who has to understand why a formula failed. Spreadsheets recalculate attached
+     * formulas when the file is opened, so the values in it are always the ones Excel computes.
+     *
+     * @param workbookFile baseline workbook
+     * @param sheetName    sheet holding the imported rows
+     * @param cases        rows to write back and evaluate
+     * @param keepCopy     file to write the recalculated workbook to, {@code null} writes nothing
+     * @return the evaluated values and the failures
+     */
+    public static Result recalculate(Path workbookFile, String sheetName, List<CaseTarget> cases,
+            Path keepCopy) {
         if (workbookFile == null || !Files.isRegularFile(workbookFile) || cases.isEmpty()) {
             return Result.empty();
         }
@@ -129,13 +181,19 @@ public final class WorkbookRecalculator {
         try {
             working = Files.createTempFile("recalc-", "-" + workbookFile.getFileName());
             Files.copy(workbookFile, working, StandardCopyOption.REPLACE_EXISTING);
+            // the computed cells are needed to write their results back into the kept workbook
+            List<Computed> computedCells = new ArrayList<>();
             try (Workbook workbook = WorkbookFactory.create(working.toFile(), null, false)) {
                 Sheet sheet = resolveSheet(workbook, sheetName);
                 if (sheet == null) {
                     return new Result(Map.of(), 0, 0,
                             List.of("Sheet '" + sheetName + "' is missing from the baseline"));
                 }
-                return evaluate(workbook, sheet, cases);
+                Result result = evaluate(workbook, sheet, cases, computedCells);
+                if (keepCopy != null) {
+                    save(workbook, sheet, result, computedCells, keepCopy);
+                }
+                return result;
             }
         } catch (IOException | RuntimeException e) {
             return new Result(Map.of(), 0, 0,
@@ -151,6 +209,147 @@ public final class WorkbookRecalculator {
         }
     }
 
+    /** One formula cell that computed, kept with its result so the workbook can carry the value. */
+    private record Computed(Cell cell, String text, CellValue value) {
+    }
+
+    /**
+     * Writes the evaluated workbook to {@code target}.
+     *
+     * <p>The file has to look like the sheet the recalculation worked on: every computed formula keeps
+     * its formula but carries the value that was exported, and every cell that could not be computed
+     * shows the error text the CSV carries, is filled in red and holds a comment with the formula and
+     * the reason. Without that the workbook would show whatever the source file cached, which is what
+     * makes a kept copy useless for tracing a formula.
+     *
+     * <p>A workbook that cannot be written is not worth failing the export for: the CSV is already
+     * the deliverable, so the copy is just skipped and the caller finds no file.
+     */
+    private static void save(Workbook workbook, Sheet sheet, Result result, List<Computed> computed,
+            Path target) {
+        try {
+            writeResults(computed);
+            markFailures(workbook, sheet, result);
+            Files.createDirectories(target.getParent());
+            try (var out = Files.newOutputStream(target)) {
+                workbook.write(out);
+            }
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException ignored) {
+                // nothing else to do, the CSV of this export is unaffected
+            }
+        }
+    }
+
+    /**
+     * Stores the evaluated value as the cached result of its formula cell, so a viewer shows the
+     * exported value instead of the value the source workbook happened to carry.
+     *
+     * <p>The formula stays in place: a spreadsheet still recalculates it when the inputs change.
+     */
+    private static void writeResults(List<Computed> computed) {
+        for (Computed entry : computed) {
+            if (entry.text() == null || !(entry.cell() instanceof XSSFCell cell)) {
+                continue;
+            }
+            CTCell ct = cell.getCTCell();
+            CellType type = entry.value() == null ? CellType.STRING : entry.value().getCellType();
+            switch (type) {
+                case NUMERIC -> {
+                    // a date or time cell keeps its number format, so the serial value is written
+                    ct.setT(STCellType.N);
+                    ct.setV(numberText(entry.value().getNumberValue()));
+                }
+                case BOOLEAN -> {
+                    ct.setT(STCellType.B);
+                    ct.setV(entry.value().getBooleanValue() ? "1" : "0");
+                }
+                default -> {
+                    ct.setT(STCellType.STR);
+                    ct.setV(entry.text());
+                }
+            }
+            if (ct.isSetIs()) {
+                ct.unsetIs();
+            }
+        }
+    }
+
+    /** Marks every failed cell: error text, red fill and a comment with the formula and the reason. */
+    private static void markFailures(Workbook workbook, Sheet sheet, Result result) {
+        if (result.failures().isEmpty() || !(sheet instanceof XSSFSheet xssf)) {
+            return;
+        }
+        XSSFDrawing drawing = xssf.createDrawingPatriarch();
+        CreationHelper helper = workbook.getCreationHelper();
+        CellStyle errorStyle = null;
+        for (FailedCell failed : result.failures()) {
+            Row row = sheet.getRow(failed.row() - 1);
+            if (row == null) {
+                continue;
+            }
+            Cell cell = row.getCell(failed.column() - 1, Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
+            if (cell == null) {
+                continue;
+            }
+            writeErrorText(cell, failed.error());
+            if (errorStyle == null) {
+                errorStyle = errorStyle(workbook);
+            }
+            cell.setCellStyle(errorStyle);
+            ClientAnchor anchor = helper.createClientAnchor();
+            anchor.setCol1(failed.column() - 1);
+            anchor.setRow1(failed.row() - 1);
+            Comment comment = drawing.createCellComment(anchor);
+            comment.setString(helper.createRichTextString(String.join(System.lineSeparator(),
+                    failed.error(), failed.reason(),
+                    failed.formula() == null || failed.formula().isBlank() ? "" : failed.formula())));
+            comment.setAuthor("Formula recalculation");
+            cell.setCellComment(comment);
+        }
+    }
+
+    /** Writes the error text as the cached result of a formula cell, keeping the formula itself. */
+    private static void writeErrorText(Cell cell, String error) {
+        if (!(cell instanceof XSSFCell xssfCell)) {
+            return;
+        }
+        String text = error == null || error.isBlank() ? UNKNOWN_ERROR_TEXT : error;
+        CTCell ct = xssfCell.getCTCell();
+        if (ct.isSetIs()) {
+            ct.unsetIs();
+        }
+        if (ct.isSetV()) {
+            ct.unsetV();
+        }
+        // only a literal Excel error may be stored as an error; "!ERR" is a text of this exporter
+        if (text.startsWith("#")) {
+            ct.setT(STCellType.E);
+        } else {
+            ct.setT(STCellType.STR);
+        }
+        ct.setV(text);
+    }
+
+    /** Style of a cell whose formula failed: red bold text over a light red fill. */
+    private static CellStyle errorStyle(Workbook workbook) {
+        CellStyle style = workbook.createCellStyle();
+        Font font = workbook.createFont();
+        font.setBold(true);
+        font.setColor(IndexedColors.DARK_RED.getIndex());
+        style.setFont(font);
+        style.setFillForegroundColor(IndexedColors.ROSE.getIndex());
+        style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        return style;
+    }
+
+    /** Numeric text of a cell value, without exponent or trailing zeroes. */
+    private static String numberText(double value) {
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    }
+
     private static Sheet resolveSheet(Workbook workbook, String sheetName) {
         if (sheetName == null || sheetName.isBlank()) {
             return workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
@@ -159,7 +358,8 @@ public final class WorkbookRecalculator {
         return byName != null ? byName : workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
     }
 
-    private static Result evaluate(Workbook workbook, Sheet sheet, List<CaseTarget> cases) {
+    private static Result evaluate(Workbook workbook, Sheet sheet, List<CaseTarget> cases,
+            List<Computed> computedCells) {
         Map<String, Map<String, String>> values = new LinkedHashMap<>();
         List<ValidationTarget> formulaCells = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
@@ -212,6 +412,7 @@ public final class WorkbookRecalculator {
                     continue;
                 }
                 putIfNotEmpty(values.get(target.caseId()), target.fieldKey(), text);
+                computedCells.add(new Computed(target.cell(), text, computed));
                 evaluated++;
             } catch (RuntimeException e) {
                 failed++;
@@ -290,12 +491,18 @@ public final class WorkbookRecalculator {
 
     /** Restores the native Excel type so following formulas see numbers and dates, not text. */
     private static void writeValue(Cell cell, CellTarget target) {
+        // the source cell decides the type where it can: a date or number written back as text makes
+        // every formula that reads it fail (YEAR(<text>) is #VALUE!), and a text field would do so
+        if (writeNativeValue(cell, target.canonicalText())) {
+            return;
+        }
         Object value;
         try {
             value = target.field() == null
                     ? blankToNull(target.canonicalText()) : FieldCodec.parse(target.field(), target.canonicalText());
         } catch (RuntimeException e) {
             cell.setCellValue(target.canonicalText() == null ? "" : target.canonicalText());
+            normalizeValueCell(cell);
             return;
         }
         if (value == null) {
@@ -312,6 +519,129 @@ public final class WorkbookRecalculator {
             cell.setCellValue(flag);
         } else {
             cell.setCellValue(String.valueOf(value));
+        }
+        normalizeValueCell(cell);
+    }
+
+    /**
+     * Writes the text back in the type the source cell already carries.
+     *
+     * <p>The type of a cell is what the formulas around it rely on: {@code YEAR(L3)} needs a date
+     * serial and {@code D2/2} needs a number, no matter how the field is declared in the product.
+     * Only a value that cannot be expressed in that type falls through to the declared field type.
+     *
+     * @return true when the cell was written
+     */
+    private static boolean writeNativeValue(Cell cell, String text) {
+        if (text == null || text.isBlank() || cell.getCellType() != CellType.NUMERIC) {
+            return false;
+        }
+        // an untouched input needs no write at all, and skipping it keeps every bit of its native
+        // type: a date keeps its serial even when the text uses a shape this exporter cannot parse
+        if (showsText(cell, text)) {
+            return true;
+        }
+        if (DateUtil.isCellDateFormatted(cell)) {
+            Object temporal = parseTemporal(text);
+            if (temporal == null) {
+                return false;
+            }
+            if (temporal instanceof LocalDate date) {
+                cell.setCellValue(date);
+            } else if (temporal instanceof LocalDateTime dateTime) {
+                cell.setCellValue(dateTime);
+            } else {
+                // Excel keeps a time as the fraction of a day
+                cell.setCellValue(((LocalTime) temporal).toSecondOfDay() / 86_400d);
+            }
+            normalizeValueCell(cell);
+            return true;
+        }
+        BigDecimal number = parseNumber(text, cell);
+        if (number == null) {
+            return false;
+        }
+        cell.setCellValue(number.doubleValue());
+        normalizeValueCell(cell);
+        return true;
+    }
+
+    /** True when the cell already displays this text, so the value did not change. */
+    private static boolean showsText(Cell cell, String text) {
+        try {
+            String current = new DataFormatter(Locale.ROOT).formatCellValue(cell).trim();
+            return current.equals(text.trim());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Date, date time or time of a cell text, {@code null} when the text is none of them. */
+    private static Object parseTemporal(String text) {
+        String value = text.trim();
+        for (DateTimeFormatter format : TEMPORAL_FORMATS) {
+            try {
+                return LocalDateTime.parse(value, format);
+            } catch (DateTimeParseException ignored) {
+                // the next shape may fit
+            }
+        }
+        for (DateTimeFormatter format : DATE_FORMATS) {
+            try {
+                return LocalDate.parse(value, format);
+            } catch (DateTimeParseException ignored) {
+                // the next shape may fit
+            }
+        }
+        try {
+            return LocalTime.parse(value, TIME_FORMAT);
+        } catch (DateTimeParseException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Number of a cell text: grouping spaces and commas are dropped, a percent sign divides by a
+     * hundred and the accounting dash means zero. {@code null} when the text is not a number.
+     */
+    private static BigDecimal parseNumber(String text, Cell cell) {
+        String value = text.trim().replace(" ", "").replace("\u00a0", "").replace(",", "");
+        boolean percent = value.endsWith("%");
+        if (percent) {
+            value = value.substring(0, value.length() - 1);
+        } else if ("-".equals(value) && cell.getCellStyle() != null) {
+            // accounting formats show a zero as a dash
+            return BigDecimal.ZERO;
+        }
+        try {
+            BigDecimal number = new BigDecimal(value);
+            return percent ? number.movePointLeft(2) : number;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Cleans up the inline string of a source cell once a value was written into it.
+     *
+     * <p>POI stores the new value in {@code <v>} but leaves the {@code <is>} element of the source cell
+     * behind, which is not a valid cell and hides the written value from a spreadsheet. When the type
+     * still says {@code inlineStr} the inline text is the content, so the value is the leftover.
+     */
+    private static void normalizeValueCell(Cell cell) {
+        if (!(cell instanceof XSSFCell xssf)) {
+            return;
+        }
+        CTCell ct = xssf.getCTCell();
+        if (!ct.isSetIs()) {
+            return;
+        }
+        if (STCellType.INLINE_STR.equals(ct.getT())) {
+            if (ct.isSetV()) {
+                ct.unsetV();
+            }
+        } else {
+            ct.unsetIs();
         }
     }
 
