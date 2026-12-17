@@ -27,11 +27,14 @@ public class ProductRepository {
      *
      * @param baseFieldId inherited definition the row was copied from, {@code null} for a field the
      *                    product defines itself (a product of a standalone base product)
+     * @param blankColumn true when the field was created from a column that carries no header name,
+     *                    the mark that keeps the product in strict matching mode
      */
     public record ProductFieldRow(String id, String tenantId, String productId, String baseFieldId,
             String fieldKey, String header, String displayName, List<String> aliases, String valueTypeId,
             String roleId, List<String> tags, boolean required, boolean businessKey, boolean keyFlag,
-            int sortOrder, String remark, String formatHint, String clonePattern, String validationExpr) {
+            int sortOrder, String remark, String formatHint, String clonePattern, String validationExpr,
+            boolean blankColumn) {
     }
 
     private static final String PRODUCT_COLUMNS = """
@@ -42,7 +45,7 @@ public class ProductRepository {
     private static final String FIELD_COLUMNS = """
             id, tenant_id, product_id, base_field_id, field_key, header, display_name, aliases,
             value_type_id, role_id, tags, required_flag, business_key, key_flag, sort_order, remark,
-            format_hint, clone_pattern, validation_expr
+            format_hint, clone_pattern, validation_expr, blank_column
             """;
 
     public void insert(ProductRow row) {
@@ -78,6 +81,24 @@ public class ProductRepository {
     public void updateSchemaHash(String id, String schemaHash, LocalDateTime updatedAt) {
         jdbc.sql("UPDATE product SET schema_hash = :schemaHash, updated_at = :updatedAt WHERE id = :id")
                 .param("schemaHash", schemaHash).param("updatedAt", updatedAt).param("id", id).update();
+    }
+
+    /**
+     * Turns strict matching on for every product of one base product.
+     *
+     * <p>Used when the base definition gains a column without a header name: a definition holding one
+     * stays in strict mode, so its products have to follow.
+     *
+     * @return number of products that were not strict before
+     */
+    public int setStrictMatchByBaseProduct(String tenantId, String baseProductId, LocalDateTime updatedAt) {
+        return jdbc.sql("""
+                        UPDATE product SET strict_match = TRUE, updated_at = :updatedAt
+                        WHERE tenant_id = :tenantId AND base_product_id = :baseProductId
+                            AND strict_match = FALSE
+                        """)
+                .param("tenantId", tenantId).param("baseProductId", baseProductId)
+                .param("updatedAt", updatedAt).update();
     }
 
     public void delete(String id) {
@@ -186,10 +207,11 @@ public class ProductRepository {
                         INSERT INTO product_field (id, tenant_id, product_id, base_field_id, field_key, header,
                             display_name, aliases, value_type_id, role_id, tags, required_flag, business_key,
                             key_flag, sort_order, remark, format_hint, clone_pattern, validation_expr,
-                            created_at, updated_at)
+                            blank_column, created_at, updated_at)
                         VALUES (:id, :tenantId, :productId, :baseFieldId, :fieldKey, :header, :displayName,
                             :aliases, :valueTypeId, :roleId, :tags, :required, :businessKey, :keyFlag,
-                            :sortOrder, :remark, :formatHint, :clonePattern, :validationExpr, :now, :now)
+                            :sortOrder, :remark, :formatHint, :clonePattern, :validationExpr, :blankColumn,
+                            :now, :now)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId()).param("productId", row.productId())
                 .param("baseFieldId", row.baseFieldId()).param("fieldKey", row.fieldKey())
@@ -198,6 +220,7 @@ public class ProductRepository {
                 .param("valueTypeId", row.valueTypeId()).param("roleId", row.roleId())
                 .param("tags", TagCodec.encode(row.tags())).param("required", row.required())
                 .param("businessKey", row.businessKey()).param("keyFlag", row.keyFlag())
+                .param("blankColumn", row.blankColumn())
                 .param("sortOrder", row.sortOrder())
                 .param("remark", row.remark()).param("formatHint", row.formatHint())
                 .param("clonePattern", row.clonePattern()).param("validationExpr", row.validationExpr())
@@ -209,8 +232,8 @@ public class ProductRepository {
                         UPDATE product_field SET header = :header, display_name = :displayName,
                             aliases = :aliases, value_type_id = :valueTypeId, role_id = :roleId,
                             tags = :tags, required_flag = :required, business_key = :businessKey,
-                            key_flag = :keyFlag, sort_order = :sortOrder, remark = :remark,
-                            format_hint = :formatHint, clone_pattern = :clonePattern,
+                            key_flag = :keyFlag, blank_column = :blankColumn, sort_order = :sortOrder,
+                            remark = :remark, format_hint = :formatHint, clone_pattern = :clonePattern,
                             validation_expr = :validationExpr, updated_at = :updatedAt
                         WHERE id = :id
                         """)
@@ -219,6 +242,7 @@ public class ProductRepository {
                 .param("valueTypeId", row.valueTypeId()).param("roleId", row.roleId())
                 .param("tags", TagCodec.encode(row.tags())).param("required", row.required())
                 .param("businessKey", row.businessKey()).param("keyFlag", row.keyFlag())
+                .param("blankColumn", row.blankColumn())
                 .param("sortOrder", row.sortOrder())
                 .param("remark", row.remark()).param("formatHint", row.formatHint())
                 .param("clonePattern", row.clonePattern()).param("validationExpr", row.validationExpr())
@@ -298,6 +322,7 @@ public class ProductRepository {
                 rs.getString("value_type_id"), rs.getString("role_id"), TagCodec.decode(rs.getString("tags")),
                 rs.getBoolean("required_flag"), rs.getBoolean("business_key"), rs.getBoolean("key_flag"),
                 rs.getInt("sort_order"), rs.getString("remark"), rs.getString("format_hint"),
-                rs.getString("clone_pattern"), rs.getString("validation_expr"));
+                rs.getString("clone_pattern"), rs.getString("validation_expr"),
+                rs.getBoolean("blank_column"));
     }
 }

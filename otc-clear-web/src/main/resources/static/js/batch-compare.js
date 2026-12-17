@@ -2,6 +2,7 @@ import { get, post } from './api.js';
 import * as ui from './ui.js';
 import { createBatchPicker } from './batch-picker.js';
 import { createColumnPicker } from './column-picker.js';
+import { fieldBadges } from './field-badges.js';
 
 /*
  * Batch comparison: pick another batch, the comparison mode, the row alignment and whether the order
@@ -12,6 +13,8 @@ import { createColumnPicker } from './column-picker.js';
 const ALIGN_LABEL = { ROW: '按行号', TESTCASE: '按 $internal_data_id', COLUMN: '按列' };
 /** Product fields per batch, kept for the dialog lifetime so the two sides load once each. */
 const fieldCache = new Map();
+/** Resolved fields per batch, so the comparison panel can badge the names without waiting again. */
+const fieldsOfBatch = new Map();
 const STATUS_LABEL = {
   SAME: '一致',
   DIFFERENT: '不同',
@@ -71,7 +74,14 @@ export function openBatchCompare(leftBatchId, options = {}) {
       fieldCache.set(batchId, (async () => {
         const batch = await get(`/api/batches/${encodeURIComponent(batchId)}`);
         const product = await get(`/api/products/${encodeURIComponent(batch.productId)}`);
-        return (product.fields || []).map((field) => ({ key: field.key, header: field.header }));
+        const fields = (product.fields || []).map((field) => ({
+          key: field.key,
+          header: field.header,
+          keyField: field.keyField,
+          blankColumn: field.blankColumn,
+        }));
+        fieldsOfBatch.set(batchId, fields);
+        return fields;
       })().catch((error) => {
         fieldCache.delete(batchId);
         throw error;
@@ -149,11 +159,19 @@ function renderCompare(result) {
   const host = ui.byId('drawerHost') || document.body;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
+  // both products are already in the cache of the pickers, the marks of a name come from there
+  const marksOf = (batchId) => new Map((fieldsOfBatch.get(batchId) || [])
+    .map((field) => [field.key, field]));
+  const leftMarks = marksOf(result.left.id);
+  const rightMarks = marksOf(result.right.id);
   const fieldRows = result.fields.map((field) => `
     <tr class="cmp-${field.status.toLowerCase()}">
-      <td class="mono">${ui.escapeHtml(field.fieldKey)}</td>
-      <td>${field.leftHeader ? ui.escapeHtml(field.leftHeader) : '<span class="muted">—</span>'}</td>
-      <td>${field.rightHeader ? ui.escapeHtml(field.rightHeader) : '<span class="muted">—</span>'}</td>
+      <td>${field.leftHeader
+    ? `${ui.escapeHtml(field.leftHeader)}${fieldBadges(leftMarks.get(field.fieldKey))}`
+    : '<span class="muted">—</span>'}</td>
+      <td>${field.rightHeader
+    ? `${ui.escapeHtml(field.rightHeader)}${fieldBadges(rightMarks.get(field.fieldKey))}`
+    : '<span class="muted">—</span>'}</td>
       <td class="num">${field.leftIndex || '—'}</td>
       <td class="num">${field.rightIndex || '—'}</td>
       <td>${ui.escapeHtml(STATUS_LABEL[field.status] || field.status)}</td>
@@ -161,8 +179,8 @@ function renderCompare(result) {
   const caseRows = result.cases.map((row, index) => {
     const values = row.values.map((value) => `
       <tr class="cmp-value">
-        <td class="mono">${ui.escapeHtml(value.fieldKey)}</td>
-        <td>${ui.escapeHtml(value.header)}</td>
+        <td>${ui.escapeHtml(value.header)}${fieldBadges(
+        leftMarks.get(value.fieldKey) || rightMarks.get(value.fieldKey))}</td>
         <td class="mono">${value.leftValue === null ? '<span class="muted">（空）</span>' : ui.escapeHtml(value.leftValue)}</td>
         <td class="mono">${value.rightValue === null ? '<span class="muted">（空）</span>' : ui.escapeHtml(value.rightValue)}</td>
         <td class="mono">${value.leftFormula ? ui.escapeHtml(value.leftFormula) : '—'}</td>
@@ -178,7 +196,7 @@ function renderCompare(result) {
       </tr>
       ${values ? `<tr class="cmp-detail" data-cmp-detail="${index}" hidden><td colspan="5">
         <table class="cmp-table"><thead><tr>
-          <th>字段</th><th>名称</th><th>${ui.escapeHtml(result.left.name || '左侧')}</th>
+          <th>名称</th><th>${ui.escapeHtml(result.left.name || '左侧')}</th>
           <th>${ui.escapeHtml(result.right.name || '右侧')}</th><th>左侧公式</th><th>右侧公式</th>
         </tr></thead><tbody>${values}</tbody></table></td></tr>` : ''}`;
   }).join('');
@@ -222,9 +240,9 @@ function renderCompare(result) {
         <h4 class="cmp-section">字段对比
           <label class="setting"><input type="checkbox" id="cmpOnlyFieldDiff">仅差异</label></h4>
         <div class="table-wrap"><table class="cmp-table" id="cmpFields"><thead><tr>
-          <th>字段 Key</th><th>左侧名称</th><th>右侧名称</th><th class="num">左序</th>
+          <th>左侧名称</th><th>右侧名称</th><th class="num">左序</th>
           <th class="num">右序</th><th>状态</th>
-        </tr></thead><tbody>${fieldRows || '<tr><td colspan="6" class="empty">没有字段</td></tr>'}</tbody></table></div>
+        </tr></thead><tbody>${fieldRows || '<tr><td colspan="5" class="empty">没有字段</td></tr>'}</tbody></table></div>
         ${result.cases.length ? `
           <h4 class="cmp-section">用例对比（点击行展开差异字段）
             <label class="setting"><input type="checkbox" id="cmpOnlyCaseDiff">仅差异</label></h4>

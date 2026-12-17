@@ -147,6 +147,31 @@ class ExportBrowseTest extends AbstractIntegrationTest {
     }
 
     /**
+     * The header row can be left out of the file; the preview and the browser then read the first line
+     * as data and name the columns the way the console does.
+     */
+    @Test
+    void aHeaderlessExportKeepsItsFirstRowAsData() {
+        String exportId = exportOf(threeRows(), Map.of("includeHeader", false));
+
+        JsonNode record = api.get("/api/exports/" + exportId).json();
+        assertThat(record.get("options").get("includeHeader").asBoolean()).isFalse();
+        assertThat(record.get("rowCount").asInt()).as("the header row is not counted").isEqualTo(3);
+
+        JsonNode preview = api.get("/api/exports/" + exportId + "/preview?limit=10").json();
+        assertThat(preview.get("headers").size()).isEqualTo(HEADER.length);
+        assertThat(preview.get("headers").get(0).asString()).isEqualTo("$col1");
+        assertThat(preview.get("rows").size()).isEqualTo(3);
+        assertThat(preview.get("rows").get(0).get(0).asString()).isEqualTo("A-1");
+
+        JsonNode window = browse(exportId, null, 0, 50);
+        assertThat(headers(window)).containsExactly(
+                "$col1", "$col2", "$col3", "$col4", "$col5", "$col6", "$col7");
+        assertThat(column(window, "$col1")).containsExactly("A-1", "A-2", "A-3");
+        assertThat(rowNumbers(window)).as("the first data row is row 1").containsExactly(1, 2, 3);
+    }
+
+    /**
      * The sidebar narrows the rows to the ones a recalculation touched, so a long file can be read
      * formula by formula without an expression.
      */

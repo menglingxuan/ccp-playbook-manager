@@ -384,7 +384,179 @@ class QuickFieldImportTest extends AbstractIntegrationTest {
         assertThat(onlyBlank.ok()).as(onlyBlank.body()).isTrue();
         assertThat(onlyBlank.json().get("columns")).isEmpty();
         assertThat(onlyBlank.json().get("issue").asString()).contains("column range");
+        // the ignored blank column is still part of the data preview
+        assertThat(onlyBlank.json().get("previewColumns")).hasSize(1);
+        assertThat(onlyBlank.json().get("previewColumns").get(0).get("blankState").asString())
+                .isEqualTo("IGNORED");
         assertThat(fields(baseId)).isEmpty();
+
+        // recognised instead of ignored, the very same window becomes a $col2 field
+        var recognized = api.upload(path + "/fields/inspect", "gap.csv", gap,
+                options("startColumn", "2", "endColumn", "2", "ignoreBlankColumns", "false"));
+        assertThat(recognized.ok()).as(recognized.body()).isTrue();
+        assertThat(recognized.json().get("issue").isNull()).isTrue();
+        assertThat(recognized.json().get("columns")).hasSize(1);
+        assertThat(recognized.json().get("columns").get(0).get("header").asString())
+                .isEqualTo("$col2");
+        assertThat(recognized.json().get("columns").get(0).get("blankState").asString())
+                .isEqualTo("RECOGNIZED");
+    }
+
+    @Test
+    void theIgnoreOptionDecidesWhetherABlankColumnOfCsvBecomesAField() {
+        String baseId = newBaseProduct();
+        String path = "/api/catalog/base-products/" + baseId;
+        // a delimited file accepts a blank column name anywhere, leading and trailing included
+        byte[] file = csv(",Trade Ref,\nlead,R-1,tail\n");
+
+        var ignored = api.upload(path + "/fields/inspect", "blank.csv", file);
+        assertThat(ignored.ok()).as(ignored.body()).isTrue();
+        JsonNode ignoredBody = ignored.json();
+        assertThat(ignoredBody.get("columns")).hasSize(1);
+        assertThat(ignoredBody.get("columns").get(0).get("header").asString()).isEqualTo("Trade Ref");
+        assertThat(ignoredBody.get("previewColumns")).hasSize(3);
+        assertThat(ignoredBody.get("previewColumns").get(0).get("blankState").asString())
+                .isEqualTo("IGNORED");
+        assertThat(ignoredBody.get("previewColumns").get(1).get("blankState").asString())
+                .isEqualTo("NONE");
+        assertThat(ignoredBody.get("previewColumns").get(2).get("blankState").asString())
+                .isEqualTo("IGNORED");
+        // the data preview keeps every column of the window, blank ones included
+        assertThat(ignoredBody.get("rows").get(0)).hasSize(3);
+        assertThat(ignoredBody.get("rows").get(0).get(0).asString()).isEqualTo("lead");
+        assertThat(ignoredBody.get("rows").get(0).get(1).asString()).isEqualTo("R-1");
+        assertThat(ignoredBody.get("rows").get(0).get(2).asString()).isEqualTo("tail");
+
+        var recognized = api.upload(path + "/fields/inspect", "blank.csv", file,
+                options("ignoreBlankColumns", "false"));
+        assertThat(recognized.ok()).as(recognized.body()).isTrue();
+        JsonNode recognizedBody = recognized.json();
+        assertThat(recognizedBody.get("columns")).hasSize(3);
+        assertThat(recognizedBody.get("columns").get(0).get("header").asString()).isEqualTo("$col1");
+        assertThat(recognizedBody.get("columns").get(1).get("header").asString())
+                .isEqualTo("Trade Ref");
+        assertThat(recognizedBody.get("columns").get(2).get("header").asString()).isEqualTo("$col3");
+        assertThat(recognizedBody.get("columns").get(0).get("blankState").asString())
+                .isEqualTo("RECOGNIZED");
+        assertThat(recognizedBody.get("columns").get(1).get("blankState").asString())
+                .isEqualTo("NONE");
+        // every data row stays aligned with the whole window
+        assertThat(recognizedBody.get("rows").get(0)).hasSize(3);
+        assertThat(recognizedBody.get("rows").get(0).get(0).asString()).isEqualTo("lead");
+
+        var created = api.post(path + "/fields/from-columns",
+                api.toJson(Map.of("fields", columnsFrom(recognizedBody))));
+        assertThat(created.ok()).as(created.body()).isTrue();
+        assertThat(fields(baseId)).hasSize(3);
+        assertThat(fields(baseId).get(0).get("header").asString()).isEqualTo("$col1");
+        assertThat(fields(baseId).get(2).get("header").asString()).isEqualTo("$col3");
+    }
+
+    @Test
+    void aWorkbookOnlyRecognisesBlankColumnsInTheMiddleOfTheRange() throws Exception {
+        String baseId = newBaseProduct();
+        String path = "/api/catalog/base-products/" + baseId;
+        Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
+        // the first column has no header name, the middle one neither
+        sheets.put("S", List.of(List.of("", "Trade Ref", "", "Notional"),
+                List.of("lead", "R-1", "gap", "1000000")));
+        byte[] file = workbook(sheets);
+
+        var recognized = api.upload(path + "/fields/inspect", "blank.xlsx", file,
+                options("ignoreBlankColumns", "false"));
+        assertThat(recognized.ok()).as(recognized.body()).isTrue();
+        JsonNode body = recognized.json();
+        assertThat(body.get("previewColumns")).hasSize(4);
+        // the leading column of a workbook has to carry a name, the middle one may stay nameless
+        assertThat(body.get("previewColumns").get(0).get("blankState").asString())
+                .isEqualTo("IGNORED");
+        assertThat(body.get("previewColumns").get(2).get("blankState").asString())
+                .isEqualTo("RECOGNIZED");
+        assertThat(body.get("columns")).hasSize(3);
+        assertThat(body.get("columns").get(0).get("header").asString()).isEqualTo("Trade Ref");
+        assertThat(body.get("columns").get(1).get("header").asString()).isEqualTo("$col3");
+        assertThat(body.get("columns").get(1).get("blankState").asString()).isEqualTo("RECOGNIZED");
+        assertThat(body.get("columns").get(2).get("header").asString()).isEqualTo("Notional");
+        assertThat(body.get("rows").get(0)).hasSize(4);
+        assertThat(body.get("rows").get(0).get(2).asString()).isEqualTo("gap");
+
+        // with the option on both nameless columns stay out of the field list
+        var ignored = api.upload(path + "/fields/inspect", "blank.xlsx", file);
+        assertThat(ignored.ok()).as(ignored.body()).isTrue();
+        assertThat(ignored.json().get("columns")).hasSize(2);
+        assertThat(ignored.json().get("previewColumns").get(0).get("blankState").asString())
+                .isEqualTo("IGNORED");
+        assertThat(ignored.json().get("previewColumns").get(2).get("blankState").asString())
+                .isEqualTo("IGNORED");
+    }
+
+    @Test
+    void aWindowWithoutAHeaderRowNumbersEveryColumn() {
+        String baseId = newBaseProduct();
+        String path = "/api/catalog/base-products/" + baseId;
+        // no column names anywhere: the first row is data as well
+        byte[] file = csv("R-1,1000000\nR-2,2000000\n");
+
+        var analysis = api.upload(path + "/fields/inspect", "no-header.csv", file,
+                options("headerRow", "0"));
+        assertThat(analysis.ok()).as(analysis.body()).isTrue();
+        JsonNode body = analysis.json();
+        assertThat(body.get("headerRow").asInt()).isEqualTo(0);
+        // without a header row the first row of the file is data
+        assertThat(body.get("dataStartRow").asInt()).isEqualTo(1);
+        assertThat(body.get("totalRows").asInt()).isEqualTo(2);
+        assertThat(body.get("columns")).hasSize(2);
+        assertThat(body.get("columns").get(0).get("header").asString()).isEqualTo("$col1");
+        assertThat(body.get("columns").get(1).get("header").asString()).isEqualTo("$col2");
+        assertThat(body.get("columns").get(0).get("blankState").asString()).isEqualTo("RECOGNIZED");
+        assertThat(body.get("columns").get(1).get("blankState").asString()).isEqualTo("RECOGNIZED");
+        assertThat(body.get("columns").get(0).get("sample").asString()).isEqualTo("R-1");
+        // the ignore option is about blank names inside a header row, it cannot drop every column
+        assertThat(requiredByColumn(body)).containsEntry("$col1", true).containsEntry("$col2", true);
+        assertThat(body.get("rows").get(0)).hasSize(2);
+        assertThat(body.get("rows").get(0).get(0).asString()).isEqualTo("R-1");
+
+        var created = api.post(path + "/fields/from-columns",
+                api.toJson(Map.of("fields", columnsFrom(body))));
+        assertThat(created.ok()).as(created.body()).isTrue();
+        assertThat(fields(baseId)).hasSize(2);
+        assertThat(fields(baseId).get(0).get("header").asString()).isEqualTo("$col1");
+        assertThat(fields(baseId).get(1).get("header").asString()).isEqualTo("$col2");
+
+        // a negative header row is still refused, a range past the data has nothing to number
+        assertThat(api.upload(path + "/fields/inspect", "no-header.csv", file,
+                options("headerRow", "-1")).status()).isEqualTo(400);
+        var pastColumn = api.upload(path + "/fields/inspect", "no-header.csv", file,
+                options("headerRow", "0", "startColumn", "9"));
+        assertThat(pastColumn.ok()).as(pastColumn.body()).isTrue();
+        assertThat(pastColumn.json().get("columns")).isEmpty();
+        assertThat(pastColumn.json().get("issue").asString()).contains("column range");
+    }
+
+    @Test
+    void aWorkbookWithoutAHeaderRowEndsAtItsLastFilledColumn() throws Exception {
+        String baseId = newBaseProduct();
+        String path = "/api/catalog/base-products/" + baseId;
+        Map<String, List<List<String>>> sheets = new LinkedHashMap<>();
+        // the second row reaches one column further than the first one
+        sheets.put("S", List.of(List.of("R-1", "1000000"), List.of("R-2", "2000000", "extra")));
+        byte[] file = workbook(sheets);
+
+        var analysis = api.upload(path + "/fields/inspect", "no-header.xlsx", file,
+                options("headerRow", "0"));
+        assertThat(analysis.ok()).as(analysis.body()).isTrue();
+        JsonNode body = analysis.json();
+        assertThat(body.get("headerRow").asInt()).isEqualTo(0);
+        assertThat(body.get("dataStartRow").asInt()).isEqualTo(1);
+        assertThat(body.get("totalRows").asInt()).isEqualTo(2);
+        // the range is resolved from the content, not from a header row: three columns hold a value
+        assertThat(body.get("previewColumns")).hasSize(3);
+        assertThat(body.get("columns")).hasSize(3);
+        assertThat(body.get("columns").get(2).get("header").asString()).isEqualTo("$col3");
+        assertThat(body.get("columns").get(2).get("blankState").asString()).isEqualTo("RECOGNIZED");
+        assertThat(body.get("rows").get(0)).hasSize(3);
+        assertThat(body.get("rows").get(0).get(2).asString()).isEmpty();
+        assertThat(body.get("rows").get(1).get(2).asString()).isEqualTo("extra");
     }
 
     @Test

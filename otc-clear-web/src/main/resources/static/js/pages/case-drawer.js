@@ -2,6 +2,10 @@ import { get, patch } from '../api.js';
 import * as ui from '../ui.js';
 import { parseScopedQuery, QUERY_HELP } from '../query.js';
 import { bindValueShapeHover, hideValuePopover, matchesValueFilter, valueModeOptionsHtml } from '../value-shape.js';
+import { fieldBadges } from '../field-badges.js';
+
+/** Badges of one vertical row: the key column of the definition and a field from a nameless column. */
+const rowBadges = (row) => fieldBadges({ keyField: row.key, blankColumn: row.blankColumn });
 
 const ADV_MODES = [
   ['KEEP', '不修改'],
@@ -215,7 +219,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
       }
       const rows = visible.map((row) => `
         <div class="vrow ${row.key ? 'is-key' : ''}">
-          <div class="vkey">${ui.escapeHtml(row.header)}</div>
+          <div class="vkey">${ui.escapeHtml(row.header)}${rowBadges(row)}</div>
           <div class="vval ${row.value === '' ? 'blank' : ''}">${ui.escapeHtml(row.value ?? '')}</div>
           <div class="vformula">${row.formula ? `ƒ ${ui.escapeHtml(row.formula)}` : ''}</div>
         </div>`).join('');
@@ -373,7 +377,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
   function basicRow(row, role) {
     const attr = role === 'trade' ? 'data-field' : 'data-managed';
     return `<div class="vrow" data-mark-row data-original="${ui.escapeHtml(row.value)}">
-        <div class="vkey">${editMark()}${ui.escapeHtml(row.header)}${row.formula
+        <div class="vkey">${editMark()}${ui.escapeHtml(row.header)}${rowBadges(row)}${row.formula
     ? `<div class="vformula">ƒ ${ui.escapeHtml(row.formula)}</div>` : ''}</div>
         <div><input type="text" ${attr}="${ui.escapeHtml(row.fieldKey)}"
           value="${ui.escapeHtml(row.value)}" class="vrow-input"></div>
@@ -386,7 +390,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
     const formulaOption = role === 'trade' && !row.key ? '<option value="FORMULA">设置为公式</option>' : '';
     return `<div class="vrow adv-row" data-mark-row data-adv-row data-role="${role}"
         data-key="${ui.escapeHtml(row.fieldKey)}" data-header="${ui.escapeHtml(row.header)}">
-        <div class="vkey">${editMark()}${ui.escapeHtml(row.header)}
+        <div class="vkey">${editMark()}${ui.escapeHtml(row.header)}${rowBadges(row)}
           ${row.formula ? `<div class="vformula">ƒ ${ui.escapeHtml(row.formula)}</div>` : ''}</div>
         <div class="adv-controls">
           <select class="adv-mode" aria-label="方式">
@@ -397,8 +401,7 @@ export async function openCaseDrawer(ids, startIndex, options = {}) {
           <input class="adv-input" type="text" hidden value="${ui.escapeHtml(row.value)}">
           <select class="adv-items" hidden aria-label="集合取值"></select>
         </div>
-        <div class="mono-sm">${ui.escapeHtml(ui.typeLabel(role === 'trade' ? row.type : 'TEXT'))}${row.key
-    ? ' · 主键' : ''}</div>
+        <div class="mono-sm">${ui.escapeHtml(ui.typeLabel(role === 'trade' ? row.type : 'TEXT'))}</div>
       </div>`;
   }
 

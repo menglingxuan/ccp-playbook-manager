@@ -28,11 +28,16 @@ public class BaseProductRepository {
             LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
-    /** Base product field row; {@code valueTypeId} and {@code roleId} point at meta values. */
+    /**
+     * Base product field row; {@code valueTypeId} and {@code roleId} point at meta values.
+     *
+     * @param blankColumn true when the field was created from a column that carries no header name,
+     *                    the mark that keeps the definition in strict matching mode
+     */
     public record BaseFieldRow(String id, String tenantId, String baseProductId, String fieldKey, String header,
             String displayName, List<String> aliases, String valueTypeId, String roleId, List<String> tags,
             boolean required, boolean businessKey, boolean keyFlag, int sortOrder, String remark,
-            String formatHint, String clonePattern, String validationExpr) {
+            String formatHint, String clonePattern, String validationExpr, boolean blankColumn) {
     }
 
     private static final String BASE_COLUMNS = """
@@ -43,7 +48,7 @@ public class BaseProductRepository {
     private static final String FIELD_COLUMNS = """
             id, tenant_id, base_product_id, field_key, header, display_name, aliases, value_type_id,
             role_id, tags, required_flag, business_key, key_flag, sort_order, remark, format_hint,
-            clone_pattern, validation_expr
+            clone_pattern, validation_expr, blank_column
             """;
 
     public void insert(BaseProductRow row) {
@@ -155,10 +160,10 @@ public class BaseProductRepository {
                         INSERT INTO base_product_field (id, tenant_id, base_product_id, field_key, header,
                             display_name, aliases, value_type_id, role_id, tags, required_flag, business_key,
                             key_flag, sort_order, remark, format_hint, clone_pattern, validation_expr,
-                            created_at, updated_at)
+                            blank_column, created_at, updated_at)
                         VALUES (:id, :tenantId, :baseProductId, :fieldKey, :header, :displayName, :aliases,
                             :valueTypeId, :roleId, :tags, :required, :businessKey, :keyFlag, :sortOrder,
-                            :remark, :formatHint, :clonePattern, :validationExpr, :now, :now)
+                            :remark, :formatHint, :clonePattern, :validationExpr, :blankColumn, :now, :now)
                         """)
                 .param("id", row.id()).param("tenantId", row.tenantId())
                 .param("baseProductId", row.baseProductId()).param("fieldKey", row.fieldKey())
@@ -171,6 +176,7 @@ public class BaseProductRepository {
                 .param("remark", row.remark()).param("formatHint", row.formatHint())
                 .param("clonePattern", row.clonePattern())
                 .param("validationExpr", row.validationExpr())
+                .param("blankColumn", row.blankColumn())
                 .param("now", LocalDateTime.now(java.time.ZoneOffset.UTC)).update();
     }
 
@@ -181,7 +187,8 @@ public class BaseProductRepository {
                             role_id = :roleId, tags = :tags, required_flag = :required,
                             business_key = :businessKey, key_flag = :keyFlag, sort_order = :sortOrder,
                             remark = :remark, format_hint = :formatHint, clone_pattern = :clonePattern,
-                            validation_expr = :validationExpr, updated_at = :updatedAt
+                            validation_expr = :validationExpr, blank_column = :blankColumn,
+                            updated_at = :updatedAt
                         WHERE id = :id
                         """)
                 .param("fieldKey", row.fieldKey()).param("header", row.header())
@@ -189,6 +196,7 @@ public class BaseProductRepository {
                 .param("valueTypeId", row.valueTypeId()).param("roleId", row.roleId())
                 .param("tags", TagCodec.encode(row.tags())).param("required", row.required())
                 .param("businessKey", row.businessKey()).param("keyFlag", row.keyFlag())
+                .param("blankColumn", row.blankColumn())
                 .param("sortOrder", row.sortOrder())
                 .param("remark", row.remark()).param("formatHint", row.formatHint())
                 .param("clonePattern", row.clonePattern()).param("validationExpr", row.validationExpr())
@@ -278,6 +286,7 @@ public class BaseProductRepository {
                 rs.getString("value_type_id"), rs.getString("role_id"), TagCodec.decode(rs.getString("tags")),
                 rs.getBoolean("required_flag"), rs.getBoolean("business_key"), rs.getBoolean("key_flag"),
                 rs.getInt("sort_order"), rs.getString("remark"), rs.getString("format_hint"),
-                rs.getString("clone_pattern"), rs.getString("validation_expr"));
+                rs.getString("clone_pattern"), rs.getString("validation_expr"),
+                rs.getBoolean("blank_column"));
     }
 }

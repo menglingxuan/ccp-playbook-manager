@@ -90,7 +90,7 @@ public final class DefinitionSqlWriter {
             case BASE_FIELD -> "INSERT INTO base_product_field (id, tenant_id, base_product_id, field_key, "
                     + "header, display_name, aliases, value_type_id, role_id, tags, required_flag, "
                     + "business_key, key_flag, sort_order, remark, format_hint, clone_pattern, validation_expr, "
-                    + "created_at, updated_at) SELECT " + id() + ", " + text(tenantId) + ", b.id, "
+                    + "blank_column, created_at, updated_at) SELECT " + id() + ", " + text(tenantId) + ", b.id, "
                     + text(row.get("field_key")) + ", " + text(row.get("header", "")) + ", "
                     + text(row.get("display_name")) + ", " + text(row.get("aliases")) + ", "
                     + text(row.get("value_type_id")) + ", " + text(row.get("role_id"))
@@ -99,6 +99,7 @@ public final class DefinitionSqlWriter {
                     + bool(row.getBoolean("key_flag", false)) + ", " + number(row.getInt("sort_order", 0))
                     + ", " + text(row.get("remark")) + ", " + text(row.get("format_hint")) + ", "
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
+                    + ", " + bool(row.getBoolean("blank_column", false))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM base_product b WHERE b.tenant_id = "
                     + text(tenantId) + " AND b.id = " + text(row.get("base_id")) + ";";
             case PRODUCT -> "INSERT INTO product (id, tenant_id, base_product_id, "
@@ -112,7 +113,7 @@ public final class DefinitionSqlWriter {
             case PRODUCT_FIELD -> "INSERT INTO product_field (id, tenant_id, product_id, base_field_id, "
                     + "field_key, header, display_name, aliases, value_type_id, role_id, tags, "
                     + "required_flag, business_key, key_flag, sort_order, remark, format_hint, clone_pattern, "
-                    + "validation_expr, created_at, updated_at) SELECT " + id() + ", " + text(tenantId)
+                    + "validation_expr, blank_column, created_at, updated_at) SELECT " + id() + ", " + text(tenantId)
                     + ", p.id, (SELECT f.id FROM base_product_field f WHERE f.base_product_id = "
                     + "p.base_product_id AND f.field_key = " + text(row.get("field_key"))
                     + " FETCH FIRST 1 ROWS ONLY), " + text(row.get("field_key")) + ", "
@@ -124,6 +125,7 @@ public final class DefinitionSqlWriter {
                     + bool(row.getBoolean("key_flag", false)) + ", " + number(row.getInt("sort_order", 0))
                     + ", " + text(row.get("remark")) + ", " + text(row.get("format_hint")) + ", "
                     + text(row.get("clone_pattern")) + ", " + text(row.get("validation_expr"))
+                    + ", " + bool(row.getBoolean("blank_column", false))
                     + ", CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM product p WHERE p.tenant_id = "
                     + text(tenantId) + " AND p.id = " + text(row.get("product_id")) + ";";
             case META_SET -> "INSERT INTO meta_set (id, tenant_id, name, nick_name, description, built_in, "

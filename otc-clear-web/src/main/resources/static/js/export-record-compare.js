@@ -2,6 +2,7 @@ import { get, post, query } from './api.js';
 import * as ui from './ui.js';
 import { createColumnPicker } from './column-picker.js';
 import { createBatchPicker } from './batch-picker.js';
+import { fieldBadges } from './field-badges.js';
 
 /**
  * Comparison of one stored export record with another export record or with an imported batch.
@@ -24,9 +25,11 @@ const KIND_LABEL = { EXPORT: 'CSV 导出', BATCH: '已导入批次' };
 
 /** Columns per side, cached because both pickers and the dialog ask for them. */
 const columnCache = new Map();
+/** Resolved columns per side, so the comparison panel can badge the names without waiting again. */
+const resolvedColumns = new Map();
 
 /** Turns one header into the key the server uses: normalized text plus its occurrence. */
-function headerKey(seen, raw) {
+function headerKey(seen, raw, marks) {
   const text = raw === null || raw === undefined ? '' : String(raw);
   const normalized = text.trim().toLowerCase();
   const occurrence = (seen.get(normalized) || 0) + 1;
@@ -34,7 +37,25 @@ function headerKey(seen, raw) {
   return {
     key: `${normalized}#${occurrence}`,
     header: occurrence > 1 ? `${text || '（空列名）'} (#${occurrence})` : (text || '（空列名）'),
+    keyField: Boolean(marks && marks.keyField),
+    blankColumn: Boolean(marks && marks.blankColumn),
   };
+}
+
+/** Marks of the columns of one product by lower case column header; empty when unknown. */
+async function productMarks(productId) {
+  if (!productId) {
+    return new Map();
+  }
+  try {
+    const schema = await get(`/api/products/${encodeURIComponent(productId)}`);
+    return new Map((schema.fields || []).map((field) => [
+      String(field.header || '').trim().toLowerCase(),
+      { keyField: field.keyField, blankColumn: field.blankColumn },
+    ]));
+  } catch (error) {
+    return new Map();
+  }
 }
 
 /** Columns of one export record, read from the preview headers. */
@@ -43,8 +64,19 @@ async function exportColumnsOf(exportId) {
   if (!columnCache.has(cacheKey)) {
     columnCache.set(cacheKey, (async () => {
       const preview = await get(`/api/exports/${encodeURIComponent(exportId)}/preview?limit=1`);
+      // the marks of the columns come from the product the record was exported from
+      let marks = new Map();
+      try {
+        const record = await get(`/api/exports/${encodeURIComponent(exportId)}`);
+        marks = await productMarks(record.productId);
+      } catch (error) {
+        marks = new Map();
+      }
       const seen = new Map();
-      return (preview.headers || []).map((raw) => headerKey(seen, raw));
+      const columns = (preview.headers || []).map((raw) => headerKey(seen, raw,
+        marks.get(String(raw || '').trim().toLowerCase())));
+      resolvedColumns.set(cacheKey, columns);
+      return columns;
     })().catch((error) => {
       columnCache.delete(cacheKey);
       throw error;
@@ -61,7 +93,9 @@ async function batchColumnsOf(batchId) {
       const batch = await get(`/api/batches/${encodeURIComponent(batchId)}`);
       const product = await get(`/api/products/${encodeURIComponent(batch.productId)}`);
       const seen = new Map();
-      return (product.fields || []).map((field) => headerKey(seen, field.header));
+      const columns = (product.fields || []).map((field) => headerKey(seen, field.header, field));
+      resolvedColumns.set(cacheKey, columns);
+      return columns;
     })().catch((error) => {
       columnCache.delete(cacheKey);
       throw error;
@@ -321,11 +355,19 @@ function renderCompare(result) {
   const host = ui.byId('drawerHost') || document.body;
   const backdrop = document.createElement('div');
   backdrop.className = 'drawer-backdrop';
+  // the columns of both sides are already in the cache of the pickers, the marks come from there
+  const marksOf = (side) => new Map((resolvedColumns.get(`${side.kind}:${side.id}`) || [])
+    .map((column) => [column.key, column]));
+  const leftMarks = marksOf(result.left);
+  const rightMarks = marksOf(result.right);
   const fieldRows = result.fields.map((field) => `
     <tr class="cmp-${field.status.toLowerCase()}">
-      <td class="mono">${ui.escapeHtml(field.fieldKey)}</td>
-      <td>${field.leftHeader === null ? '<span class="muted">—</span>' : ui.escapeHtml(field.leftHeader)}</td>
-      <td>${field.rightHeader === null ? '<span class="muted">—</span>' : ui.escapeHtml(field.rightHeader)}</td>
+      <td>${field.leftHeader === null
+    ? '<span class="muted">—</span>'
+    : `${ui.escapeHtml(field.leftHeader)}${fieldBadges(leftMarks.get(field.fieldKey))}`}</td>
+      <td>${field.rightHeader === null
+    ? '<span class="muted">—</span>'
+    : `${ui.escapeHtml(field.rightHeader)}${fieldBadges(rightMarks.get(field.fieldKey))}`}</td>
       <td class="num">${field.leftIndex || '—'}</td>
       <td class="num">${field.rightIndex || '—'}</td>
       <td>${ui.escapeHtml(STATUS_LABEL[field.status] || field.status)}</td>
@@ -333,7 +375,8 @@ function renderCompare(result) {
   const rowRows = result.rows.map((row, index) => {
     const values = row.values.map((value) => `
       <tr class="cmp-value">
-        <td>${ui.escapeHtml(value.header)}</td>
+        <td>${ui.escapeHtml(value.header)}${fieldBadges(
+        leftMarks.get(value.fieldKey) || rightMarks.get(value.fieldKey))}</td>
         <td class="mono">${value.leftValue === null
     ? '<span class="muted">（无）</span>' : ui.escapeHtml(value.leftValue)}</td>
         <td class="mono">${value.rightValue === null
@@ -396,10 +439,10 @@ function renderCompare(result) {
         <h4 class="cmp-section">列对比
           <label class="setting"><input type="checkbox" id="ecOnlyFieldDiff">仅差异</label></h4>
         <div class="table-wrap"><table class="cmp-table" id="ecFields"><thead><tr>
-          <th>列 Key</th><th>左侧名称</th><th>右侧名称</th><th class="num">左序</th>
+          <th>左侧名称</th><th>右侧名称</th><th class="num">左序</th>
           <th class="num">右序</th><th>状态</th>
         </tr></thead><tbody>${fieldRows
-    || '<tr><td colspan="6" class="empty">没有列</td></tr>'}</tbody></table></div>
+    || '<tr><td colspan="5" class="empty">没有列</td></tr>'}</tbody></table></div>
         ${result.rows.length ? `
           <h4 class="cmp-section">数据行对比（点击行展开差异列）
             <label class="setting"><input type="checkbox" id="ecOnlyRowDiff">仅差异</label></h4>

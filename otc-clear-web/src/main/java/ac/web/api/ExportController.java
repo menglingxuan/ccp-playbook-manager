@@ -310,14 +310,15 @@ public class ExportController {
     @GetMapping("/{id}/download")
     public ResponseEntity<Resource> download(@PathVariable String id) {
         var job = exportService.requireJob(tenantProvider.tenantId(), id);
-        Path path = exportService.requireFile(tenantProvider.tenantId(), id);
+        // the stored file keeps the numbered names of the blank columns; the download clears them
+        Resource body = exportService.downloadCsv(tenantProvider.tenantId(), id);
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(job.fileName(), StandardCharsets.UTF_8)
                 .build();
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
-                .body(new FileSystemResource(path));
+                .body(body);
     }
 
     /**

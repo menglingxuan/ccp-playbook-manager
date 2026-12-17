@@ -43,13 +43,23 @@ public final class CsvWriter {
 
     private static void writeRecord(Writer writer, CsvFormatOptions options, List<String> values)
             throws IOException {
+        writer.write(record(options, values));
+    }
+
+    /**
+     * One CSV record exactly as the writer renders it, without a byte order mark.
+     *
+     * @param values field texts, {@code null} is written as an empty field
+     */
+    public static String record(CsvFormatOptions options, List<String> values) {
+        StringBuilder text = new StringBuilder();
         for (int index = 0; index < values.size(); index++) {
             if (index > 0) {
-                writer.write(options.delimiter());
+                text.append(options.delimiter());
             }
-            writer.write(escape(values.get(index), options));
+            text.append(escape(values.get(index), options));
         }
-        writer.write(options.lineEnding());
+        return text.append(options.lineEnding()).toString();
     }
 
     static String escape(String value, CsvFormatOptions options) {

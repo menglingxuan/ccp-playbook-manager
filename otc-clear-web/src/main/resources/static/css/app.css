@@ -254,8 +254,14 @@ th.sortable:hover { color: var(--accent); }
 .badge.muted { background: var(--surface-2); color: var(--muted); }
 /* key field marker: the strongest badge of a field list, so the column is found at a glance */
 .badge.key-badge {
-  margin-left: 4px; padding: 1px 6px; font-size: 11px;
+  margin-left: 4px; padding: 1px 6px; font-size: 11px; vertical-align: middle;
   background: var(--accent); color: var(--on-accent, #fff);
+}
+/* blank column marker: the field was created from a column without a header name */
+.badge.blank-badge {
+  margin-left: 4px; padding: 1px 6px; font-size: 11px; vertical-align: middle;
+  background: var(--surface-2); color: var(--muted);
+  border: 1px dashed color-mix(in srgb, var(--muted) 55%, var(--border));
 }
 /* key field picker: one radio row per candidate column, scrolls when the list is long */
 .key-list {
@@ -431,10 +437,51 @@ th.sortable:hover { color: var(--accent); }
 .dropzone:hover, .dropzone.over { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .dropzone strong { display: block; font-size: 15px; color: var(--text); margin-bottom: 6px; }
 .params { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
-/* import wizard: the read window and the option checkboxes, split by a hairline rule */
-.params.wizard-params { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 10px; }
-.params.wizard-params > .range-field { flex: 1 1 420px; min-width: 0; }
-.params.wizard-params > .option-field { flex: 0 1 auto; min-width: 0; }
+/* import wizard: three stacked groups - the read window, the option pills and the CSV parse
+   options - so a growing set of switches wraps inside its own row instead of squeezing the others */
+.params.wizard-params { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 10px; }
+.params.wizard-params > .range-field { flex: 0 0 auto; min-width: 0; }
+.params.wizard-params > .option-field { flex: 0 0 auto; min-width: 0; }
+/* every switch of the option group is a pill: filled accent when checked, muted when disabled */
+.wiz-toggle-rows { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wiz-toggle-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.wiz-toggle-caption {
+  flex: 0 0 auto; padding-top: 5px; min-width: 26px;
+  font-size: 11.5px; color: var(--muted); white-space: nowrap;
+}
+.wiz-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.wiz-toggle { position: relative; display: inline-flex; }
+.params.wizard-params .wiz-toggle input {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
+  opacity: 0; margin: 0; cursor: pointer;
+}
+.wiz-toggle span {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 12px; white-space: nowrap;
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.wiz-toggle:hover span { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.wiz-toggle:has(input:checked) span {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.wiz-toggle:has(input:checked) span::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+}
+.wiz-toggle:has(input:focus-visible) span {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.wiz-toggle:has(input:disabled) span {
+  color: var(--muted); background: var(--surface-2); border-style: dashed; cursor: not-allowed;
+}
+.wiz-toggle:has(input:disabled) span::before { background: var(--muted); }
+.wiz-toggles .setting-custom {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 999px;
+  border: 1px dashed var(--border); background: none; font-size: 12px; line-height: 1.5;
+  color: var(--accent); white-space: nowrap;
+}
+.wiz-toggles .setting-custom:hover { border-color: var(--accent); background: var(--accent-bg); }
 /* a hairline rule between two blocks of one row; it stretches to the taller side */
 .v-sep { flex: 0 0 1px; align-self: stretch; width: 1px; min-height: 24px; background: var(--border); }
 .v-sep.short { align-self: center; height: 14px; min-height: 0; margin: 0 2px; }
@@ -492,22 +539,13 @@ th.sortable:hover { color: var(--accent); }
 .qf-warn { color: var(--warn); }
 .params.wizard-params .field > label { font-size: 11.5px; margin-bottom: 2px; }
 .params.wizard-params .field input, .params.wizard-params .field select { padding: 5px 8px; font-size: 12.5px; border-radius: 6px; }
-.params.wizard-params .setting-cols {
-  display: flex; align-items: flex-start; gap: 1px 18px; min-height: 0;
-}
-.params.wizard-params .setting-col {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0;
-}
-.params.wizard-params .setting-custom {
-  padding: 0; font-size: 12px; line-height: 1.5; color: var(--accent);
-}
 .params.wizard-params .setting-custom .chip { margin-left: 4px; font-size: 10.5px; padding: 0 5px; }
 .field .setting { display: inline-flex; align-items: center; gap: 5px; margin-bottom: 0; color: var(--text); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .field .setting input { width: 13px; height: 13px; }
 @media (max-width: 1180px) {
-  .params.wizard-params, .import-head { flex-wrap: wrap; }
+  .import-head { flex-wrap: wrap; }
   .v-sep { display: none; }
-  .params.wizard-params .setting-cols { gap: 4px 18px; }
+  .range-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 /* collapsible issue list so many problems do not stretch the page */
@@ -735,6 +773,8 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
   font-size: 12.5px; color: var(--text); cursor: pointer; white-space: nowrap;
 }
 .qf-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+/* an option that cannot apply to the current window (blank columns without a header row) is dimmed */
+.qf-toggle:has(input:disabled) { color: var(--muted); cursor: not-allowed; }
 .qf-toggles { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 14px; }
 /* the end column and end row can be pinned to the last cell that holds data */
 /* same single box treatment in the quick field dialog */
@@ -764,7 +804,7 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
 
 /* preview panels */
 .qf-panel {
-  position: relative; flex: 1 1 0; min-height: 74px; display: flex; flex-direction: column; padding: 6px;
+  position: relative; flex: 1 1 0; min-height: 44px; display: flex; flex-direction: column; padding: 6px;
   border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border);
   overflow: hidden;
 }
@@ -841,6 +881,37 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
 .qf-badge { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .qf-badge.is-new { color: var(--accent); background: var(--accent-bg); }
 .qf-badge.is-muted { color: var(--muted); background: var(--surface-2); }
+.qf-badge.is-blank { color: var(--indigo-fg); background: var(--indigo-bg); }
+.qf-name .qf-badge { margin-left: 6px; }
+/* columns without a header name, shared by the quick field and the import previews: a column that
+   is read takes a soft tint of the theme accent, a column that stays out of the import turns into a
+   neutral striped gutter with muted text so it reads as "skipped" without shouting */
+#qfRows th.blank-col, #qfRows td.blank-col,
+#previewTable th.blank-col, #previewTable tbody td.blank-col {
+  color: var(--muted);
+  background-color: var(--surface-2);
+  background-image: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--muted) 12%, transparent) 0 5px, transparent 5px 10px);
+}
+#qfRows th.blank-col.is-kept, #previewTable th.blank-col.is-kept {
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+  background-color: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
+  background-image: none;
+}
+#qfRows td.blank-col.is-kept, #previewTable tbody td.blank-col.is-kept {
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  background-image: none;
+}
+#qfRows tbody tr:hover td.blank-col, #previewTable tbody tr:hover td.blank-col {
+  background-color: var(--hover);
+  background-image: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--muted) 18%, transparent) 0 5px, transparent 5px 10px);
+}
+#qfRows tbody tr:hover td.blank-col.is-kept, #previewTable tbody tr:hover td.blank-col.is-kept {
+  background-color: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  background-image: none;
+}
 
 /* pager of the data preview */
 .qf-pager { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; }
@@ -889,8 +960,39 @@ th.col-unmapped, #previewTable tbody td.col-unmapped { background: var(--mark-bg
 .qf-stat.is-warn { color: var(--warn); background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 30%, var(--border)); }
 .qf-stat.is-muted { font-weight: 500; }
 
-/* the two previews share the leftover height of the dialog */
-.modal.qf-modal .qf-sec.qf-grow { flex: 1 1 0; min-height: 108px; }
+/* the two previews share the leftover height of the dialog and are resizable: the splitter between
+   them moves the boundary, and a preview dragged below its minimum folds down to its header */
+.qf-previews { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 9px; }
+.qf-previews > .qf-sec { flex: 1 1 0; min-height: 0; }
+.qf-previews > .qf-sec.is-folded { flex: 0 0 auto; }
+.qf-previews > .qf-sec.is-folded .qf-panel { display: none; }
+.qf-split {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
+  height: 14px; margin: -2px 0; cursor: row-resize; touch-action: none;
+  color: var(--muted); border-radius: 999px;
+}
+.qf-split:hover, .qf-split:focus-visible { color: var(--accent); outline: none; }
+.qf-split-grip {
+  display: inline-flex; align-items: center; justify-content: center; height: 13px; padding: 0 16px;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+  transition: border-color .15s ease, background .15s ease;
+}
+.qf-split:hover .qf-split-grip, .qf-split:focus-visible .qf-split-grip {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-bg);
+}
+body.qf-resizing, body.qf-resizing * { cursor: row-resize !important; user-select: none !important; }
+/* a preview header carries a chevron that folds the panel and unfolds it again */
+.qf-fold {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.qf-fold:hover, .qf-fold:focus-visible {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-bg); outline: none;
+}
+.qf-fold .ico { transition: transform .18s ease; }
+.qf-sec.is-folded .qf-fold .ico { transform: rotate(-90deg); }
 
 /* ---------- misc ---------- */
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13px; }
@@ -1436,6 +1538,9 @@ input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .55; }
 .switch.on .switch-thumb { background: var(--accent); transform: translateX(16px); }
 .switch input:focus-visible + .switch-track { box-shadow: 0 0 0 3px var(--accent-bg); }
 .switch.on .switch-label { color: var(--accent); }
+/* the switch cannot be moved: the product holds a field created from a column without a header name */
+.switch.is-locked { cursor: not-allowed; opacity: .6; }
+.switch.is-locked .switch-track { border-style: dashed; }
 .table-dense th.col-switch, .table-dense td.col-switch { width: 92px; text-align: center; }
 .table-dense td.col-switch .switch { justify-content: center; margin: 0 auto; }
 

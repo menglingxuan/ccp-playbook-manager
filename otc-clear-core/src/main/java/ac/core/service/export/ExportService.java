@@ -22,18 +22,25 @@ import ac.domain.casefile.CellTexts;
 import ac.core.service.settings.SettingsService;
 import ac.domain.casefile.ValidationIssue;
 import ac.domain.export.CsvFormatOptions;
+import ac.domain.export.CsvHeaderRewriter;
 import ac.domain.export.CsvWriter;
 import ac.domain.export.ManagedColumnScope;
 import ac.domain.layout.ManagedColumnKeys;
 import ac.domain.product.FieldCodec;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
+import ac.domain.table.CsvParseOptions;
 import ac.domain.table.CsvTableReader;
 import ac.domain.table.RawRow;
 import ac.domain.table.RawTable;
+import ac.domain.table.TableLimits;
 import ac.domain.table.WorkbookRecalculator;
+import java.io.BufferedInputStream;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,6 +55,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -236,6 +246,11 @@ public class ExportService {
         List<List<String>> rows = content.rows();
         List<ExportResult.ExportOverrideView> overrides = overrideViews(resolved.overlay());
         CsvFormatOptions options = resolved.options();
+        // the numbered names of the blank columns are remembered in the record, so a later download
+        // can clear them again whatever happened to the product definition in the meantime
+        boolean clearBlankNames = request.options() == null || request.options().blankHeadersEnabled();
+        List<String> blankColumns = clearBlankNames
+                ? blankColumnHeaders(selection, resolved.columns()) : List.of();
 
         Path temp = directory.resolve(fileName + ".tmp");
         Path target = dataLayout.resolveInside(directory, fileName);
@@ -279,6 +294,11 @@ public class ExportService {
         storedOptions.put("lineEnding", options.lineEnding().equals("\n") ? "LF" : "CRLF");
         // stored so the row browser knows whether the first record of the file is a header
         storedOptions.put("includeHeader", options.includeHeader());
+        // whether a download clears the blank column names, and which names those are
+        storedOptions.put("blankHeaders", clearBlankNames);
+        if (!blankColumns.isEmpty()) {
+            storedOptions.put("blankColumnHeaders", blankColumns);
+        }
         if (!overrides.isEmpty()) {
             storedOptions.put("overrides", overrides);
         }
@@ -291,6 +311,10 @@ public class ExportService {
         // the workbook of the recalculation is kept with the record: it holds the formulas and the
         // values they were computed from, which is what a failed formula has to be traced in
         if (Files.isRegularFile(workbook)) {
+            if (!blankColumns.isEmpty() && resolved.batch() != null) {
+                WorkbookRecalculator.clearHeaderNames(workbook, resolved.batch().sheetName(),
+                        resolved.batch().headerRowIndex(), blankColumns);
+            }
             Map<String, Object> kept = new LinkedHashMap<>();
             kept.put("fileName", workbook.getFileName().toString());
             kept.put("storagePath", dataLayout.tenantRoot(tenantId).relativize(workbook).toString()
@@ -633,6 +657,105 @@ public class ExportService {
                 .orElseThrow(() -> ApiException.notFound("Export " + exportId + " does not exist"));
     }
 
+    /** Header texts of the exported columns whose field was created from a column without a name. */
+    private static List<String> blankColumnHeaders(Selection selection, List<Column> columns) {
+        List<String> headers = new ArrayList<>();
+        for (Column column : columns) {
+            if (column.fieldKey() == null) {
+                continue;
+            }
+            FieldDef field = selection.schema().byKey().get(column.fieldKey());
+            if (field != null && field.blankColumn()) {
+                headers.add(column.header());
+            }
+        }
+        return headers;
+    }
+
+    /** Remembered names of the blank columns of a record, empty when its download keeps them. */
+    private List<String> blankHeaderNames(ExportJobRow job) {
+        Map<String, Object> stored = json.toMapOrEmpty(job.optionsJson());
+        if (Boolean.FALSE.equals(stored.get("blankHeaders"))) {
+            return List.of();
+        }
+        if (!(stored.get("blankColumnHeaders") instanceof List<?> values)) {
+            return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        for (Object value : values) {
+            if (value != null) {
+                names.add(String.valueOf(value));
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The stored CSV of one record as it is downloaded.
+     *
+     * <p>A record exported from a definition that holds blank columns keeps their numbered names in
+     * its stored file, because the browser and the diff panels need them; the download clears them
+     * again so the file matches the shape of the source. Everything after the header record is
+     * streamed straight from the stored file.
+     *
+     * @param tenantId bound tenant
+     * @param exportId record to download
+     * @return the file resource, rewritten header or not
+     */
+    public Resource downloadCsv(String tenantId, String exportId) {
+        ExportJobRow job = requireJob(tenantId, exportId);
+        Path path = requireFile(tenantId, exportId);
+        List<String> blank = blankHeaderNames(job);
+        CsvFormatOptions format = storedFormat(job);
+        if (blank.isEmpty() || !format.includeHeader()) {
+            return new FileSystemResource(path);
+        }
+        try {
+            CsvHeaderRewriter.Rewritten rewritten = CsvHeaderRewriter.rewrite(path, format, blank);
+            if (rewritten == null) {
+                return new FileSystemResource(path);
+            }
+            InputStream rest = new BufferedInputStream(Files.newInputStream(path));
+            rest.skipNBytes(rewritten.restOffset());
+            long length = rewritten.head().length + (Files.size(path) - rewritten.restOffset());
+            return new RewrittenCsvResource(new SequenceInputStream(
+                    new ByteArrayInputStream(rewritten.head()), rest), length);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Cannot clear the blank column names of export {}: {}", exportId, e.toString());
+            return new FileSystemResource(path);
+        }
+    }
+
+    /** Options a stored file was written with, enough to render its header record again. */
+    private CsvFormatOptions storedFormat(ExportJobRow job) {
+        Map<String, Object> stored = json.toMapOrEmpty(job.optionsJson());
+        CsvParseOptions parse = parseOptions(job);
+        char delimiter = parse.delimiter() == null
+                ? CsvFormatOptions.DEFAULT.delimiter() : parse.delimiter();
+        String lineEnding = parse.lineEnding() == null
+                ? CsvFormatOptions.DEFAULT.lineEnding() : parse.lineEnding();
+        boolean includeHeader = !(stored.get("includeHeader") instanceof Boolean value) || value;
+        return new CsvFormatOptions(delimiter, Boolean.TRUE.equals(stored.get("quoteAll")),
+                includeHeader, lineEnding, Boolean.TRUE.equals(stored.get("bom")),
+                ManagedColumnScope.ALL, true, List.of());
+    }
+
+    /** Stream of a stored CSV whose header record was rewritten; the length is known in advance. */
+    private static final class RewrittenCsvResource extends InputStreamResource {
+
+        private final long length;
+
+        RewrittenCsvResource(InputStream source, long length) {
+            super(source);
+            this.length = length;
+        }
+
+        @Override
+        public long contentLength() {
+            return length;
+        }
+    }
+
     /** Resolves the download path and verifies it stays inside the tenant directory. */
     public Path requireFile(String tenantId, String exportId) {
         ExportJobRow job = requireJob(tenantId, exportId);
@@ -671,19 +794,24 @@ public class ExportService {
         ExportJobRow job = requireJob(tenantId, exportId);
         Path path = requireFile(tenantId, exportId);
         int wanted = Math.max(1, Math.min(limit, cap));
+        CsvParseOptions parse = parseOptions(job);
+        // a record exported without headers reads its first line as data, so the column names are
+        // synthesized the same way the browser console names them
+        boolean withHeader = includeHeader(job, path, parse);
         RawTable table;
         try {
-            table = CsvTableReader.readLimited(path, wanted + 2);
+            table = CsvTableReader.readLimited(path, wanted + 2, TableLimits.DEFAULT, parse);
         } catch (RuntimeException e) {
             throw new ApiException(ac.core.common.ErrorCode.INTERNAL_ERROR,
                     "Cannot read the export file: " + e.getMessage());
         }
-        List<String> headers = table.rowCount() == 0 ? List.of() : table.headerTexts(0);
-        int available = Math.max(0, table.rowCount() - 1);
+        List<String> headers = headersOf(table, withHeader);
+        int firstRow = withHeader ? 1 : 0;
+        int available = Math.max(0, table.rowCount() - firstRow);
         int shown = Math.min(available, wanted);
         List<List<String>> rows = new ArrayList<>(shown);
         for (int index = 0; index < shown; index++) {
-            RawRow row = table.row(index + 1);
+            RawRow row = table.row(firstRow + index);
             List<String> cells = new ArrayList<>(headers.size());
             for (int column = 0; column < headers.size(); column++) {
                 cells.add(row.text(column));
@@ -692,6 +820,53 @@ public class ExportService {
         }
         return new ExportPreview(exportId, job.fileName(), job.rowCount(), shown, job.rowCount() > shown,
                 headers, rows);
+    }
+
+    /** Column names of a stored file; a headerless record gets synthesized names like the browser. */
+    private static List<String> headersOf(RawTable table, boolean withHeader) {
+        if (table.rowCount() == 0) {
+            return List.of();
+        }
+        if (withHeader) {
+            return table.headerTexts(0);
+        }
+        int width = table.row(0).texts().length;
+        List<String> headers = new ArrayList<>(width);
+        for (int index = 0; index < width; index++) {
+            headers.add("$col" + (index + 1));
+        }
+        return headers;
+    }
+
+    /** Delimiter and record separator the stored file was written with. */
+    CsvParseOptions parseOptions(ExportJobRow job) {
+        Map<String, Object> stored = json.toMapOrEmpty(job.optionsJson());
+        Object delimiter = stored.get("delimiter");
+        Object lineEnding = stored.get("lineEnding");
+        try {
+            return CsvParseOptions.of(delimiter == null ? null : String.valueOf(delimiter),
+                    lineEnding == null ? null : String.valueOf(lineEnding));
+        } catch (IllegalArgumentException e) {
+            return CsvParseOptions.DEFAULT;
+        }
+    }
+
+    /**
+     * True when the stored file starts with a header row.
+     *
+     * <p>New records say so in their options; a record written before that field was stored is measured
+     * against its recorded row count, which is one less than the record count of the file.
+     */
+    boolean includeHeader(ExportJobRow job, Path path, CsvParseOptions parse) {
+        Object stored = json.toMapOrEmpty(job.optionsJson()).get("includeHeader");
+        if (stored instanceof Boolean value) {
+            return value;
+        }
+        try {
+            return CsvTableReader.bounds(path, TableLimits.DEFAULT, parse)[0] > job.rowCount();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** Preview payload of one export record. */
@@ -976,7 +1151,8 @@ public class ExportService {
         return overlay.items().stream()
                 .map(resolved -> new ExportResult.ExportOverrideView(resolved.fieldKey(),
                         resolved.field().header(), resolved.mode().name(),
-                        caseService.overrideDisplay(resolved)))
+                        caseService.overrideDisplay(resolved), resolved.field().isKey(),
+                        resolved.field().blankColumn()))
                 .toList();
     }
 

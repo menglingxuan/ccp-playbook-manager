@@ -27,7 +27,8 @@ public enum DefinitionTable {
     BASE_FIELD(DefinitionScope.PRODUCT, "BASE_FIELD",
             List.of("base_id", "field_key", "header", "display_name", "aliases",
                     "value_type_id", "role_id", "tags", "required", "business_key", "key_flag",
-                    "sort_order", "remark", "format_hint", "clone_pattern", "validation_expr")),
+                    "sort_order", "remark", "format_hint", "clone_pattern", "validation_expr",
+                    "blank_column")),
 
     PRODUCT(DefinitionScope.PRODUCT, "PRODUCT",
             List.of("base_id", "id", "name", "nick_name", "description", "status",
@@ -36,7 +37,7 @@ public enum DefinitionTable {
     PRODUCT_FIELD(DefinitionScope.PRODUCT, "PRODUCT_FIELD",
             List.of("product_id", "field_key", "header", "display_name", "aliases", "value_type_id",
                     "role_id", "tags", "required", "business_key", "key_flag", "sort_order", "remark",
-                    "format_hint", "clone_pattern", "validation_expr")),
+                    "format_hint", "clone_pattern", "validation_expr", "blank_column")),
 
     META_SET(DefinitionScope.META, "META_SET",
             List.of("id", "name", "nick_name", "description", "built_in", "sort_order", "type")),

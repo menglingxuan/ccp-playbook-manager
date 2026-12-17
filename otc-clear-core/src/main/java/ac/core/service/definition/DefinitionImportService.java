@@ -254,6 +254,7 @@ public class DefinitionImportService {
         }
         // the grouping of the sets is not a column of the file: it is read back from the prefixes
         writer.regroupMetaSets();
+        writer.enforceBlankColumnStrictness();
         writer.refreshSchemaHashes();
 
         Result result = new Result(stored.plan().scope().name(), mode.name(), writer.created, writer.updated,
@@ -897,6 +898,7 @@ public class DefinitionImportService {
                 || stored.required() != row.getBoolean("required", false)
                 || stored.businessKey() != row.getBoolean("business_key", true)
                 || stored.keyFlag() != row.getBoolean("key_flag", false)
+                || stored.blankColumn() != row.getBoolean("blank_column", false)
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || !sameText(stored.remark(), row.get("remark"))
                 || !sameText(stored.formatHint(), formatHint(row))
@@ -922,6 +924,7 @@ public class DefinitionImportService {
                 || stored.required() != row.getBoolean("required", false)
                 || stored.businessKey() != row.getBoolean("business_key", true)
                 || stored.keyFlag() != row.getBoolean("key_flag", false)
+                || stored.blankColumn() != row.getBoolean("blank_column", false)
                 || stored.sortOrder() != row.getInt("sort_order", 0)
                 || !sameText(stored.remark(), row.get("remark"))
                 || !sameText(stored.formatHint(), formatHint(row))
@@ -1182,7 +1185,8 @@ public class DefinitionImportService {
                     row.get("value_type_id"), row.get("role_id"), row.getList("tags"),
                     row.getBoolean("required", false), row.getBoolean("business_key", true),
                     row.getBoolean("key_flag", false), row.getInt("sort_order", 0), row.get("remark"),
-                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"));
+                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"),
+                    row.getBoolean("blank_column", false));
         }
 
         private ProductRepository.ProductRow productRow(DefinitionBundle.Row row) {
@@ -1215,7 +1219,8 @@ public class DefinitionImportService {
                     row.getList("aliases"), row.get("value_type_id"), row.get("role_id"), row.getList("tags"),
                     row.getBoolean("required", false), row.getBoolean("business_key", true),
                     row.getBoolean("key_flag", false), row.getInt("sort_order", 0), row.get("remark"),
-                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"));
+                    formatHint(row), row.get("clone_pattern"), row.get("validation_expr"),
+                    row.getBoolean("blank_column", false));
         }
 
         /** Field row of an update: the base field of the same key may have been re-created. */
@@ -1300,6 +1305,24 @@ public class DefinitionImportService {
                 if (best != null && !best.equals(set.groupId())) {
                     meta.updateSet(tenantId, set.id(), set.name(), set.nickName(), set.description(),
                             set.sortOrder(), set.setType(), best, now);
+                }
+            }
+        }
+
+        /**
+         * Re-reads the restored definitions and keeps the strict matching invariant: a product that
+         * holds a field created from a column without a header name has to stay strict.
+         */
+        private void enforceBlankColumnStrictness() {
+            for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
+                if (product.strictMatch()) {
+                    continue;
+                }
+                boolean blank = products.listFields(tenantId, product.id()).stream()
+                        .anyMatch(ProductRepository.ProductFieldRow::blankColumn);
+                if (blank) {
+                    products.update(product.id(), product.name(), product.nickName(),
+                            product.description(), true, now);
                 }
             }
         }

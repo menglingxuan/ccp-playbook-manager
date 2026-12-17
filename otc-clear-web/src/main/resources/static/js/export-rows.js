@@ -4,6 +4,7 @@ import { parseScopedQuery, QUERY_HELP } from './query.js';
 import {
   bindValueShapeHover, hideValuePopover, matchesValueFilter, valueModeOptionsHtml,
 } from './value-shape.js';
+import { fieldBadges } from './field-badges.js';
 
 /*
  * Vertical view of the stored rows of one export record, shared by the export list and the export
@@ -102,6 +103,8 @@ export function openExportVerticalDrawer(item, startRow = 0, options = {}) {
     index: Math.max(0, startRow),
     /** Value type by lower case column header, filled from the product definition. */
     types: new Map(),
+    /** Key mark and blank column mark by lower case column header, from the same definition. */
+    marks: new Map(),
     /** Value type label to display name, the options of the type filter. */
     typeOptions: new Map(),
   };
@@ -131,7 +134,9 @@ export function openExportVerticalDrawer(item, startRow = 0, options = {}) {
         (schema.fields || []).forEach((field) => {
           const valueType = field.valueTypeLabel && field.valueTypeLabel.trim()
             ? field.valueTypeLabel.trim() : (field.type || '');
-          state.types.set(String(field.header || '').trim().toLowerCase(), valueType);
+          const name = String(field.header || '').trim().toLowerCase();
+          state.types.set(name, valueType);
+          state.marks.set(name, { keyField: field.keyField, blankColumn: field.blankColumn });
           if (valueType) {
             state.typeOptions.set(valueType, ui.typeLabel(valueType));
           }
@@ -246,6 +251,7 @@ export function openExportVerticalDrawer(item, startRow = 0, options = {}) {
         header,
         column,
         type: state.types.get(String(header || '').trim().toLowerCase()) || '',
+        marks: state.marks.get(String(header || '').trim().toLowerCase()) || null,
         value: cells[column] === undefined || cells[column] === null ? '' : String(cells[column]),
       }))
       .filter((entry) => {
@@ -265,7 +271,7 @@ export function openExportVerticalDrawer(item, startRow = 0, options = {}) {
       return `
         <div class="vrow exp-vrow">
           <div class="vcol-no" title="第 ${entry.column + 1} 列">${entry.column + 1}</div>
-          <div class="vkey">${ui.escapeHtml(entry.header)}${failure
+          <div class="vkey">${ui.escapeHtml(entry.header)}${fieldBadges(entry.marks)}${failure
     ? `<span class="exp-err-badge" title="${ui.escapeHtml(
       `公式重算错误：${failure.error || '无法计算'}${failure.formula ? `\n公式：${failure.formula}` : ''}`)}">${
       ui.icon('alert', 11)}</span>` : ''}</div>

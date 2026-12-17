@@ -23,10 +23,25 @@ import java.util.Locale;
  *                       as {@code BUSINESS})
  * @param formulaAsValue export the cached value instead of the formula text
  * @param columns        ordered field keys of {@code CUSTOM}, ignored for the other scopes
+ * @param blankHeaders   true (the default) when the numbered names of the blank columns are cleared
+ *                       again on download, false to keep them in the downloaded file
  */
 public record CsvOptionsPatch(String delimiter, Boolean quoteAll, Boolean includeHeader,
         String lineEnding, Boolean bom, String managedColumns, Boolean formulaAsValue,
-        List<String> columns) {
+        List<String> columns, Boolean blankHeaders) {
+
+    /** Patch without the blank column option, which defaults to enabled. */
+    public CsvOptionsPatch(String delimiter, Boolean quoteAll, Boolean includeHeader,
+            String lineEnding, Boolean bom, String managedColumns, Boolean formulaAsValue,
+            List<String> columns) {
+        this(delimiter, quoteAll, includeHeader, lineEnding, bom, managedColumns, formulaAsValue,
+                columns, null);
+    }
+
+    /** True when the remembered names of the blank columns are cleared again on download. */
+    public boolean blankHeadersEnabled() {
+        return blankHeaders == null || blankHeaders;
+    }
 
     /** Resolves this patch against the stored defaults. */
     public CsvFormatOptions merge(CsvFormatOptions defaults) {

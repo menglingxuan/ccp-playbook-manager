@@ -96,8 +96,17 @@ public class ProductDefinitionService {
      * @param valueTypeId value type chosen in the dialog, {@code null} or blank means text
      * @param format      value format spec ({@code TYPE|pattern}), {@code null} or blank means the
      *                    automatic recognition of every supported spelling
+     * @param blankColumn true when the column carries no header name and the dialog numbered it
+     *                    {@code $colN}: the field keeps the mark until it is renamed and holds the
+     *                    definition in strict matching mode
      */
-    public record QuickField(String header, boolean required, String valueTypeId, String format) {
+    public record QuickField(String header, boolean required, String valueTypeId, String format,
+            boolean blankColumn) {
+
+        /** A field with a name of its own, the shape of every manual field import. */
+        public QuickField(String header, boolean required, String valueTypeId, String format) {
+            this(header, required, valueTypeId, format, false);
+        }
     }
 
     private final BaseProductRepository baseRepository;
@@ -297,6 +306,10 @@ public class ProductDefinitionService {
      * <p>Headers already present on the base product are skipped so the import stays idempotent; a
      * header that appears twice inside the input yields two fields, exactly like the source file.
      *
+     * <p>A column without a header name leaves its mark on the field, and a definition holding such a
+     * field must stay in strict matching mode: the products of the base product are switched over
+     * together with the import.
+     *
      * @return field keys that were created
      */
     @Transactional
@@ -308,6 +321,7 @@ public class ProductDefinitionService {
         MetaLookup.Lookup lookup = metaLookup.load(tenantId);
         int order = baseRepository.maxFieldOrder(baseProductId);
         List<String> created = new ArrayList<>();
+        boolean blank = false;
         for (QuickField field : fields) {
             String header = field.header() == null ? "" : field.header().trim();
             if (header.isEmpty() || existing.contains(header.toLowerCase(Locale.ROOT))) {
@@ -320,14 +334,35 @@ public class ProductDefinitionService {
             BaseFieldRow row = new BaseFieldRow(Ids.newId(), tenantId, baseProductId, fieldKey, header,
                     header, List.of(), valueTypeId, RequiredMeta.BUSINESS_ID, List.of(),
                     field.required(), true, false, order, null,
-                    requireFormat(lookup, valueTypeId, field.format(), ""), "", null);
+                    requireFormat(lookup, valueTypeId, field.format(), ""), "", null,
+                    field.blankColumn());
             baseRepository.insertField(row);
             created.add(fieldKey);
+            blank = blank || field.blankColumn();
         }
         refreshBaseHash(tenantId, baseProductId);
+        if (blank) {
+            forceStrictProducts(tenantId, baseProductId);
+        }
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_PRODUCT, baseProductId, "IMPORT_FIELDS",
                 Map.of("headers", fields.size(), "created", created.size()));
         return created;
+    }
+
+    /**
+     * Switches every product of a base product to strict matching.
+     *
+     * <p>A base definition that holds a field created from a column without a header name can only be
+     * imported position by position, so its products are turned strict as soon as such a field
+     * appears — including the products created later, see {@link #createProduct}.
+     */
+    private void forceStrictProducts(String tenantId, String baseProductId) {
+        LocalDateTime now = time.nowUtc();
+        if (productRepository.setStrictMatchByBaseProduct(tenantId, baseProductId, now) > 0) {
+            for (ProductRow product : productRepository.listByBaseProduct(tenantId, baseProductId)) {
+                refreshProductHash(tenantId, product.id());
+            }
+        }
     }
 
     /** Wraps plain headers into all required text quick fields, the behaviour of the header import. */
@@ -439,7 +474,7 @@ public class ProductDefinitionService {
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), true, false, order, request.remark(),
                 requireFormat(lookup, spec.valueTypeId(), request.format(), ""), "",
-                normalizedExpr);
+                normalizedExpr, false);
         baseRepository.insertField(row);
         refreshBaseHash(tenantId, baseProductId);
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_BASE_FIELD, row.id(), "CREATE",
@@ -466,7 +501,8 @@ public class ProductDefinitionService {
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), existing.businessKey(), existing.keyFlag(), order,
                 request.remark(), requireFormat(lookup, spec.valueTypeId(), request.format(),
-                        existing.formatHint()), existing.clonePattern(), normalizedExpr);
+                        existing.formatHint()), existing.clonePattern(), normalizedExpr,
+                keptBlank(existing.header(), existing.blankColumn(), spec.header()));
         baseRepository.updateField(updated, time.nowUtc());
         propagateBaseField(tenantId, updated, existing.validationExpr());
         refreshBaseHash(tenantId, baseProductId);
@@ -528,12 +564,15 @@ public class ProductDefinitionService {
         Set<String> excluded = new LinkedHashSet<>(excludedFieldKeys == null ? List.of() : excludedFieldKeys);
 
         LocalDateTime now = time.nowUtc();
+        List<BaseFieldRow> baseFields = baseRepository.listFields(tenantId, baseProductId);
+        // a definition that holds a column without a header name can only be matched positionally
+        boolean strict = baseFields.stream().anyMatch(BaseFieldRow::blankColumn);
         ProductRow row = new ProductRow(Ids.newId(), tenantId, base.id(),
-                displayName, nick, description, "ACTIVE", false, null, now, now);
+                displayName, nick, description, "ACTIVE", strict, null, now, now);
         productRepository.insert(row);
 
         int order = 0;
-        for (BaseFieldRow field : baseRepository.listFields(tenantId, baseProductId)) {
+        for (BaseFieldRow field : baseFields) {
             if (excluded.contains(field.fieldKey())) {
                 continue;
             }
@@ -553,6 +592,12 @@ public class ProductDefinitionService {
         String newName = name == null || name.isBlank() ? product.name() : name.trim();
         String newDescription = description == null ? product.description() : description;
         boolean strict = strictMatch == null ? product.strictMatch() : strictMatch;
+        if (!strict && hasBlankColumn(product)) {
+            throw new ApiException(ErrorCode.CONFLICT,
+                    "Product '" + product.name() + "' holds a field created from a column without a header"
+                            + " name, so it has to stay in strict matching mode; rename those fields first",
+                    Map.of("productId", productId, "blankColumns", true));
+        }
         if (productRepository.nameTaken(tenantId, product.baseProductId(), newName, productId)) {
             throw new ApiException(ErrorCode.CONFLICT,
                     "Product '" + newName + "' already exists on this base product");
@@ -589,7 +634,8 @@ public class ProductDefinitionService {
         ProductFieldRow row = new ProductFieldRow(Ids.newId(), tenantId, productId, null, spec.fieldKey(),
                 spec.header(), request.displayName(), spec.aliases(), spec.valueTypeId(), spec.roleId(),
                 spec.tags(), request.required(), true, false, order, request.remark(),
-                requireFormat(lookup, spec.valueTypeId(), request.format(), ""), "", normalizedExpr);
+                requireFormat(lookup, spec.valueTypeId(), request.format(), ""), "", normalizedExpr,
+                false);
         productRepository.insertField(row, time.nowUtc());
         renumberProductFields(tenantId, productId);
         refreshProductHash(tenantId, productId);
@@ -615,7 +661,9 @@ public class ProductDefinitionService {
      * Creates one text/business field per quick field entry inside a product of a standalone base
      * product, honouring the required flag of each entry.
      *
-     * <p>Headers already present on the product are skipped, so the import stays idempotent.
+     * <p>Headers already present on the product are skipped, so the import stays idempotent. A column
+     * without a header name marks its field and switches the product to strict matching, which is the
+     * only way such a column can be matched again.
      *
      * @return field keys that were created
      */
@@ -629,6 +677,7 @@ public class ProductDefinitionService {
         int order = maxProductFieldOrder(tenantId, productId);
         LocalDateTime now = time.nowUtc();
         List<String> created = new ArrayList<>();
+        boolean blank = false;
         for (QuickField field : fields) {
             String header = field.header() == null ? "" : field.header().trim();
             if (header.isEmpty() || existing.contains(header.toLowerCase(Locale.ROOT))) {
@@ -641,8 +690,16 @@ public class ProductDefinitionService {
                     fieldKey, header, header, List.of(), requireValueType(lookup, field),
                     RequiredMeta.BUSINESS_ID, List.of(), field.required(), true, false, order, null,
                     requireFormat(lookup, requireValueType(lookup, field), field.format(), ""), "",
-                    null), now);
+                    null, field.blankColumn()), now);
             created.add(fieldKey);
+            blank = blank || field.blankColumn();
+        }
+        if (blank) {
+            ProductRow product = requireProduct(tenantId, productId);
+            if (!product.strictMatch()) {
+                productRepository.update(productId, product.name(), product.nickName(),
+                        product.description(), true, now);
+            }
         }
         refreshProductHash(tenantId, productId);
         audit.record(tenantId, AuditModule.PRODUCT_DEFINITION, AuditService.ENTITY_PRODUCT, productId,
@@ -806,7 +863,8 @@ public class ProductDefinitionService {
                 update.tags(), update.required(), existing.businessKey(),
                 existing.keyFlag(), order, update.remark(),
                 requireFormat(lookup, valueTypeId, update.format(), existing.formatHint()),
-                existing.clonePattern(), validationExpr);
+                existing.clonePattern(), validationExpr,
+                keptBlank(existing.header(), existing.blankColumn(), header));
         productRepository.updateField(updated, time.nowUtc());
         renumberProductFields(tenantId, productId);
         refreshProductHash(tenantId, productId);
@@ -899,6 +957,16 @@ public class ProductDefinitionService {
 
     private record FieldSpec(String fieldKey, String header, List<String> aliases, String valueTypeId,
             String roleId, List<String> tags) {
+    }
+
+    /**
+     * Keeps the blank column mark of a field when its name did not change, and drops it when it did.
+     *
+     * <p>The mark says "this field is the numbering of a nameless column"; as soon as the name is
+     * replaced the field is an ordinary one, while saving the same name keeps it.
+     */
+    private static boolean keptBlank(String previousHeader, boolean blankColumn, String newHeader) {
+        return blankColumn && ColumnNames.same(previousHeader, newHeader);
     }
 
     /**
@@ -1054,7 +1122,8 @@ public class ProductDefinitionService {
                 baseField.aliases(), baseField.valueTypeId(), baseField.roleId(), copy.tags(), required,
                 baseField.businessKey(), baseField.keyFlag(), copy.sortOrder(), copy.remark(),
                 baseField.formatHint(), baseField.clonePattern(),
-                inherited ? baseField.validationExpr() : copy.validationExpr());
+                inherited ? baseField.validationExpr() : copy.validationExpr(),
+                baseField.blankColumn());
         productRepository.updateField(updated, now);
     }
 
@@ -1063,7 +1132,7 @@ public class ProductDefinitionService {
                 baseField.header(), baseField.displayName(), baseField.aliases(), baseField.valueTypeId(),
                 baseField.roleId(), baseField.tags(), baseField.required(), baseField.businessKey(),
                 baseField.keyFlag(), sortOrder, baseField.remark(), baseField.formatHint(),
-                baseField.clonePattern(), baseField.validationExpr());
+                baseField.clonePattern(), baseField.validationExpr(), baseField.blankColumn());
     }
 
     /**
@@ -1295,9 +1364,28 @@ public class ProductDefinitionService {
         List<ProductFieldRow> fields = productRepository.listFields(tenantId, row.id());
         long caseCount = caseRepository.countByProduct(tenantId, row.id());
         boolean definitionValid = row.strictMatch() || !hasDuplicateTradeHeaders(fields);
+        boolean blankColumns = fields.stream().anyMatch(ProductFieldRow::blankColumn)
+                || hasBlankBaseColumn(tenantId, row.baseProductId());
         return new ProductSummary(row.id(), row.baseProductId(), row.name(),
                 row.nickName(), row.description(), row.status(), row.strictMatch(), fields.size(),
-                caseCount, row.schemaHash(), definitionValid);
+                caseCount, row.schemaHash(), definitionValid, blankColumns);
+    }
+
+    /**
+     * True when the definition of a product holds a column without a header name: either one of its
+     * own fields carries the mark or its base definition does, which covers an inheriting product
+     * whose copies were not synced yet.
+     */
+    private boolean hasBlankColumn(ProductRow product) {
+        return productRepository.listFields(product.tenantId(), product.id()).stream()
+                .anyMatch(ProductFieldRow::blankColumn)
+                || hasBlankBaseColumn(product.tenantId(), product.baseProductId());
+    }
+
+    /** True when the base definition holds a field created from a column without a header name. */
+    private boolean hasBlankBaseColumn(String tenantId, String baseProductId) {
+        return baseRepository.listFields(tenantId, baseProductId).stream()
+                .anyMatch(BaseFieldRow::blankColumn);
     }
 
     /** True when two non managed fields of the product declare the same column name. */
@@ -1320,7 +1408,7 @@ public class ProductDefinitionService {
                 field.aliases(), field.valueTypeId(), spec.label(), spec.fieldType().name(),
                 field.roleId(), lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()),
                 field.tags(), field.required(), field.keyFlag(), field.sortOrder(), field.remark(),
-                field.validationExpr(), field.formatHint());
+                field.validationExpr(), field.formatHint(), field.blankColumn());
     }
 
     private ProductFieldView toProductFieldView(ProductFieldRow field, BaseFieldRow baseField,
@@ -1332,7 +1420,8 @@ public class ProductDefinitionService {
                 spec.fieldType().name(), field.roleId(),
                 lookup.roleLabels().getOrDefault(field.roleId(), field.roleId()), field.tags(),
                 field.required(), baseField != null && baseField.required(), field.keyFlag(),
-                field.sortOrder(), baseSortOrder, field.remark(), field.validationExpr(), field.formatHint());
+                field.sortOrder(), baseSortOrder, field.remark(), field.validationExpr(),
+                field.formatHint(), field.blankColumn());
     }
 
     /** Raw meta items, exposed for the definition screens. */

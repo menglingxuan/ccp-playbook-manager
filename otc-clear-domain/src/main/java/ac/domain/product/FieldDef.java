@@ -19,6 +19,7 @@ import java.util.List;
  * @param headerOccurrence 1-based occurrence index among fields sharing the same column name
  * @param tags             free form labels declared by the field meta information
  * @param enumValues       allowed values when {@code type} is {@link FieldType#ENUM}
+ * @param blankColumn      true when the field was created from a column without a header name
  */
 public record FieldDef(
         String key,
@@ -34,12 +35,21 @@ public record FieldDef(
         String clonePattern,
         int headerOccurrence,
         List<String> tags,
-        List<String> enumValues) {
+        List<String> enumValues,
+        boolean blankColumn) {
 
     public FieldDef {
         aliases = aliases == null ? List.of() : List.copyOf(aliases);
         tags = tags == null ? List.of() : List.copyOf(tags);
         enumValues = enumValues == null ? List.of() : List.copyOf(enumValues);
+    }
+
+    /** Definition of a field that was not created from a column without a header name. */
+    public FieldDef(String key, int order, String header, List<String> aliases, FieldType type,
+            FieldRole role, boolean required, boolean businessKey, boolean keyField, String format,
+            String clonePattern, int headerOccurrence, List<String> tags, List<String> enumValues) {
+        this(key, order, header, aliases, type, role, required, businessKey, keyField, format,
+                clonePattern, headerOccurrence, tags, enumValues, false);
     }
 
     /** Convenience factory for definitions that carry no tags or enumerated values. */

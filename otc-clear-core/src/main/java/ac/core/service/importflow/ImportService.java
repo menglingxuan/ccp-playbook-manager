@@ -26,6 +26,7 @@ import ac.domain.casefile.CellTexts;
 import ac.domain.casefile.IssueLevel;
 import ac.domain.casefile.UnresolvedFormula;
 import ac.domain.casefile.ValidationIssue;
+import ac.domain.layout.ColumnKind;
 import ac.domain.layout.SheetLayout;
 import ac.domain.product.FieldDef;
 import ac.domain.product.ProductSchema;
@@ -162,7 +163,8 @@ public class ImportService {
                         request.csvOptions());
                 PreviewOptions options = new PreviewOptions(selection.headerRowOrAuto(),
                         selection.tradeStartColumnOrAuto(), selection.tradeEndColumnOrAuto(),
-                        selection.dataStartRowOrAuto(), selection.dataEndRowOrAuto());
+                        selection.dataStartRowOrAuto(), selection.dataEndRowOrAuto(),
+                        request.ignoreBlankColumnsEnabled(), request.includeHeadersEnabled());
                 SheetAnalysis analysis = SheetAnalyzer.analyze(schema, table, options, upload.fileName(),
                         properties.getIds().getHashLength(), properties.getIds().isNormalizeFormulaRefs(),
                         new ImportStopPolicy(request.stopAtEmptyRowEnabled(),
@@ -515,7 +517,10 @@ public class ImportService {
 
     private String mappingJson(SheetLayout layout) {
         List<Map<String, Object>> items = new ArrayList<>();
-        layout.assignments().forEach(assignment -> {
+        // the recorded mapping lists the columns the sheet was read with, skipped ones excluded
+        layout.assignments().stream()
+                .filter(assignment -> assignment.kind() != ColumnKind.IGNORED)
+                .forEach(assignment -> {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("column", assignment.columnNumber());
             item.put("header", assignment.header());

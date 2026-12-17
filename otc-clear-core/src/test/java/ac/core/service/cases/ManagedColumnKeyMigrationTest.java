@@ -17,7 +17,7 @@ class ManagedColumnKeyMigrationTest {
     private static ProductFieldRow field(String fieldKey, String header, String roleId) {
         return new ProductFieldRow("id-" + fieldKey, "default", "product", null, fieldKey, header, header,
                 List.of(), RequiredMeta.TEXT_ID, roleId, List.of(), false, true, false, 1, null, "", "",
-                null);
+                null, false);
     }
 
     private static ProductFieldRow managed(String fieldKey, String header) {

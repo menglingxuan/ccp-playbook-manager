@@ -81,7 +81,8 @@ public class PreviewService {
                 value(request.tradeStartColumn()),
                 value(request.tradeEndColumn()),
                 value(request.dataStartRow()),
-                value(request.dataEndRow()));
+                value(request.dataEndRow()),
+                request.ignoreBlankColumnsEnabled(), request.includeHeadersEnabled());
         SheetPreview preview;
         try {
             preview = SheetAnalyzer.preview(schema, table, options, sampleLimit(request));
@@ -213,7 +214,8 @@ public class PreviewService {
         ProductSchema schema = resolveSchema(tenantId, request.productId(), head);
         PreviewOptions options = new PreviewOptions(value(request.headerRow()),
                 value(request.tradeStartColumn()), value(request.tradeEndColumn()),
-                value(request.dataStartRow()), value(request.dataEndRow()));
+                value(request.dataStartRow()), value(request.dataEndRow()),
+                request.ignoreBlankColumnsEnabled(), request.includeHeadersEnabled());
         SheetAnalyzer.LayoutResolution resolution = SheetAnalyzer.resolveLayout(schema, head, options);
         if (resolution.layout().isEmpty()) {
             return new PreviewPage(sheetIndex, schema.id(), 0, 0, 0, List.of(), resolution.issues());

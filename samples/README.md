@@ -1,13 +1,15 @@
 # 演示数据
 
 由 `gradle :otc-clear-web:generateSamples`（前四个文件）与
-`gradle :otc-clear-web:generatePositiveSamples`（`all_positive.xlsx` 与 `positive_medium.csv`）生成，
-源码分别是 `otc-clear-web/src/test/java/ac/tools/SampleWorkbookGenerator.java` 与
-`PositiveSampleGenerator.java`。生成结果由 `ac.web.SampleDataTest` 与 `ac.tools.PositiveSampleTest`
-（尺寸 / 类型格式覆盖 / 四种空值形态 / 公式种类 / 超长与多行文本 / 每个非空格子都能解析）、
-`ac.tools.PositiveSampleRecalculationTest`（按导出时的重算路径重新计算公式，零失败）以及
-`ac.tools.PositiveSampleImportTest`（真实 HTTP 导入：空值列建为非必填后预览零问题、导入
-`SUCCEEDED`、行数一致）校验，改动会直接导致测试失败。
+`gradle :otc-clear-web:generatePositiveSamples`（`all_positive.xlsx` 与 `positive_medium.csv`）、
+`gradle :otc-clear-web:generateNegativeSamples`（`negative*` 三个文件）生成，
+源码分别是 `otc-clear-web/src/test/java/ac/tools/SampleWorkbookGenerator.java`、
+`PositiveSampleGenerator.java` 与 `NegativeSampleGenerator.java`。生成结果由 `ac.web.SampleDataTest` 与
+`ac.tools.PositiveSampleTest`（尺寸 / 类型格式覆盖 / 四种空值形态 / 公式种类 / 超长与多行文本 /
+每个非空格子都能解析）、`ac.tools.PositiveSampleRecalculationTest`（按导出时的重算路径重新计算公式，
+零失败）、`ac.tools.PositiveSampleImportTest`（真实 HTTP 导入：空值列建为非必填后预览零问题、导入
+`SUCCEEDED`、行数一致），以及 `ac.tools.NegativeSampleTest` / `ac.tools.NegativeSampleQuickFieldTest`
+（负向样例的行列数、空列名位置、无公式，以及快速字段对它们的解读）校验，改动会直接导致测试失败。
 
 | 文件 | 产品 | 结构 | 用途 |
 | --- | --- | --- | --- |
@@ -17,6 +19,9 @@
 | `ccsirs_wide.csv` | CCSIRS | 70 列 × 100 行 | 宽表 CSV，左侧 4 个管理列 + 66 个交易列（覆盖 CCSIRS 全字段） |
 | `all_positive.xlsx` | 通用（按列名建产品） | 4 个 sheet | 七种类型多格式覆盖 + 四种空值形态（散布与成块）+ 19 种公式 + 超长/多行文本 + 五套不同的主键列名；文件名是历史遗留，内容已不再是纯 positive |
 | `positive_medium.csv` | 通用（按列名建产品） | 50 列 × 60 行 | 中等规模、无公式、**无空值**、主键列仍叫 `Trade Id`，是唯一仍「全 positive」的样例 |
+| `negative_empty_cols.csv` | 通用（快速字段） | 8 列 × 30 行数据 | 列名行有 4 个空列名（首列、第 4 / 6 列、末列），每列都有值：演示「忽略空列」开关 |
+| `negative_no_headers.csv` | 通用（快速字段） | 5 列 × 66 行，无列名行 | 没有列名行：演示「包含 Headers」关掉后按 `$colN` 编号 |
+| `negative.xlsx` | 通用（快速字段） | 2 个 sheet：`empty_cols`（8 列 × 12 行数据）、`no_headers`（5 列 × 45 行） | 同一套形状放进工作簿，用于验证工作簿与分隔符文件在空列规则上的差别；不含任何公式 |
 
 ## all_positive.xlsx 的 4 个 sheet
 
@@ -139,6 +144,63 @@
 以及 `Remark` 列里的超长文本与三行文本），可以直接用 CSV 阅读器或本系统的导入向导读取，
 带换行的取值仍算同一行记录（文件物理行数因此多于 60 行）。
 
+## 负向样例（空列名 / 无列名行）
+
+三个文件都由 `NegativeSampleGenerator` 生成，`gradle :otc-clear-web:generateNegativeSamples` 可重新生成。
+它们专门用来验证快速字段（快速导入）的两个读取选项：**忽略空列**与**包含 Headers**，所以全部是「列名为空」
+或「根本没有列名行」的形状，**不含任何公式**、没有合并单元格。其中 `negative_empty_cols.csv` 与
+`negative.xlsx` 的 `empty_cols` 也可以拿去走**导入向导**的「忽略空列」：先按这两个文件用快速字段建产品和字段
+（产品会被强制为严格模式），再到导入向导里选它——勾选「忽略空列」时空列整列斜纹并报 `STRICT_ORDER_MISMATCH`，
+取消勾选后起始列自动识别为 1、8 列按位置全部匹配并可提交。
+
+### negative_empty_cols.csv
+
+8 列 × **30 行数据**（第 1 行列名行 + 第 2 行起 30 行数据）。列名行里有 **4 个空列名**：
+
+| 列 | 列名 | 取值 | 说明 |
+| --- | --- | --- | --- |
+| A | （空） | `REF-0001`… | 首列空列名，分隔符文件同样可以识别 |
+| B | `Trade Id` | `NEG-E-2026-0001`…`0030` | |
+| C | `Counterparty` | `ACME` / `Globex` / `Initech` / `Umbrella` / `Soylent` 循环 | |
+| D | （空） | `GROUP-1`…`GROUP-3` | 中间空列名 |
+| E | `Notional` | `1002500`… 逐行 +2500 | |
+| F | （空） | `leg-A` / `leg-B` 交替 | 中间空列名 |
+| G | `Comment` | `第 N 批，批量录入` | 第 7 / 14 / 21 / 28 行为空 → 自动选填把该列判为**选填** |
+| H | （空） | `TAG-0001`… | 末列空列名，分隔符文件同样可以识别 |
+
+- 「忽略空列」开（默认）：字段预览只有 `Trade Id` / `Counterparty` / `Notional` / `Comment` 4 列，
+  数据预览的 A / D / F / H 整列**灰色斜纹**（文字弱化，表示这几列不会被导入）。
+- 「忽略空列」关：4 个空列变成 `$col1` / `$col4` / `$col6` / `$col8`，共 8 列，数据预览对应列为主题**强调色淡底**、字段预览带「空列」徽章。
+
+### negative_no_headers.csv
+
+5 列 × **66 行，没有列名行**（第 1 行就是数据）：
+
+| 列 | 取值 |
+| --- | --- |
+| 1 | `NEG-N-2026-1001`…`1066` |
+| 2 | `2026-01-05`…（逐行 +1 天） |
+| 3 | `2`…`6` 循环 |
+| 4 | 对手方（同 `empty_cols` 的循环） |
+| 5 | `1002500`… 逐行 +2500 |
+
+- 「包含 Headers」勾（默认）：第 1 行会被当成列名（`NEG-N-2026-1001` / `2026-01-05` / `2` / …），只剩 65 行数据——这就是它的负向演示。
+- 取消「包含 Headers」（列名行号 = 0）：5 列按 `$col1`…`$col5` 编号，66 行数据从第 1 行开始。
+
+### negative.xlsx 的 2 个 sheet
+
+| # | Sheet | 结构 | 说明 |
+| --- | --- | --- | --- |
+| 1 | `empty_cols` | 8 列 × 12 行数据（+ 第 1 行列名行） | 与 `negative_empty_cols.csv` 同形状：A / D / F / H 空列名 |
+| 2 | `no_headers` | 5 列 × 45 行 | 与 `negative_no_headers.csv` 同形状，第 1 行即数据 |
+
+- **工作簿只识别中间空列**：`empty_cols` 关掉「忽略空列」后只有 D / F 变成 `$col4` / `$col6`，
+  首列 A 即使在范围内也始终按**忽略**处理（数据预览整列灰色斜纹），共得到 6 个字段。
+- **末列不在范围内**：工作簿的列范围由列名行决定，而 H 列的空列名没有表头单元格，
+  因此该列（`TAG-000x`）默认不在预览范围内，把「结束列」设为 8 也不会进入；
+  分隔符文件（`negative_empty_cols.csv`）则允许首、尾、中间都能识别。
+- `no_headers` 把「包含 Headers」取消后，列范围按内容取到最后一个有数据的列（5 列），45 行全部是数据。
+
 ## irs_workbook.xlsx 的 5 个 sheet
 
 | # | Sheet | 结构 | 说明 |
@@ -206,6 +268,10 @@
 4. 批次页：纵向浏览、编辑、克隆（如 200 行批次克隆 2 条 × 2 份）、导出 CSV。
 5. 外部任务：勾选用例 → 「用批量导入工具导入」（未启用外部服务时会提示，可在任务文件夹手工放一个 CSV 再「扫描产出」）。
 6. `/outputs` 查看产出导入结果。
+7. 快速字段的两个读取选项：用 `negative_empty_cols.csv`、`negative_no_headers.csv` 与
+   `negative.xlsx`（`empty_cols` / `no_headers` 两个 sheet）各走一遍——切换「忽略空列」时数据预览里
+   空列整列在灰色斜纹 / 强调色淡底之间变化、字段预览出现或消失 `$colN`；取消「包含 Headers」时列名行号变 0、
+   所有列按 `$col1…` 自动编号。
 
 ## 产品目录（示例数据库）
 

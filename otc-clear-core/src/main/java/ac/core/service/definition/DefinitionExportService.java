@@ -84,7 +84,8 @@ public class DefinitionExportService {
                             field.fieldKey(), field.header(), field.displayName(), field.aliases(),
                             field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                             field.businessKey(), field.keyFlag(), field.sortOrder(), field.remark(),
-                            field.formatHint(), field.clonePattern(), field.validationExpr()));
+                            field.formatHint(), field.clonePattern(), field.validationExpr(),
+                            field.blankColumn()));
                 }
             }
             for (ProductRepository.ProductRow product : products.listAll(tenantId)) {
@@ -114,7 +115,8 @@ public class DefinitionExportService {
                             .put("remark", field.remark())
                             .put("format_hint", field.formatHint())
                             .put("clone_pattern", field.clonePattern())
-                            .put("validation_expr", field.validationExpr()));
+                            .put("validation_expr", field.validationExpr())
+                            .put("blank_column", Boolean.toString(field.blankColumn())));
                 }
             }
         } else {
@@ -180,7 +182,8 @@ public class DefinitionExportService {
     private static DefinitionBundle.Row fieldRow(String baseId, String fieldKey,
             String header, String displayName, List<String> aliases, String valueTypeId, String roleId,
             List<String> tags, boolean required, boolean businessKey, boolean keyFlag, int sortOrder,
-            String remark, String formatHint, String clonePattern, String validationExpr) {
+            String remark, String formatHint, String clonePattern, String validationExpr,
+            boolean blankColumn) {
         return DefinitionBundle.Row.of(Map.of())
                 .put("base_id", baseId)
                 .put("field_key", fieldKey)
@@ -197,7 +200,8 @@ public class DefinitionExportService {
                 .put("remark", remark)
                 .put("format_hint", formatHint)
                 .put("clone_pattern", clonePattern)
-                .put("validation_expr", validationExpr);
+                .put("validation_expr", validationExpr)
+                .put("blank_column", Boolean.toString(blankColumn));
     }
 
     private static String join(List<String> values) {

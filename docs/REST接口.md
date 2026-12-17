@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | GET | `/api/context` | 模式、租户、租户标识开关（`showTenant`，来自 `app.ui.show-tenant`，默认 `false`）、数据目录、版本（`version`）、结构版本（`schemaVersion`，Flyway）、归档数据版本（`dataVersion`）、数据库产品与版本（`database`）、配置档（`profiles`）、审计开关（`auditEnabled`）、限制、界面偏好（`ui`：`issueInlineLimit` / `issuePreviewRows`）、导出默认值、产品列表、当前加载的归档（`loadedArchive`：manifest 或 `null`，用于顶栏指示器） |
 | GET | `/api/products` | 运行时产品列表（含字段顺序与重名标记）；每项含 `id`、`name`，不含用户可填的代码 |
-| GET | `/api/products/{id}` | 单个产品的运行时字段定义（`{id}` 为产品内部 ID） |
+| GET | `/api/products/{id}` | 单个产品的运行时字段定义（`{id}` 为产品内部 ID）；每个字段带 `keyField`（主键列）与 `blankColumn`（由没有列名的列生成，空列），界面的字段名徽章都取自这两个标记 |
 
 ## 产品定义（产品组 → 基产品 → 产品）
 
@@ -34,6 +34,7 @@
 **产品同样没有用户可填的代码**：内部 `id`（UUID）由服务端生成，用户只维护 `name`（同一基产品内唯一）
 与可选的 `nickName`（同一基产品内唯一，跨基产品可重名），字段只能是所属基产品字段的子集。
 
+字段视图（基产品与产品）都带 `blankColumn`：该字段由没有列名的列生成（快速字段的 `$colN`），改名为其它名称后即消失；产品摘要另带 `blankColumns`（定义里仍有空列字段，此时 `strictMatch` 强制为 `true`）。
 产品摘要与运行时产品视图都带 `definitionValid`：非严格模式（`strictMatch=false`）下业务字段列名重复时为 `false`，
 此时该产品不能导入（预览/导入返回 `409 PRODUCT_DEFINITION_INVALID`，`details.duplicateHeaders` 列出重复列名）。
 出厂种子按名称应用该规则：名称含 `Standard` 且声明了重复列名的产品默认开启严格模式，其余产品只保留一份列名并关闭严格模式；
@@ -44,7 +45,7 @@
 | GET | `/api/catalog` | 产品组及其基产品（`{id, name, baseProducts[]}`，含字段数、产品数、`schemaHash`；组值已被删除时 `id` 为 `null`） |
 | GET | `/api/catalog/search?q=&group=` | 全局搜索：基产品、产品、基产品字段、产品字段（列名 / 别名 / 标签 / 备注 / 基产品名称与别名 / 产品名称）；`group` 可选，限定产品组（返回体 `group` 回显，命中项带 `groupId` / `groupName`；界面已不再传该参数，默认跨全部产品组）。`q` 支持**限定词**：`field:`（列名与别名）、`tag:` / `tags:`（标签标识与标签名称）、`remark:`（字段备注）、`product:`（派生产品名称，基产品不会被命中）、`name:`（基产品 / 派生产品的名称与别名）；不带限定词的词同时匹配列名 / 别名 / 标签 / 备注 / 名称；多个词 AND，引号保留空格，`!` 或 `not:` 取反；命中项带 `matchedIn`（`NAME` / `NICK_NAME` / `HEADER` / `ALIAS` / `TAG` / `REMARK` / `PRODUCT`），最多 200 条 |
 | GET | `/api/catalog/compare/sources` | 字段比较的选择项：全部基产品（在前）与全部产品，每项含 `type`（`BASE` / `PRODUCT`）、`id`、`name`、`groupName`、`baseName`（产品所属基产品，基产品为 `null`）、`fieldCount` |
-| POST | `/api/catalog/compare` | `{leftType, leftId, rightType, rightId, compareOrder?, excludeManaged?, ignoreCase?, ignoreRequired?}`：比较两侧字段定义，**两侧各自可以是基产品或产品**（任意组合，只读，不落库）。`ignoreCase` 默认 `true`：列名配对与文本属性（列名 / 标签 / 别名 / 备注 / 校验表达式）比较时忽略大小写，置 `false` 则区分大小写（列名仍忽略首尾空白）。`ignoreRequired` 默认 `true`：**必填 / 选填的差异不计入**，置 `false` 时 `required` 作为属性差异报出（派生产品可把继承字段收紧为必填，因此默认不看它）。字段一律**按列名配对**（重名列按出现顺序配对）；`options` 回显三个开关；返回 `{left, right, options, fields[], summary}`：`fields` 每项含 `key` / `leftFieldKey` / `rightFieldKey` / `leftHeader` / `rightHeader` / `leftIndex` / `rightIndex` / `managed` / `status`（`SAME` / `DIFFERENT` / `MOVED` / `LEFT_ONLY` / `RIGHT_ONLY`）/ `attributes[]`（`attribute` 为 `header` / `valueType` / `format` / `role` / `required` / `tags` / `aliases` / `remark` / `validationExpr`，附左右可读值；`format` 按**有效格式**比较——字段没写格式时取该类型的默认格式，因此「空」与「显式默认」相同，左右取值是字典里的格式名称）；`summary` 含 `fieldsCompared` / `fieldsSame` / `fieldsDifferent` / `fieldsMoved` / `fieldsLeftOnly` / `fieldsRightOnly` / `managedExcluded`（按名称去重）/ `orderDifferent`。同一侧选择同一对象返回 400，未知类型 400，未知 id 404 |
+| POST | `/api/catalog/compare` | `{leftType, leftId, rightType, rightId, compareOrder?, excludeManaged?, ignoreCase?, ignoreRequired?}`：比较两侧字段定义，**两侧各自可以是基产品或产品**（任意组合，只读，不落库）。`ignoreCase` 默认 `true`：列名配对与文本属性（列名 / 标签 / 别名 / 备注 / 校验表达式）比较时忽略大小写，置 `false` 则区分大小写（列名仍忽略首尾空白）。`ignoreRequired` 默认 `true`：**必填 / 选填的差异不计入**，置 `false` 时 `required` 作为属性差异报出（派生产品可把继承字段收紧为必填，因此默认不看它）。字段一律**按列名配对**（重名列按出现顺序配对）；`options` 回显三个开关；返回 `{left, right, options, fields[], summary}`：`fields` 每项含 `key` / `leftFieldKey` / `rightFieldKey` / `leftHeader` / `rightHeader` / `leftIndex` / `rightIndex` / `managed` / `status`（`SAME` / `DIFFERENT` / `MOVED` / `LEFT_ONLY` / `RIGHT_ONLY`）/ `attributes[]`（`attribute` 为 `header` / `valueType` / `format` / `role` / `required` / `tags` / `aliases` / `remark` / `validationExpr`，附左右可读值；`format` 按**有效格式**比较——字段没写格式时取该类型的默认格式，因此「空」与「显式默认」相同，左右取值是字典里的格式名称）；`summary` 含 `fieldsCompared` / `fieldsSame` / `fieldsDifferent` / `fieldsMoved` / `fieldsLeftOnly` / `fieldsRightOnly` / `managedExcluded`（按名称去重）/ `orderDifferent`。同一侧选择同一对象返回 400，未知类型 400，未知 id 404；`fields[]` 每行除 `leftHeader` / `rightHeader` 等外，还带两侧的字段标记 `leftKeyField` / `leftBlankColumn` / `rightKeyField` / `rightBlankColumn`（界面的主键 / 空列徽章取自这里） |
 | POST | `/api/catalog/groups/{groupId}/base-products` | `{name, nickName?, description?, fieldMode?}`；`{groupId}` 为 `_BASE_PRODUCT_GROUP` 成员 ID，未知或已停用返回 400；`fieldMode` 为 `INHERIT`（默认，基产品定义字段、产品继承）或 `STANDALONE`（基产品只做归类、字段在各产品内定义），其它值返回 400，**创建后不可修改**；返回体带服务端生成的 `id` 与 `fieldMode` |
 | GET | `/api/catalog/base-products/{id}` | 基产品（含 `fieldMode`）+ 字段 + 衍生产品；非继承型基产品的 `fields` 恒为空 |
 | PATCH | `/api/catalog/base-products/{id}` | `{name, nickName, description, sortOrder}`；`nickName` 传 `null` 或空串表示清空 |
@@ -52,17 +53,17 @@
 | POST | `/api/catalog/base-products/{id}/fields` | 字段定义，见下；非继承型基产品返回 400（字段在产品中定义） |
 | POST | `/api/catalog/base-products/{id}/fields/from-headers` | `{headers:[...]}`：按 CSV 首行批量建字段（文本 / 业务字段 / 必填），已存在的列名跳过 |
 | POST | `/api/catalog/base-products/{id}/fields/from-csv` | multipart `file`（CSV）：读首行列名批量建字段（`TEXT` / `BUSINESS` / 必填，序号从当前最大值续排，重复列名跳过），返回 `{created:[fieldKey...], headers:n}`；空文件或无列名返回 400；非继承型基产品返回 400 |
-| POST | `/api/catalog/base-products/{id}/fields/inspect` | multipart `file` + 快速字段窗口选项：`sheetIndex`、`headerRow`（默认 1）、`startColumn` / `endColumn`（默认整行）、`dataStartRow` / `dataEndRow`（默认列名行下一行 / 末尾）、`skipEmptyRows`（默认 `true`）、`trim`（默认 `true`：数据行单元格去首尾空格，列名始终去首尾空格）、`headerCase`（`NONE` / `UPPER` / `LOWER`）、`offset` / `limit`（数据预览分页，默认 20，上限 200）：只做分析、不写库。文件支持 `.csv` / `.xlsx` / `.xls`（其它扩展名 415）；返回 `{fileName, fileType, sheetName, sheetNames[], sheetIndex, headerRow, dataStartRow, dataEndRow, startColumn, endColumn, totalRows, truncated, columns[], rows[][], offset, limit, hasMore, valueTypes[], defaultValueTypeId, issue}`，`columns` 每项为 `{number, header, exists, required, emptyCount, sample}`（`required` 为「自动选填」建议值：扫描范围内无空值则必填），`rows` 为第一页数据，`valueTypes` 为可选值类型（系统 + 自定义）；参数本身不合法（列名行 < 1、数据起始行不晚于列名行、结束列早于起始列、工作表不存在）返回 400，文件内容导致“找不到列名”时仍返回 200（`columns` 为空、`issue` 给出原因）|
-| POST | `/api/catalog/base-products/{id}/fields/rows` | multipart `file` + 快速字段窗口选项：`sheetIndex`、`headerRow`（默认 1）、`startColumn` / `endColumn`（默认整行）、`dataStartRow` / `dataEndRow`（默认列名行下一行 / 末尾）、`skipEmptyRows`（默认 `true`）、`headerCase`（`NONE` / `UPPER` / `LOWER`）、`offset`（必填）与 `limit`：返回数据预览的一页 `{offset, limit, hasMore, rows[][]}`，供界面懒加载翻页 |
+| POST | `/api/catalog/base-products/{id}/fields/inspect` | multipart `file` + 快速字段窗口选项：`sheetIndex`、`headerRow`（默认 1；`0` 表示文件没有列名行：选区内每一列都当作空列按 `$colN` 自动编号成字段（此时 `ignoreBlankColumns` 与列名大小写不生效），`dataStartRow` 默认为 1，列范围末端按内容取到最后一个有数据的列（Excel 取工作表元数据，CSV 取数据窗口最宽的一行））、`startColumn` / `endColumn`（默认整行）、`dataStartRow` / `dataEndRow`（默认列名行下一行 / 末尾）、`skipEmptyRows`（默认 `true`）、`trim`（默认 `true`：数据行单元格去首尾空格，列名始终去首尾空格）、`headerCase`（`NONE` / `UPPER` / `LOWER`）、`ignoreBlankColumns`（默认 `true`：忽略列名为空的列；置 `false` 则识别为 `$colN` 字段，工作簿只识别选区中间的空列，CSV 允许首 / 尾 / 中间）、`offset` / `limit`（数据预览分页，默认 20，上限 200）：只做分析、不写库。文件支持 `.csv` / `.xlsx` / `.xls`（其它扩展名 415）；返回 `{fileName, fileType, sheetName, sheetNames[], sheetIndex, headerRow, dataStartRow, dataEndRow, startColumn, endColumn, totalRows, truncated, columns[], previewColumns[], rows[][], offset, limit, hasMore, valueTypes[], defaultValueTypeId, issue}`，`columns` 每项为 `{number, header, blankState, exists, required, emptyCount, sample}`（`required` 为「自动选填」建议值：扫描范围内无空值则必填），`blankState` 为 `NONE` / `RECOGNIZED` / `IGNORED`（标记列名为空的空列以及本次读取是否识别它，随「忽略空列」开关与文件类型在每次读取时重算），`previewColumns` 为选区内的**全部**列 `{number, header, blankState}`（含被忽略的空列，供数据预览整列着色），`rows` 为第一页数据（每行与 `previewColumns` 对齐），`valueTypes` 为可选值类型（系统 + 自定义）；参数本身不合法（列名行 < 1、数据起始行不晚于列名行、结束列早于起始列、工作表不存在）返回 400，文件内容导致“找不到列名”时仍返回 200（`columns` 为空、`issue` 给出原因）|
+| POST | `/api/catalog/base-products/{id}/fields/rows` | multipart `file` + 快速字段窗口选项：`sheetIndex`、`headerRow`（默认 1；`0` 表示文件没有列名行：选区内每一列都当作空列按 `$colN` 自动编号成字段（此时 `ignoreBlankColumns` 与列名大小写不生效），`dataStartRow` 默认为 1，列范围末端按内容取到最后一个有数据的列（Excel 取工作表元数据，CSV 取数据窗口最宽的一行））、`startColumn` / `endColumn`（默认整行）、`dataStartRow` / `dataEndRow`（默认列名行下一行 / 末尾）、`skipEmptyRows`（默认 `true`）、`headerCase`（`NONE` / `UPPER` / `LOWER`）、`ignoreBlankColumns`（同 `/fields/inspect`）、`offset`（必填）与 `limit`：返回数据预览的一页 `{offset, limit, hasMore, rows[][]}`（每行与 `/fields/inspect` 的 `previewColumns` 对齐，含被忽略的空列），供界面懒加载翻页 |
 | POST | `/api/catalog/base-products/{id}/fields/bounds` | multipart `file` + 窗口选项：返回最后一个有数据的行与列 `{sheetName, sheetIndex, lastRow, lastColumn}`（均为 1 基）。Excel 取工作表元数据与最宽行，不转换单元格；CSV 逐条流式扫一遍，不落内存 |
-| POST | `/api/catalog/base-products/{id}/fields/from-columns` | `{fields:[{header, required, valueTypeId?, format?}]}`：按审阅后的列清单批量建字段（列名即名称，角色 `BUSINESS`，序号从当前最大值续排，同名列跳过，`valueTypeId` 缺省为 `TEXT`，未知值类型返回 400），返回 `{created:[fieldKey...]}`；空列表返回 400；非继承型基产品返回 400。`format` 是该列的值格式（`TYPE|pattern`），须与所选值类型匹配，省略时取该类型的默认格式 |
+| POST | `/api/catalog/base-products/{id}/fields/from-columns` | `{fields:[{header, required, valueTypeId?, format?, blankColumn?}]}`：按审阅后的列清单批量建字段（列名即名称，角色 `BUSINESS`，序号从当前最大值续排，同名列跳过，`valueTypeId` 缺省为 `TEXT`，未知值类型返回 400），返回 `{created:[fieldKey...]}`；空列表返回 400；非继承型基产品返回 400。`format` 是该列的值格式（`TYPE|pattern`），须与所选值类型匹配，省略时取该类型的默认格式；`blankColumn=true` 表示该列没有列名（快速字段的 `$colN`）：字段带上空列标记，且定义的产品立即转为严格模式 |
 | PATCH | `/api/catalog/base-products/{id}/fields/{fieldId}` | 同上（全量覆盖） |
 | DELETE | `/api/catalog/base-products/{id}/fields/{fieldId}` | 级联删除产品中的同名副本，返回 `removedProductFields` |
 | POST | `/api/catalog/base-products/{id}/fields/reorder` | `{fieldIds:[...]}` |
 | PUT | `/api/catalog/base-products/{id}/key-field` | `{fieldId}`：把该基产品的一列标记为**主键**（定义属性，与数据库主键无关），`fieldId` 为 `null` / 空表示清除；同一定义内只会有一列带 `key_flag`，并同步到派生产品的同名字段副本，随后返回基产品详情。候选限 TEXT 类型、非管理列（否则 400），字段不属于该基产品返回 404，非继承型基产品返回 400（字段在产品中定义）；保存后会重算该基产品下所有产品已有用例的 `key_value` 与搜索文本 |
 | POST | `/api/catalog/base-products/{id}/products` | `{name, nickName?, description?, excludedFieldKeys}`；返回体带服务端生成的 `id`；`excludedFieldKeys` 省略即继承全部字段；名称或别名与同基产品的其他产品重复返回 `409` |
 | GET | `/api/catalog/products/{id}` | 产品 + 字段（含是否继承必填） |
-| PATCH | `/api/catalog/products/{id}` | `{name, nickName, description, strictMatch}`；`nickName` 传 `null` 或空串表示清空，字段为 `null` 时保持原值 |
+| PATCH | `/api/catalog/products/{id}` | `{name, nickName, description, strictMatch}`；`nickName` 传 `null` 或空串表示清空，字段为 `null` 时保持原值；产品仍持有空列字段（`blankColumn`）时传 `strictMatch=false` 返回 `409` |
 | DELETE | `/api/catalog/products/{id}` | 被有效批次或用例引用时返回 409（软删的批次与用例不计入占用） |
 | POST | `/api/catalog/products/{id}/fields` | 非继承型产品的**自有字段**，payload 与基产品字段相同（`fieldKey?` / `header` / `aliases` / `valueTypeId` / `roleId` / `tags` / `required` / `remark` / `sortOrder` / `format` / `validationExpr`）；基产品为继承型时返回 400 |
 | POST | `/api/catalog/products/{id}/fields/from-headers` | `{headers:[...]}`：按列名批量生成自有字段（`TEXT` / `BUSINESS` / 必填），已存在的列名跳过 |
@@ -70,7 +71,7 @@
 | POST | `/api/catalog/products/{id}/fields/inspect` | multipart `file` + 同样的快速字段窗口选项：分析文件并回显列清单与第一页数据（不写库）；基产品为继承型时返回 400 |
 | POST | `/api/catalog/products/{id}/fields/rows` | multipart `file` + 同样的快速字段窗口选项、`offset` / `limit`：返回数据预览的一页 |
 | POST | `/api/catalog/products/{id}/fields/bounds` | multipart `file` + 窗口选项：返回该产品窗口的 `{sheetName, sheetIndex, lastRow, lastColumn}` |
-| POST | `/api/catalog/products/{id}/fields/from-columns` | `{fields:[...]}`：在非继承型基产品的产品内按审阅后的列清单批量生成自有字段 |
+| POST | `/api/catalog/products/{id}/fields/from-columns` | `{fields:[...]}`：在非继承型基产品的产品内按审阅后的列清单批量生成自有字段；`blankColumn=true` 时该产品自动转为严格模式 |
 | PATCH | `/api/catalog/products/{id}/fields/{fieldId}` | `{required, sortOrder, tags, remark, validationExpr}`；`required=false` 只在基产品同名字段也是选填时允许（否则 `409`），`required=true` 始终允许；`validationExpr` 为 `null` 时保持原值、空串表示恢复继承基产品的表达式；**自有字段**（`baseFieldId` 为空）还可传 `fieldKey` / `header` / `aliases` / `valueTypeId` / `roleId` / `format` 修改定义，继承字段带这些字段返回 400 |
 | DELETE | `/api/catalog/products/{id}/fields/{fieldId}` | 从产品中移除该字段 |
 | POST | `/api/catalog/products/{id}/fields/reorder` | `{fieldIds:[...]}`，产品独立序号 1..N |
@@ -194,8 +195,8 @@
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `file`，返回 `uploadId` 与 sheet 画像 |
 | GET | `/api/uploads/{id}` | 当前画像 |
-| POST | `/api/uploads/{id}/preview` | 传 `{sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow, dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, columns}`，返回布局、列分配、当前页行、问题列表 |
-| POST | `/api/uploads/{id}/preview/rows` | 同上参数，只返回**一页**数据行：`{sheetIndex, productId, offset, limit, totalRows, rows, issues}`。向导翻页条用它浏览整份文件，`sampleOffset` 为页首行的偏移，`totalRows` 是表头以下的数据行数，越界时 `rows` 为空 |
+| POST | `/api/uploads/{id}/preview` | 传 `{sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow, dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, columns, ignoreBlankColumns, includeHeaders}`，返回布局、列分配、当前页行、问题列表。`ignoreBlankColumns`（默认 `true`）决定列名为空的列怎么办：忽略时该列以 `kind=IGNORED`（`blank=true`）列在分配里但不参与导入；读取时严格模式按位置匹配（`kind=TRADE` + `blank=true`），非严格模式保持 `kind=UNMAPPED` + `blank=true`。严格模式产品在忽略空列时不会用空列占位，定义区域会变窄并报 `STRICT_ORDER_MISMATCH`（需取消勾选才能导入）；读取空列时自动识别的起始列会把列名行里首个有名列之前的空列计入。`includeHeaders`（默认 `true`）为 `false` 时按**文件没有列名行**处理：`headerRow` 视为 0 并被忽略，`dataStartRow` 默认 1，选区里每一列都按空列读取（严格模式产品按位置匹配 `kind=TRADE` + `blank=true`，非严格模式产品返回 `valid=false`、`layout=null` 并在 issues 中给出 `TRADE_BLOCK_NOT_FOUND`「no header row」），预览表头为空串（前端显示 `—`），`ignoreBlankColumns` 不再起作用 |
+| POST | `/api/uploads/{id}/preview/rows` | 同上参数（含 `ignoreBlankColumns`、`includeHeaders`），只返回**一页**数据行：`{sheetIndex, productId, offset, limit, totalRows, rows, issues}`。向导翻页条用它浏览整份文件，`sampleOffset` 为页首行的偏移，`totalRows` 是表头以下的数据行数，越界时 `rows` 为空 |
 | GET | `/api/uploads/{id}/sheets/{index}/raw?rows=20&offset=0[&delimiter=…&lineEnding=…&columns=…]` | 原始单元格（含公式）。未选择产品时向导用它做纯数据预览，不做字段映射；`offset` 为按 sheet 行跳过的行数，响应带 `rows`（每项 `row` 为 sheet 行号）/ `totalRows`（整张 sheet 行数）/ `offset` |
 | GET | `/api/uploads/{id}/sheets/{index}/bounds?headerRow=1[&delimiter=…&lineEnding=…&columns=…]` | 最后一个有数据的行 / 列（用于「结束列」「数据结束行」的尾标按钮）：`{sheetIndex, lastRow, lastColumn, headerRow}`，行列均为 1 基；Excel 取工作表元数据与最宽行，CSV 流式扫一遍，都不物化单元格 |
 
@@ -260,7 +261,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/imports` | `{uploadId, sheets:[{sheetIndex, productId, headerRow, tradeStartColumn, dataStartRow, dataEndRow}], force, includeManagedColumns, includeUnmappedColumns, stopAtEmptyRow, stopAtFirstError, taskName, delimiter, lineEnding}`；`taskName` 可选：先按**任务 ID** 查找，再按**任务名**（忽略大小写）查找，命中时本次批次**并入该任务**（不新建任务，仅累加 `sheet_count` / `batch_count` / `total_rows` / `invalid_rows`，源文件不变，状态重新落定为最终值，不会停留在 `RUNNING`）；形如 36 位 UUID 但不存在的值返回 404（不会被当作任务名）；任务删除是硬删，名称随之释放可再次使用；空值沿用默认命名（`Untitled` / `Untitled N`）；响应含 `taskName`、`productName` 与 `joined` 标记是否并入了已有任务 | |
+| POST | `/api/imports` | `{uploadId, sheets:[{sheetIndex, productId, headerRow, tradeStartColumn, dataStartRow, dataEndRow}], force, includeManagedColumns, includeUnmappedColumns, ignoreBlankColumns, includeHeaders, stopAtEmptyRow, stopAtFirstError, taskName, delimiter, lineEnding}`；`includeHeaders`（默认 `true`）为 `false` 时按无列名行的文件导入（`headerRow` 视为 0、数据从第 1 行开始、选区每一列按空列读取，只有严格模式产品可按位置匹配）；`taskName` 可选：先按**任务 ID** 查找，再按**任务名**（忽略大小写）查找，命中时本次批次**并入该任务**（不新建任务，仅累加 `sheet_count` / `batch_count` / `total_rows` / `invalid_rows`，源文件不变，状态重新落定为最终值，不会停留在 `RUNNING`）；形如 36 位 UUID 但不存在的值返回 404（不会被当作任务名）；任务删除是硬删，名称随之释放可再次使用；空值沿用默认命名（`Untitled` / `Untitled N`）；响应含 `taskName`、`productName` 与 `joined` 标记是否并入了已有任务 | |
 
 `includeManagedColumns` 默认 `true`：是否把已声明管理列的取值写入 `managed_json`。
 `includeUnmappedColumns` 默认 `false`：是否把未映射列的取值写入 `extras`。关闭时对应列的公式也一并丢弃
@@ -305,12 +306,12 @@
 | PATCH | `/api/batches/{id}/name` | `{name}`；去空白后 1~256 字符，同一任务内重名返回 409 |
 | PATCH | `/api/batches/{id}/meta` | `{name?, favorite?, pinned?, tags?, note?}`，缺省字段保持原值；批次名称同 `/name` 规则（任务内唯一、≤256）；标签去空白/去重、≤10 个且每个 ≤32 字符、不得含逗号（可为 `TAG` 集合的预定义值或自由标签），备注与行内备注同字段、同规则（≤2000 字符、统一换行） |
 | DELETE | `/api/batches/{id}` | 软删批次与其用例（任务删除时这些行会被一并物理清除） |
-| GET | `/api/batches/{id}/validation` | 批次字段值校验（不落库、不拦截）：`ignoreCase`（忽略大小写，默认 `false`）、`skipBlank`（不校验空值，默认 `true`）；按产品字段上绑定的校验规则逐行检查，返回 `scope=BATCH` / `ignoreCase` / `skipBlank` / `rowsChecked` / `rowsFailed` / `rowsBlocked`（存在错误级失败的用例行数）/ `failures`（每条含 `caseId` / `rowNo` / `testCaseId` / `blocked` 与失败字段 `fieldKey` / `header` / `value` / `expression` / `failedRules` / `severity`）/ `fields`（字段统计：`fieldKey` / `header` / `scope` / `ruled` / `implicit`（覆盖来自值类型引用的集合，`expression` 记为 `SET:<集合名称>`）/ `expression` / `checked` / `failed` / `blocked`）/ `unruledFields`（完全没有规则的字段列名）/ `truncated`（单次最多校验 2000 行）/ `enumMismatches`（**枚举一致性**：存量值已不在其值类型引用的集合里，每条含 `caseId` / `rowNo` / `testCaseId` / `fieldKey` / `header` / `value` / `setName` / `allowed`；成员被删除或改名造成的漂移，**不计入** `rowsFailed` / `rowsBlocked`，通过 / 阻断口径不变） |
+| GET | `/api/batches/{id}/validation` | 批次字段值校验（不落库、不拦截）：`ignoreCase`（忽略大小写，默认 `false`）、`skipBlank`（不校验空值，默认 `true`）；按产品字段上绑定的校验规则逐行检查，返回 `scope=BATCH` / `ignoreCase` / `skipBlank` / `rowsChecked` / `rowsFailed` / `rowsBlocked`（存在错误级失败的用例行数）/ `failures`（每条含 `caseId` / `rowNo` / `testCaseId` / `blocked` 与失败字段 `fieldKey` / `header` / `value` / `expression` / `failedRules` / `severity`）/ `fields`（字段统计：`fieldKey` / `header` / `scope` / `ruled` / `implicit`（覆盖来自值类型引用的集合，`expression` 记为 `SET:<集合名称>`）/ `expression` / `checked` / `failed` / `blocked` / `keyField` / `blankColumn`）/ `unruledFields`（完全没有规则的字段列名）/ `truncated`（单次最多校验 2000 行）/ `enumMismatches`（**枚举一致性**：存量值已不在其值类型引用的集合里，每条含 `caseId` / `rowNo` / `testCaseId` / `fieldKey` / `header` / `value` / `setName` / `allowed`；成员被删除或改名造成的漂移，**不计入** `rowsFailed` / `rowsBlocked`，通过 / 阻断口径不变） |
 | POST | `/api/batches/{id}/compare` | 批次对比（只返回结果、不落库）：`{rightBatchId, mode=FIELDS\|VALUES, align=ROW\|TESTCASE\|COLUMN, compareOrder?, leftFieldKey?, rightFieldKey?}`；`FIELDS` 只比字段清单，`VALUES` 再逐用例比字段值与公式——值比较与用例对比同一套语义（交易字段与管理列都取**原始文本**，**逐字符比较**，`1000` 与 `1,000.00` 视为不同）；`align` 决定用例对齐方式（行号 / 用例 ID / 列，默认 `ROW`；`COLUMN` 需同时给出 `leftFieldKey` 与 `rightFieldKey`，两侧可用不同字段，结果里的 `leftAlignField` / `rightAlignField` 回显所选列；`KEY` 已移除），`compareOrder=true` 时字段顺序与用例行顺序也计入差异；每侧最多比较 1000 行（超出置 `truncated`）；与自身对比、未知模式/对齐方式返回 400，批次不存在返回 404 |
 | GET | `/api/batches/{id}/cases` | `q`（**搜索表达式**：纯文本只匹配产品主键列与 `$internal_data_id`，等价于 `LOWER(key_value) LIKE` / `LOWER(test_case_id) LIKE`；带字段或范围时按表达式过滤整批，写法 `[字段名]:<表达式>` / `f("字段名"):<表达式>` / `字段名:<表达式>`，范围限定词 `id:` `key:` `value:` `formula:`，运算符与字段筛选同源（`contains:` `startswith:` `endswith:` `eq:` `regex:` `empty:` `blank:` `length:` `gt:` `gte:` `lt:` `lte:` 及 `decimal:` `date:` `time:` `datetime:` `timestamp:`、符号式 `> < >= <= = !=`），空格分隔为 AND，`!` / `not:` 取反，含空格用双引号；表达式过滤在内存中对整批执行，`total` / 分页 / 排序依然准确，未知字段名返回 400）、`hasFormula`、`sort=row\|key\|formulas\|updated`（可加 `_asc` / `_desc`，缺省原始顺序升序）、`columns`（用例列表自选显示列，逗号分隔、最多 6 个、去重后按顺序返回：`sys:testCaseId` 取 `$internal_data_id`，`f:<fieldKey>` 取该字段**导入时的原始文本**；未知 token 忽略）、`withSummary`（默认 true，返回 `summary.total` / `summary.withFormula`）、`page`、`size`；每项含 `cells`（按 `columns` 顺序的 `{key, value, formula}`，未传 `columns` 时为空数组）与 `preview`（前 4 个业务字段，供旧页面使用）；另返回 `duplicates.{business,core}`（本批次内重复的 Business / Core Business Record Id，仅提示不拦截） |
 | POST | `/api/batches/{id}/cases/bulk-update` | 批量改写批次内某个字段：`{fieldKey, mode=VALUE\|FORMULA\|CLEAR, value?, formula?, valueSet?, valueItem?, query?, hasFormula?, caseIds?, scope?, dryRun?}`。`caseIds` 非空时只更新这些用例，否则按 `query`（与用例列表**同一套搜索表达式**，纯文本仍是主键 + `$internal_data_id`）/`hasFormula` 过滤整批；**两者都没有时必须显式声明 `scope=BATCH`**（默认值不存在，避免字段名写错时静默改写整批，缺失返回 400）；`scope` 可取值 `BATCH` / `FILTER` / `SELECTION`，须与负载一致；`valueSet` + `valueItem` 表示新值/公式取自【元数据】集合（集合的内容类型须与模式一致，值集合取枚举值的**名称**，公式集合取其 `content`）；`dryRun=true` 只返回 `matched` 与前后对照样例。写入时提交的 `value` 文本成为该字段**新的原始文本**（保留空格/千分位等写法），并同步刷新归一化副本，`CLEAR` 时两者一并删除。唯一键字段批量设同值返回 409，单次上限 `app.limits.max-bulk-field-update`（默认 5000）超限返回 413 |
 | GET | `/api/cases/{id}` | 用例详情：`data` 是归一化副本（**仅**日期 / 时间 / 日期时间 / 布尔 / 数值类型，供排序、搜索、筛选），`values` 是全部交易字段的**原始文本**（展示用），`managed` 为管理列原文；另含 `formulas` / `extras` / `version` / `originalRecordId` / `businessRecordId`（含管理列原文）/ `coreBusinessRecordId`（仅交易字段原文）。业务处理一律使用原始文本（存于 `raw_json`） |
-| GET | `/api/cases/{id}/vertical` | 纵向视图（`caseId` / `testCaseId` / `productId` / `productName` / `rowNo` / `rowCount` + `sections`：`trade` / `managed` / `extras` 分组；每行 `{fieldKey, header, value, normalized, formula, type, key}`，`value` 是原始文本，`normalized` 是该字段的归一化副本（ISO 文本；`TEXT` / 枚举与未映射列无副本为 `null`），界面「值」筛选按类型比较时用它，因此 `dd.MM.yyyy`、中文日期、`HHmm` 等写法也能用 `date:` / `time:` / `datetime:`；标识类信息（用例代号、三个 Record Id、源行号）不再作为分组返回，仍可在用例详情接口与列表列中查看） |
+| GET | `/api/cases/{id}/vertical` | 纵向视图（`caseId` / `testCaseId` / `productId` / `productName` / `rowNo` / `rowCount` + `sections`：`trade` / `managed` / `extras` 分组；每行 `{fieldKey, header, value, normalized, formula, type, key, blankColumn}`，`value` 是原始文本，`normalized` 是该字段的归一化副本（ISO 文本；`TEXT` / 枚举与未映射列无副本为 `null`），界面「值」筛选按类型比较时用它，因此 `dd.MM.yyyy`、中文日期、`HHmm` 等写法也能用 `date:` / `time:` / `datetime:`；标识类信息（用例代号、三个 Record Id、源行号）不再作为分组返回，仍可在用例详情接口与列表列中查看） |
 | PATCH | `/api/cases/{id}` | `{version, values, managed, formulas}`，版本不匹配返回 409；`values` / `managed` 中的字符串同时成为该字段**新的原始文本**（保留前后空格、千分位与原始日期写法），并同步刷新归一化副本（仅日期 / 时间 / 日期时间 / 布尔 / 数值）；`formulas` 为字段到公式的映射：非空值覆盖该字段公式（须以 `=` 开头），空串删除公式（静态值保留）；管理列与唯一键字段不接受公式（400 / 409）；保存后按原文重算 `businessRecordId`（改管理列也会变）与 `coreBusinessRecordId`（仅交易字段变化才变） |
 | GET | `/api/cases/search` | 全租户用例搜索，供「用例对比」挑选对手用例：`q`（自由文本匹配**字段值**与 `$internal_data_id`（`test_case_id` 列），不区分大小写；不再为「唯一键字段」（原 Trade ID）单独开一条匹配通道，它的取值按普通字段值参与匹配；若为 **用例 ID**（UUID）则精确定位该条，若为 **批次 ID** 则列出该批次用例，若为 **任务 ID** 则列出该任务下各批次用例）、`page`、`size`；返回 `match`（`TEXT` / `CASE` / `BATCH` / `TASK` / `NONE`）、`items`（每条含 `id` / `testCaseId` / `keyValue` / `rowNo` / `productId` / `productName` / `batchId` / `batchName` / `taskId` / `taskName`）、`total`、`totalPages` |
 | POST | `/api/cases/{id}/compare` | 用例对比（只返回结果、不落库）：`{rightCaseId}`；结果为两例的并集字段清单，每项含 `fieldKey` / `header` / `scope`（`TRADE` / `MANAGED`）/ 左右取值 / 左右公式 / `status`（`SAME` / `DIFFERENT` / `LEFT_ONLY` / `RIGHT_ONLY`，与自身对比 400、用例不存在 404）；取值**按存储文本逐字符比较**（`1000` 与 `1000.00` 视为不同），公式也按原文比较 |
@@ -332,7 +333,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/exports/precheck` | 返回 `valid`、`rowCount`、`headers`、`sampleRow`、`issues`；`sampleRow` 已应用 `overrides` 并重算公式 |
+| POST | `/api/exports/precheck` | 返回 `valid`、`rowCount`、`headers`、`sampleRow`、`issues`；`sampleRow` 已应用 `overrides` 并重算公式；`options.includeHeader=false` 时 `headers` 仍是列名（预览用），只是写出的 CSV 不含表头行 |
 | POST | `/api/exports` | 生成 CSV 并**存档为记录**（返回 `exportId`、`fileName`、`rowCount`、`size`、`warnings`、`overrides`、`formulaErrorCount`），前端不再自动下载 |
 | PATCH | `/api/exports/{id}/name` | `{name}`：改导出记录的名称（trim 后 ≤256 字；**空串 / 空白表示恢复默认**，即存回 `file_name`），返回 `{id, name}`；过长返回 400，记录不存在返回 404 |
 | PATCH | `/api/exports/{id}/note` | `{note}`：设置或清除导出记录备注（空串或 `null` 清除），最多 2000 字、支持多行；返回 `{id, note}` |
@@ -341,7 +342,7 @@
 | PATCH | `/api/exports/{id}/tags` | `{tags: [...]}`：替换导出记录的标签，空数组清除。服务端 trim、忽略空项、去重（不区分大小写）、单个标签不含逗号且 ≤32 字、最多 10 个（超限或非法返回 400），记录不存在返回 404；返回 `{id, tags}` |
 | GET | `/api/exports/{id}` | 单条导出记录（与列表项同构：`options`、`fileExists`、`downloadUrl`、`recalcWorkbook`、`recalcFormulas`），供导出浏览控制台 `/exports/browse` 使用；不存在返回 404 |
 | GET | `/api/exports/{id}/rows` | **导出记录的行窗口（导出浏览控制台的侧栏与行搜索）**：`q`（与批次用例列表同一套表达式语言，如 `[Notional]:decimal:>1000`、`f("Notional"):date:2026-11`、`key:` / `id:` / `value:` / `value:empty:`、`!` / `not:` 取反、引号包值；**裸词只匹配产品主键列，文件没有主键列时裸词不匹配任何行**，其它列请用 `[列名]:` / `value:`）、`from`（0 基起始下标，按匹配结果计）、`size`（默认 50，上限 200）、`sort=row\|key_asc\|key_desc`（默认 `row` 文件顺序；按产品主键排序时先收集命中行的主键排序、再第二趟只读窗口内的行，内存只与命中数相关）、`filter=all\|formula\|error`（默认 `all`；`formula` 只保留带重算公式的行，行号取自 `recalcFormulas` side 文件，`error` 只保留有重算失败单元格的行，行号取自 `options_json.formulaErrors[].exportRow`，未知取值按 `all` 处理；`matched` 反映筛选后的行数，`total` 仍是文件行数）；返回 `headers`（文件表头；导出未写表头时合成 `$col1..$colN`）、`rows[].rowNo`（**文件内绝对 1 基数据行号**，可直接喂给 `/validation?row=`）、`rows[].cells`、`rows[].formulas`（该行公式单元格的公式，键为**小写列名**，没有公式的行为空对象；读自 `options_json.recalcFormulas` 指向的 side 文件，文件缺失时整列为空且不影响浏览）、`from`、`size`、`total`（文件数据行数，取记录里的 `rowCount`）、`matched`（命中行数，空表达式时等于 `total`）；按存档文件的 `delimiter` 与 `lineEnding` 解析（记在 `options_json`，旧记录缺失时按自动识别），文件带不带表头由 `options_json.includeHeader` 判定（旧记录按 `rowCount` 与文件记录数比较推断）；列名可用表头、字段 key、显示名与别名（产品定义提供）；`q` 里的未知列返回 `400`（`Unknown column in the search`），文件缺失返回 404 |
-| GET | `/api/exports/{id}/preview` | 导出数据预览：`?limit=`（默认 100，上限 500），返回 `fileName` / `rowCount` / `shownRows` / `truncated` / `headers` / `rows`；按存档文件的分隔符与引号解析，行数超限时截断而非报错；文件缺失返回 404 |
+| GET | `/api/exports/{id}/preview` | 导出数据预览：`?limit=`（默认 100，上限 500），返回 `fileName` / `rowCount` / `shownRows` / `truncated` / `headers` / `rows`；按存档文件自身的分隔符、换行符与是否带表头（`options` 里的 `delimiter` / `lineEnding` / `includeHeader`；旧记录按自动识别与 `rowCount` 推断）解析，**无表头记录的 `headers` 合成为 `$col1..$colN`、第一行即数据**，行数超限时截断而非报错；文件缺失返回 404 |
 | GET | `/api/exports/{id}/validation` | 导出记录的字段值校验（只读、不落库）：`row`（1 基数据行，省略则校验整份导出，最多 2000 行并在 `truncated` 标注）、`ignoreCase`（默认 `false`）、`skipBlank`（默认 `true`）；行从存档 CSV 读回，列按表头与产品字段匹配（`Case Id` 等管理列按列名（存储键）识别，产品未声明的列忽略）；`scope` 为 `EXPORT`，`failures[].rowNo` 是 CSV 数据行号，`formulaCells` 是因导出写的是公式计算结果而跳过的单元格数（规则为存量值而写）；未知记录或行号返回 404 |
 | GET | `/api/exports/{id}/download` | 下载存档的 CSV（`Content-Disposition` 带 UTF-8 文件名） |
 | GET | `/api/exports/{id}/recalc-workbook` | 下载**公式重算保留的工作簿**（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`）：仅当该次导出开启了公式重算时存在（`options.recalcWorkbook` 非空），内容是「批次基线工作簿 + 写回后的用例取值 + 原始公式」，重算失败的单元格带批注（错误码 + 原因）；记录没保留工作簿或文件已不在时返回 `404` |
@@ -361,7 +362,8 @@
     "lineEnding": "\r\n",
     "bom": false,
     "managedColumns": "CUSTOM",
-    "formulaAsValue": true
+    "formulaAsValue": true,
+    "blankHeaders": true
   },
   "recalculateFormulas": true,
   "forceFormulaErrors": false,
@@ -378,12 +380,16 @@
 因此只传需要的差异项即可，例如 `"options": {"lineEnding": "LF"}`。`lineEnding` 仅接受 `"\n"` / `"LF"` 与
 `"\r\n"` / `"CRLF"`，`managedColumns` 接受 `ALL`（默认）/ `MANAGED` / `BUSINESS` / `CUSTOM`（旧值 `NONE` / `KNOWN` 按 `BUSINESS` 解析），`CUSTOM` 必须同时给出 `columns`（字段 key 的有序列表，空列表或未知字段返回 400），其他值返回 400，避免写出破坏结构的
 文件；`delimiter` 支持 `","`、`";"`、`"TAB"` / `"\t"`、`"|"` 或单个字符。
+`blankHeaders`（默认 `true`）决定**空列列名还原**：导出时按产品定义里 `blankColumn` 的字段识别出空列并**记忆**在该记录的
+`options.blankColumnHeaders`（导出的列名列表）里；`GET /api/exports/{id}/download` 在返回 CSV 前把表头记录中这些列名改写为空
+（保留 BOM、引号风格、分隔符与行结束符，数据行逐字节透传），重算工作簿的表头单元格同样置空；存档文件本身仍保留 `$colN`，
+导出浏览、预览与对比照旧显示并列在导出记录的选项摘要里（`空列还空 N 列`）。传 `false` 时不记忆也不还原（摘要显示`空列保留列名`）。
 
 `overrides` 为**导出前的临时更新（不写库）**：规则与批量更新一致（值按字段类型解析、公式须以 `=` 开头、
 集合的内容类型须与方式匹配、必填字段不可清空、只读标识列不可改），区别是只作用于本次导出的 CSV 与预检样例，
 用例本身保持原值；公式类临时更新会参与导出前的公式重算，其他列引用该字段时同样看到新值。多行导出时若把
 唯一键字段（`uniqueField`）改成同一个值，或给唯一键设置公式，直接返回 409。导出完成后各条临时更新会写入
-导出记录的 `options.overrides`（`fieldKey` / `header` / `mode` / `display`），导出结果与「导出记录」据此
+导出记录的 `options.overrides`（`fieldKey` / `header` / `mode` / `display` / `keyField` / `blankColumn`），导出结果与「导出记录」据此
 标记与提醒；CSV 文件本身不写入任何标记，可原样回导。
 
 `recalculateFormulas` 缺省为 `true`：导出前用批次的不可变基线工作簿重算公式，公式字段输出重算后的值

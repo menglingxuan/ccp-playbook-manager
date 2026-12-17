@@ -1,4 +1,5 @@
 import * as ui from './ui.js';
+import { fieldBadges } from './field-badges.js';
 
 /**
  * Searchable column picker used by the batch comparison.
@@ -79,7 +80,7 @@ export function createColumnPicker(host, options = {}) {
             current && current.key === field.key ? ' picked' : ''}"
                role="option" data-index="${index}" data-key="${ui.escapeHtml(field.key)}"
                title="${ui.escapeHtml(field.key)}">
-            <span class="picker-option-label">${ui.escapeHtml(field.header)}</span>
+            <span class="picker-option-label">${ui.escapeHtml(field.header)}${fieldBadges(field)}</span>
           </div>`).join('')
       : `<div class="picker-empty">${fields.length ? '没有匹配的列' : emptyText}</div>`;
   };

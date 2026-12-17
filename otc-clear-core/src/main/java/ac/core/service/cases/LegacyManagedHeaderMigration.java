@@ -124,7 +124,8 @@ public class LegacyManagedHeaderMigration implements ApplicationRunner {
                         displayName(field.displayName(), field.header(), target),
                         field.aliases(), field.valueTypeId(), field.roleId(), field.tags(), field.required(),
                         field.businessKey(), field.keyFlag(), field.sortOrder(), field.remark(),
-                        field.formatHint(), field.clonePattern(), field.validationExpr()), time.nowUtc());
+                        field.formatHint(), field.clonePattern(), field.validationExpr(),
+                        field.blankColumn()), time.nowUtc());
                 updated++;
                 updated += renameCopies(tenantId, field.id(), field.header(), target);
             }
@@ -145,7 +146,7 @@ public class LegacyManagedHeaderMigration implements ApplicationRunner {
                         displayName(copy.displayName(), oldHeader, target), copy.aliases(), copy.valueTypeId(),
                         copy.roleId(), copy.tags(), copy.required(), copy.businessKey(), copy.keyFlag(),
                         copy.sortOrder(), copy.remark(), copy.formatHint(), copy.clonePattern(),
-                        copy.validationExpr()), time.nowUtc());
+                        copy.validationExpr(), copy.blankColumn()), time.nowUtc());
                 updated++;
             }
         }
@@ -172,7 +173,7 @@ public class LegacyManagedHeaderMigration implements ApplicationRunner {
                         displayName(field.displayName(), field.header(), target), field.aliases(),
                         field.valueTypeId(), field.roleId(), field.tags(), field.required(), field.businessKey(),
                         field.keyFlag(), field.sortOrder(), field.remark(), field.formatHint(),
-                        field.clonePattern(), field.validationExpr()), time.nowUtc());
+                        field.clonePattern(), field.validationExpr(), field.blankColumn()), time.nowUtc());
                 updated++;
             }
         }

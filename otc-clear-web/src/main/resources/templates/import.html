@@ -117,26 +117,38 @@
               </div>
             </div>
           </div>
-          <span class="v-sep" aria-hidden="true"></span>
-          <div class="field option-field">
+          <div class="field option-field wiz-options">
             <label th:text="#{page.import.options}">导入选项</label>
-            <div class="setting-cols">
-              <div class="setting-col">
-                <label class="setting"><input type="checkbox" id="includeManagedColumns" checked><span th:text="#{page.import.includeManaged}">导入管理列</span></label>
-                <label class="setting"><input type="checkbox" id="includeUnmappedColumns"><span th:text="#{page.import.includeUnmapped}">导入未映射列</span></label>
-                <button type="button" class="link-btn setting-custom" id="customColumnsBtn"
-                        th:title="#{page.import.customColumnsHint}">
-                  <span th:text="#{page.import.customColumns}">自定义</span>
-                  <span class="chip muted hidden" id="customColumnsCount"></span>
-                </button>
+            <div class="wiz-toggle-rows">
+              <div class="wiz-toggle-row">
+                <span class="wiz-toggle-caption" th:text="#{page.import.readOptions}">读取</span>
+                <div class="wiz-toggles">
+                  <label class="wiz-toggle" th:title="#{page.import.includeHeadersHint}">
+                    <input type="checkbox" id="includeHeaders" checked>
+                    <span th:text="#{page.import.includeHeaders}">包含 Headers</span>
+                  </label>
+                  <label class="wiz-toggle" th:title="#{page.import.ignoreBlankColumnsHint}">
+                    <input type="checkbox" id="ignoreBlankColumns" checked>
+                    <span th:text="#{page.import.ignoreBlankColumns}">忽略空列</span>
+                  </label>
+                </div>
               </div>
-              <div class="setting-col">
-                <label class="setting"><input type="checkbox" id="continueOnEmptyRow" checked><span th:text="#{page.import.continueEmptyRow}">遇空行继续</span></label>
-                <label class="setting"><input type="checkbox" id="continueOnError" checked><span th:text="#{page.import.continueError}">遇错误继续</span></label>
+              <div class="wiz-toggle-row">
+                <span class="wiz-toggle-caption" th:text="#{page.import.importOptions}">导入</span>
+                <div class="wiz-toggles">
+                  <label class="wiz-toggle"><input type="checkbox" id="includeManagedColumns" checked><span th:text="#{page.import.includeManaged}">导入管理列</span></label>
+                  <label class="wiz-toggle"><input type="checkbox" id="includeUnmappedColumns"><span th:text="#{page.import.includeUnmapped}">导入未映射列</span></label>
+                  <label class="wiz-toggle"><input type="checkbox" id="continueOnEmptyRow" checked><span th:text="#{page.import.continueEmptyRow}">遇空行继续</span></label>
+                  <label class="wiz-toggle"><input type="checkbox" id="continueOnError" checked><span th:text="#{page.import.continueError}">遇错误继续</span></label>
+                  <button type="button" class="link-btn setting-custom" id="customColumnsBtn"
+                          th:title="#{page.import.customColumnsHint}">
+                    <span th:text="#{page.import.customColumns}">自定义列</span>
+                    <span class="chip muted hidden" id="customColumnsCount"></span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-          <span class="v-sep csv-only hidden" aria-hidden="true"></span>
           <div class="field option-field csv-only hidden" id="csvOptionsField">
             <label th:text="#{page.import.csvOptions}">CSV 解析</label>
             <div class="csv-options">

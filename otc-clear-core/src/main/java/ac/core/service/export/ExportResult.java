@@ -39,7 +39,15 @@ public record ExportResult(String exportId, String fileName, int rowCount, long 
      * @param header   header shown in the UI
      * @param mode     {@code VALUE}, {@code FORMULA} or {@code CLEAR}
      * @param display  new value or formula as shown to the user; empty for a cleared field
+     * @param keyField true when the overridden field is the key column of the product
+     * @param blankColumn true when the field was created from a column without a header name
      */
-    public record ExportOverrideView(String fieldKey, String header, String mode, String display) {
+    public record ExportOverrideView(String fieldKey, String header, String mode, String display,
+            boolean keyField, boolean blankColumn) {
+
+        /** Override of a field that is neither the key nor created from a nameless column. */
+        public ExportOverrideView(String fieldKey, String header, String mode, String display) {
+            this(fieldKey, header, mode, display, false, false);
+        }
     }
 }

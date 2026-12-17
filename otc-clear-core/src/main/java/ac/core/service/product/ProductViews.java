@@ -33,11 +33,16 @@ public final class ProductViews {
             String schemaHash) {
     }
 
-    /** Base product field. */
+    /**
+     * Base product field.
+     *
+     * @param blankColumn true when the field was created from a column without a header name: the
+     *                    field list marks it and a definition holding one stays in strict mode
+     */
     public record BaseFieldView(String id, String fieldKey, String header, String displayName,
             List<String> aliases, String valueTypeId, String valueTypeLabel, String valueType,
             String roleId, String roleLabel, List<String> tags, boolean required, boolean keyField,
-            int sortOrder, String remark, String validationExpr, String format) {
+            int sortOrder, String remark, String validationExpr, String format, boolean blankColumn) {
 
         public BaseFieldView {
             aliases = List.copyOf(aliases);
@@ -46,9 +51,15 @@ public final class ProductViews {
     }
 
     /** Concrete product summary. */
+    /**
+     * Concrete product summary.
+     *
+     * @param blankColumns true when the product holds a field created from a column without a header
+     *                     name; such a product stays in strict matching mode
+     */
     public record ProductSummary(String id, String baseProductId, String name,
             String nickName, String description, String status, boolean strictMatch, int fieldCount,
-            long caseCount, String schemaHash, boolean definitionValid) {
+            long caseCount, String schemaHash, boolean definitionValid, boolean blankColumns) {
     }
 
     /**
@@ -61,7 +72,7 @@ public final class ProductViews {
             String displayName, List<String> aliases, String valueTypeId, String valueTypeLabel,
             String valueType, String roleId, String roleLabel, List<String> tags, boolean required,
             boolean requiredFromBase, boolean keyField, int sortOrder, int baseSortOrder, String remark,
-            String validationExpr, String format) {
+            String validationExpr, String format, boolean blankColumn) {
 
         public ProductFieldView {
             aliases = List.copyOf(aliases);

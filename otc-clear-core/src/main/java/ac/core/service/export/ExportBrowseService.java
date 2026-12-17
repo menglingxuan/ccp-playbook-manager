@@ -145,11 +145,11 @@ public class ExportBrowseService {
         Path path = exports.requireFile(tenantId, exportId);
         int offset = Math.max(0, from == null ? 0 : from);
         int window = Math.max(1, Math.min(size == null ? DEFAULT_WINDOW : size, MAX_WINDOW));
-        CsvParseOptions options = parseOptions(job);
+        CsvParseOptions options = exports.parseOptions(job);
         CaseQuery query = CaseQuery.parse(queryText);
         // the header row is one only when the file was written with one; an old record does not say,
         // so the recorded row count decides
-        boolean withHeader = includeHeader(job, path, options);
+        boolean withHeader = exports.includeHeader(job, path, options);
         Names names = new Names(schema(tenantId, job));
         Set<Integer> kept = filterRows(tenantId, job, RowFilter.parse(filter));
         boolean keySort = "key_asc".equalsIgnoreCase(sort) || "key_desc".equalsIgnoreCase(sort);
@@ -648,34 +648,4 @@ public class ExportBrowseService {
         }
     }
 
-    /** Delimiter and record separator the file was written with. */
-    private CsvParseOptions parseOptions(ExportJobRow job) {
-        Map<String, Object> stored = json.toMapOrEmpty(job.optionsJson());
-        Object delimiter = stored.get("delimiter");
-        Object lineEnding = stored.get("lineEnding");
-        try {
-            return CsvParseOptions.of(delimiter == null ? null : String.valueOf(delimiter),
-                    lineEnding == null ? null : String.valueOf(lineEnding));
-        } catch (IllegalArgumentException e) {
-            return CsvParseOptions.DEFAULT;
-        }
-    }
-
-    /**
-     * True when the file starts with a header row.
-     *
-     * <p>New records say so in their options; a record written before that field was stored is measured
-     * against its recorded row count, which is one less than the record count of the file.
-     */
-    private boolean includeHeader(ExportJobRow job, Path path, CsvParseOptions options) {
-        Object stored = json.toMapOrEmpty(job.optionsJson()).get("includeHeader");
-        if (stored instanceof Boolean value) {
-            return value;
-        }
-        try {
-            return CsvTableReader.bounds(path, TableLimits.DEFAULT, options)[0] > job.rowCount();
-        } catch (RuntimeException e) {
-            return true;
-        }
-    }
 }

@@ -34,6 +34,18 @@ class SheetAnalyzerTest {
     }
 
     @Test
+    void aNamelessColumnInFrontOfTheBlockStartsTheBlockWhenBlankColumnsAreRead() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"", "Trade ID", "Trade Date", "Notional"},
+                new String[] {"gap", "T-1", "2026-01-01", "100"});
+
+        // reading no blank column, the block starts at the first named one
+        assertThat(SheetDetector.detectTradeStartColumn(SCHEMA, table, 1, false)).isEqualTo(2);
+        // reading blank columns, the nameless column belongs to the block
+        assertThat(SheetDetector.detectTradeStartColumn(SCHEMA, table, 1, true)).isEqualTo(1);
+    }
+
+    @Test
     void previewsWithAutoDetectedLayout() {
         RawTable table = table();
 

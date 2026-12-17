@@ -37,15 +37,18 @@ public final class SheetAnalyzer {
      */
     public static LayoutResolution resolveLayout(ProductSchema schema, RawTable table,
             PreviewOptions options) {
-        int headerRow = options.headerRow() > 0
-                ? options.headerRow()
+        // a file without a header row has no row to look for and no name to match: the layout reports
+        // header row 0, every column is a nameless column that is read and the data starts at row 1
+        int headerRow = !options.includeHeaders() ? 0
+                : options.headerRow() > 0 ? options.headerRow()
                 : SheetDetector.detectHeaderRow(schema, table);
         int tradeStartColumn = options.tradeStartColumn() > 0
                 ? options.tradeStartColumn()
-                : SheetDetector.detectTradeStartColumn(schema, table, headerRow);
+                : SheetDetector.detectTradeStartColumn(schema, table, headerRow,
+                        !options.ignoreBlankColumns());
         try {
             SheetLayout layout = ColumnLayoutResolver.resolve(schema, table, headerRow, tradeStartColumn,
-                    options.tradeEndColumn());
+                    options.tradeEndColumn(), options.ignoreBlankColumns(), options.includeHeaders());
             if (options.dataStartRow() > 0 && options.dataStartRow() != layout.dataStartRow()) {
                 layout = new SheetLayout(layout.headerRow(), options.dataStartRow(),
                         layout.tradeStartColumn(), layout.tradeEndColumn(), layout.lastColumn(),
@@ -231,8 +234,9 @@ public final class SheetAnalyzer {
             issues.add(stopped);
         }
         if (rows.isEmpty()) {
-            issues.add(ValidationIssue.error("NO_DATA_ROWS",
-                    "No data rows found below row " + layout.dataStartRow()));
+            issues.add(ValidationIssue.error("NO_DATA_ROWS", options.includeHeaders()
+                    ? "No data rows found below row " + layout.dataStartRow()
+                    : "The sheet holds no data rows"));
         }
         return new SheetAnalysis(layout, rows, issues, rows.size(), valid, invalid, empty);
     }
@@ -251,7 +255,11 @@ public final class SheetAnalyzer {
         for (ColumnAssignment assignment : layout.assignments()) {
             if (assignment.kind() == ColumnKind.UNMAPPED) {
                 issues.add(ValidationIssue.warn("UNMAPPED_TRADE_COLUMN",
-                                "Column '" + describe(assignment) + "' inside the trade block matched no field")
+                                assignment.blank()
+                                        ? "Column " + assignment.columnNumber()
+                                                + " has no header name and matched no field"
+                                        : "Column '" + describe(assignment)
+                                                + "' inside the trade block matched no field")
                         .atColumn(assignment.columnNumber(), assignment.header()));
             }
         }
@@ -266,8 +274,9 @@ public final class SheetAnalyzer {
             issues.addAll(nameMatchingIssues(schema, layout));
         }
         if (layout.dataStartRow() > table.rowCount()) {
-            issues.add(ValidationIssue.error("NO_DATA_ROWS",
-                    "No data rows found below row " + layout.headerRow()));
+            issues.add(ValidationIssue.error("NO_DATA_ROWS", layout.headerRow() > 0
+                    ? "No data rows found below row " + layout.headerRow()
+                    : "The sheet holds no data rows"));
         }
         return issues;
     }
@@ -286,7 +295,16 @@ public final class SheetAnalyzer {
         for (int index = 0; index < expected.size(); index++) {
             ColumnAssignment assignment = region.get(index);
             String expectedHeader = expected.get(index).header();
-            if (ColumnNames.same(assignment.header(), expectedHeader)) {
+            if (assignment.kind() == ColumnKind.IGNORED) {
+                issues.add(ValidationIssue.error("STRICT_ORDER_MISMATCH",
+                                "Strict mode: column " + assignment.columnNumber()
+                                        + " has no header name and is left out; read blank columns so it"
+                                        + " can match '" + expectedHeader + "'")
+                        .atColumn(assignment.columnNumber(), assignment.header()));
+                break;
+            }
+            // a column without a header name was matched by position, whatever its field is called
+            if (assignment.blank() || ColumnNames.same(assignment.header(), expectedHeader)) {
                 continue;
             }
             boolean knownName = expected.stream()

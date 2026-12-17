@@ -50,8 +50,9 @@ public record VerticalView(
      * @param formula    formula text when the source cell had one
      * @param type       field type name
      * @param key        true for the product unique field
+     * @param blankColumn true when the field was created from a column without a header name
      */
     public record VerticalRow(String fieldKey, String header, String value, String normalized,
-            String formula, String type, boolean key) {
+            String formula, String type, boolean key, boolean blankColumn) {
     }
 }

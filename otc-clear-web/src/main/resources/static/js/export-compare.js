@@ -1,5 +1,6 @@
 import { get, query } from './api.js';
 import * as ui from './ui.js';
+import { fieldBadges } from './field-badges.js';
 
 /**
  * Comparison of one row of a stored export record with another export row or with an imported case.
@@ -29,6 +30,30 @@ const MATCH_HINT = {
   NONE: '没有找到匹配的用例、批次或任务 ID',
 };
 
+/** Marks of the columns of one product, by lower case column header; the two sides read it once. */
+const marksCache = new Map();
+async function marksOfExport(exportId) {
+  try {
+    const record = await get(`/api/exports/${encodeURIComponent(exportId)}`);
+    if (!record.productId) {
+      return new Map();
+    }
+    if (!marksCache.has(record.productId)) {
+      marksCache.set(record.productId, (async () => {
+        const schema = await get(`/api/products/${encodeURIComponent(record.productId)}`);
+        return new Map((schema.fields || []).map((field) => [
+          String(field.header || '').trim().toLowerCase(),
+          { keyField: field.keyField, blankColumn: field.blankColumn },
+        ]));
+      })());
+    }
+    return marksCache.get(record.productId);
+  } catch (error) {
+    // a record whose product is gone still compares: its columns simply carry no badge
+    return new Map();
+  }
+}
+
 /** Label of one export row: its position plus a hint taken from its first non-empty cell. */
 function rowLabel(row, position) {
   const first = row.find((cell) => cell && String(cell).trim() !== '');
@@ -44,6 +69,7 @@ async function loadExportSide(exportId, rowIndex) {
   if (!entry) {
     throw new Error(`该导出记录只有 ${page.total} 行，第 ${rowIndex + 1} 行无法比较`);
   }
+  const marks = await marksOfExport(exportId);
   return {
     kind: 'EXPORT',
     title: page.fileName,
@@ -53,6 +79,7 @@ async function loadExportSide(exportId, rowIndex) {
       value: entry.cells[column] === undefined || entry.cells[column] === null
         ? '' : String(entry.cells[column]),
       scope: 'TRADE',
+      ...(marks.get(String(header || '').trim().toLowerCase()) || {}),
     })),
   };
 }
@@ -67,6 +94,8 @@ async function loadCaseSide(entry) {
         header: row.header || row.fieldKey || '',
         value: row.value === undefined || row.value === null ? '' : String(row.value),
         scope: section.code || 'TRADE',
+        keyField: row.key,
+        blankColumn: row.blankColumn,
       });
     });
   });
@@ -134,9 +163,12 @@ function compareSides(left, right) {
         status = 'DIFFERENT';
         different += 1;
       }
+      const source = leftField || rightField;
       fields.push({
         header: occurrences > 1 ? `${entry.header} #${position + 1}` : entry.header,
-        scope: (leftField || rightField).scope,
+        scope: source.scope,
+        keyField: source.keyField,
+        blankColumn: source.blankColumn,
         leftValue,
         rightValue,
         status,
@@ -164,7 +196,7 @@ function renderCompare(result, reopen) {
   backdrop.className = 'drawer-backdrop';
   const rows = result.fields.map((field) => `
     <tr class="cmp-${field.status.toLowerCase()}" data-status="${ui.escapeHtml(field.status)}">
-      <td>${ui.escapeHtml(field.header)}${
+      <td>${ui.escapeHtml(field.header)}${fieldBadges(field)}${
         field.scope === 'MANAGED' ? ' <span class="chip muted">管理列</span>' : ''}</td>
       <td class="mono val">${field.leftValue === null
     ? '<span class="muted">（无）</span>' : ui.escapeHtml(field.leftValue)}</td>

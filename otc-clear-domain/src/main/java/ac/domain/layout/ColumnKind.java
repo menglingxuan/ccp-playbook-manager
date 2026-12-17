@@ -7,5 +7,10 @@ public enum ColumnKind {
     /** Column outside the trade block, kept as a managed value. */
     MANAGED,
     /** Column inside the trade block that matched no field; stored as extra data. */
-    UNMAPPED
+    UNMAPPED,
+    /**
+     * Column without a header name that stays out of the import: it maps to nothing, stores nothing
+     * and is only listed so the preview can show which columns are skipped.
+     */
+    IGNORED
 }

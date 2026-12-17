@@ -35,6 +35,18 @@ public final class SheetDetector {
 
     /** Returns a 1-based column guess where the definition region starts. */
     public static int detectTradeStartColumn(ProductSchema schema, RawTable table, int headerRow) {
+        return detectTradeStartColumn(schema, table, headerRow, false);
+    }
+
+    /**
+     * First column of the trade block.
+     *
+     * @param blankColumnsRead true when columns without a header name are read: a nameless column in
+     *                         front of the first named one belongs to the block, and in strict mode it
+     *                         holds the field of its position, so the block starts there
+     */
+    public static int detectTradeStartColumn(ProductSchema schema, RawTable table, int headerRow,
+            boolean blankColumnsRead) {
         int headerIndex = headerRow - 1;
         if (headerIndex < 0 || headerIndex >= table.rowCount()) {
             return 1;
@@ -50,7 +62,11 @@ public final class SheetDetector {
                 continue;
             }
             if (fieldNames.contains(ColumnNames.key(header))) {
-                return column + 1;
+                int start = column;
+                while (blankColumnsRead && start > 0 && headers.get(start - 1).isBlank()) {
+                    start--;
+                }
+                return start + 1;
             }
         }
         return 1;

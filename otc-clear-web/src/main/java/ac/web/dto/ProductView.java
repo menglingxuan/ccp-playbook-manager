@@ -55,6 +55,7 @@ public record ProductView(
      * @param tags          field tags
      * @param enumValues      allowed values for an {@code ENUM} field, empty otherwise
      * @param valueTypeLabel  label of the value type the definition picked, blank when unknown
+     * @param blankColumn     true when the field was created from a column without a header name
      */
     public record FieldView(
             String key,
@@ -68,7 +69,8 @@ public record ProductView(
             boolean duplicate,
             List<String> tags,
             List<String> enumValues,
-            String valueTypeLabel) {
+            String valueTypeLabel,
+            boolean blankColumn) {
 
         public FieldView {
             tags = List.copyOf(tags);
@@ -79,7 +81,8 @@ public record ProductView(
         public static FieldView of(FieldDef field, String valueTypeLabel) {
             return new FieldView(field.key(), field.order(), field.header(), field.type().name(),
                     field.role().name(), field.required(), field.businessKey(), field.isKey(),
-                    field.hasDuplicateHeader(), field.tags(), field.enumValues(), valueTypeLabel);
+                    field.hasDuplicateHeader(), field.tags(), field.enumValues(), valueTypeLabel,
+                    field.blankColumn());
         }
     }
 

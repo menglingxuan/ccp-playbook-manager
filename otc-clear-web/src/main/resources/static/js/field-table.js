@@ -5,6 +5,7 @@
  * highlighting, a read-only lock and drag & drop row reordering.
  */
 import * as ui from './ui.js';
+import { fieldBadges } from './field-badges.js';
 import { parseScopedQuery, textCondition } from './query.js';
 
 const t = ui.t;
@@ -349,10 +350,8 @@ export function createFieldTable(config) {
             t(blocking ? 'products.dup.errorHint' : 'products.dup.hint'))}">${
             ui.escapeHtml(t('products.dup.badge'))}</span>`
           : '';
-        const keyBadge = field.keyField
-          ? ` <span class="badge key-badge" title="${ui.escapeHtml(t('products.key.badgeHint'))}">${
-            ui.escapeHtml(t('products.key.badge'))}</span>`
-          : '';
+        // the key mark and the mark of a field created from a column without a header name
+        const badges = fieldBadges(field);
         const baseOrderCell = showBaseOrder
           ? `<td class="num col-no parent-no">${field.baseSortOrder ?? field.sortOrder}</td>`
           : '';
@@ -363,7 +362,7 @@ export function createFieldTable(config) {
         <tr data-field="${field.id}" draggable="${canDrag}" class="${rowClass}">
           <td class="num col-no">${grip}<span class="no-value">${field.sortOrder}</span></td>
           ${baseOrderCell}
-          <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}${keyBadge}</td>
+          <td class="col-header">${ui.escapeHtml(field.header)}${dupBadge}${badges}</td>
           <td><span class="chip info">${ui.escapeHtml(label('VALUE_TYPE', field.valueTypeId))}</span></td>
           <td>${formatCellHtml(field)}</td>
           <td><span class="chip ${roleTone(field.roleId)}">${

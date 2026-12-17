@@ -266,4 +266,82 @@ class ColumnLayoutResolverTest {
                 .isInstanceOf(LayoutException.class)
                 .hasMessageContaining("No trade column matched");
     }
+
+    @Test
+    void blankColumnsAreListedButLeftOutWhenTheyAreIgnored() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"A", "", "C"},
+                new String[] {"a1", "gap", "c1"});
+
+        SheetLayout layout = ColumnLayoutResolver.resolve(TestSchemas.small(), table, 1, 1, 0, true);
+
+        assertThat(layout.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::fieldKey)
+                .containsExactly("a", "c");
+        assertThat(layout.assignmentsOf(ColumnKind.IGNORED)).extracting(ColumnAssignment::columnNumber)
+                .containsExactly(2);
+        assertThat(layout.assignmentsOf(ColumnKind.UNMAPPED)).isEmpty();
+        assertThat(layout.missingFields()).containsExactly("b");
+    }
+
+    @Test
+    void aNonStrictProductCannotPairABlankColumnWithAnyName() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"A", "", "C"},
+                new String[] {"a1", "gap", "c1"});
+
+        SheetLayout layout = ColumnLayoutResolver.resolve(TestSchemas.small(), table, 1, 1, 0, false);
+
+        assertThat(layout.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::fieldKey)
+                .containsExactly("a", "c");
+        assertThat(layout.assignmentsOf(ColumnKind.UNMAPPED)).extracting(ColumnAssignment::blank)
+                .containsExactly(true);
+        assertThat(layout.assignmentsOf(ColumnKind.IGNORED)).isEmpty();
+        assertThat(layout.blockContiguous()).isFalse();
+    }
+
+    @Test
+    void aStrictProductMatchesABlankColumnByPosition() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"_TestCaseId", "_Remarks", "", "Rate", "Rate"},
+                new String[] {"TC-1", "note", "T-1", "0.03", "0.04"});
+
+        SheetLayout populated = ColumnLayoutResolver.resolve(TestSchemas.strictIrs(), table, 1, 1, 0, false);
+        assertThat(populated.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::fieldKey)
+                .containsExactly("tradeId", "fixedRate", "floatingRate");
+        assertThat(populated.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::blank)
+                .containsExactly(true, false, false);
+        assertThat(populated.missingFields()).isEmpty();
+        assertThat(populated.blockContiguous()).isTrue();
+
+        SheetLayout ignored = ColumnLayoutResolver.resolve(TestSchemas.strictIrs(), table, 1, 1, 0, true);
+        assertThat(ignored.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::fieldKey)
+                .containsExactly("fixedRate", "floatingRate");
+        assertThat(ignored.assignmentsOf(ColumnKind.IGNORED)).extracting(ColumnAssignment::columnNumber)
+                .containsExactly(3);
+        assertThat(ignored.missingFields()).containsExactly("tradeId");
+    }
+
+    @Test
+    void aFileWithoutAHeaderRowReadsEveryColumnAsABlankColumn() {
+        RawTable table = TestTables.table("Sheet1",
+                new String[] {"a1", "b1", "c1"},
+                new String[] {"a2", "b2", "c2"});
+
+        // a strict product pairs the columns by position, whatever they are called
+        SheetLayout strict = ColumnLayoutResolver.resolve(TestSchemas.strictIrs(), table, 0, 1, 0, true,
+                false);
+        assertThat(strict.headerRow()).isZero();
+        assertThat(strict.dataStartRow()).isEqualTo(1);
+        assertThat(strict.assignmentsOf(ColumnKind.MANAGED)).extracting(ColumnAssignment::managedKey)
+                .containsExactly("_TestCaseId", "_Remarks");
+        assertThat(strict.assignmentsOf(ColumnKind.TRADE)).extracting(ColumnAssignment::fieldKey)
+                .containsExactly("tradeId");
+        assertThat(strict.assignments()).allSatisfy(item -> assertThat(item.blank()).isTrue());
+
+        // a non strict product has no name to match at all, so it cannot read such a file
+        assertThatThrownBy(() -> ColumnLayoutResolver.resolve(TestSchemas.small(), table, 0, 1, 0, true,
+                false))
+                .isInstanceOf(LayoutException.class)
+                .hasMessageContaining("no header row");
+    }
 }

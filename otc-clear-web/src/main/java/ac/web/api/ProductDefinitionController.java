@@ -410,7 +410,7 @@ public class ProductDefinitionController {
                 integer(values.get("dataStartRow")), integer(values.get("dataEndRow")),
                 integer(values.get("startColumn")), integer(values.get("endColumn")),
                 bool(values.get("skipEmptyRows")), bool(values.get("trim")),
-                headerCase(values.get("headerCase")),
+                headerCase(values.get("headerCase")), bool(values.get("ignoreBlankColumns")),
                 integer(values.get("offset")), integer(values.get("limit")));
     }
 
@@ -463,7 +463,7 @@ public class ProductDefinitionController {
                     continue;
                 }
                 mapped.add(new ProductDefinitionService.QuickField(item.header(), item.required(),
-                        item.valueTypeId(), item.format()));
+                        item.valueTypeId(), item.format(), Boolean.TRUE.equals(item.blankColumn())));
             }
             return mapped;
         }
@@ -476,8 +476,11 @@ public class ProductDefinitionController {
      * @param required    required flag chosen in the dialog
      * @param valueTypeId value type chosen in the dialog, {@code null} keeps text
      * @param format      value format spec chosen in the dialog, {@code null} keeps automatic recognition
+     * @param blankColumn true when the column carries no header name and was numbered {@code $colN};
+     *                    the field keeps the mark and holds the definition in strict matching mode
      */
-    public record QuickFieldItem(String header, boolean required, String valueTypeId, String format) {
+    public record QuickFieldItem(String header, boolean required, String valueTypeId, String format,
+            Boolean blankColumn) {
     }
 
     public record HeaderImportRequest(List<String> headers) {

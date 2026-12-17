@@ -1,6 +1,7 @@
 import * as api from '../api.js';
 import * as ui from '../ui.js';
 import { createFieldTable } from '../field-table.js';
+import { fieldBadges } from '../field-badges.js';
 import { bindValidationEditor, loadRules, validationEditorHtml } from '../validation-editor.js';
 import { bindDefinitionBackup } from '../definition-backup.js';
 
@@ -328,9 +329,12 @@ function renderBasePanel() {
 function strictSwitch(product) {
   const on = product.strictMatch ? 'on' : '';
   const checked = product.strictMatch ? 'checked' : '';
-  return `<label class="switch ${on}" title="${ui.escapeHtml(t('products.products.strictHint'))}">
-      <input type="checkbox" data-act="strict" ${checked} aria-label="${ui.escapeHtml(
-    t('products.products.column.strict'))}">
+  // a product holding a field created from a column without a header name stays strict
+  const locked = Boolean(product.blankColumns);
+  const hint = locked ? t('products.blank.strictLocked') : t('products.products.strictHint');
+  return `<label class="switch ${on}${locked ? ' is-locked' : ''}" title="${ui.escapeHtml(hint)}">
+      <input type="checkbox" data-act="strict" ${checked}${locked ? ' disabled' : ''} aria-label="${
+    ui.escapeHtml(t('products.products.column.strict'))}">
       <span class="switch-track"><span class="switch-thumb"></span></span>
     </label>`;
 }
@@ -909,13 +913,16 @@ function openProductEditor(product) {
         <input id="peNick" type="text" value="${ui.escapeHtml(product.nickName || '')}">
         <div class="hint">${ui.escapeHtml(t('products.form.productNickNameHint'))}</div></div>
       <div class="field"><label>${ui.escapeHtml(t('products.form.strict'))}</label>
-        <label class="switch ${product.strictMatch ? 'on' : ''}">
-          <input type="checkbox" id="peStrict" ${product.strictMatch ? 'checked' : ''}>
+        <label class="switch ${product.strictMatch ? 'on' : ''}${
+    product.blankColumns ? ' is-locked' : ''}">
+          <input type="checkbox" id="peStrict" ${product.strictMatch ? 'checked' : ''}${
+    product.blankColumns ? ' disabled' : ''}>
           <span class="switch-track"><span class="switch-thumb"></span></span>
           <span class="switch-label">${ui.escapeHtml(product.strictMatch
     ? t('products.form.strictOn') : t('products.form.strictOff'))}</span>
         </label>
-        <div class="hint">${ui.escapeHtml(t('products.form.strictHint'))}</div>
+        <div class="hint">${ui.escapeHtml(product.blankColumns
+    ? t('products.blank.strictLocked') : t('products.form.strictHint'))}</div>
       </div>
     </div>
     <div class="field"><label>${ui.escapeHtml(t('products.form.description'))}</label>
@@ -1393,15 +1400,21 @@ function openQuickFields(target) {
         <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.window'))}</h4>
           <p>${ui.escapeHtml(t('products.quick.sub.window'))}</p></div>
         <div class="qf-toggles">
+          <label class="qf-toggle" title="${ui.escapeHtml(t('products.quick.hasHeaderHint'))}">
+            <input type="checkbox" id="qfHasHeader" checked>
+            <span>${ui.escapeHtml(t('products.quick.hasHeader'))}</span></label>
           <label class="qf-toggle"><input type="checkbox" id="qfTrim" checked>
             <span>${ui.escapeHtml(t('products.quick.trim'))}</span></label>
           <label class="qf-toggle"><input type="checkbox" id="qfSkipEmpty" checked>
             <span>${ui.escapeHtml(t('products.quick.skipEmptyRows'))}</span></label>
+          <label class="qf-toggle" title="${ui.escapeHtml(t('products.quick.ignoreBlankColumnsHint'))}">
+            <input type="checkbox" id="qfIgnoreBlankCols" checked>
+            <span>${ui.escapeHtml(t('products.quick.ignoreBlankColumns'))}</span></label>
         </div>
       </header>
       <div class="qf-fields">
         <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.headerRow'))}</span>
-          <input type="number" id="qfHeaderRow" min="1" step="1" value="1"></label>
+          <input type="number" id="qfHeaderRow" min="0" step="1" value="1"></label>
         <label class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.startColumn'))}</span>
           <input type="number" id="qfStartColumn" min="1" step="1" value="1"></label>
         <div class="qf-field"><span class="qf-field-label">${ui.escapeHtml(t('products.quick.endColumn'))}</span>
@@ -1433,7 +1446,8 @@ function openQuickFields(target) {
           </select></label>
       </div>
     </section>
-    <section class="qf-sec qf-grow">
+    <div class="qf-previews" id="qfPreviews">
+    <section class="qf-sec" id="qfRowsSec">
       <header class="qf-sec-head">
         <span class="qf-sec-badge">2</span>
         <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.rows'))}</h4>
@@ -1450,6 +1464,9 @@ function openQuickFields(target) {
                   title="${ui.escapeHtml(t('products.quick.rows.next'))}"
                   aria-label="${ui.escapeHtml(t('products.quick.rows.next'))}">&#8250;</button>
         </div>
+        <button type="button" class="qf-fold" id="qfRowsFold" aria-expanded="true"
+                title="${ui.escapeHtml(t('products.quick.fold'))}"
+                aria-label="${ui.escapeHtml(t('products.quick.fold'))}">${ui.icon('down', 14)}</button>
       </header>
       <div class="qf-panel">
         <div class="qf-empty" id="qfRowsEmpty">
@@ -1461,7 +1478,11 @@ function openQuickFields(target) {
         </div>
       </div>
     </section>
-    <section class="qf-sec qf-grow">
+    <div class="qf-split" id="qfSplit" role="separator" tabindex="0" aria-orientation="horizontal"
+         aria-label="${ui.escapeHtml(t('products.quick.resizeHint'))}"
+         title="${ui.escapeHtml(t('products.quick.resizeHint'))}"><span class="qf-split-grip">${
+  ui.icon('grip', 14)}</span></div>
+    <section class="qf-sec" id="qfFieldsSec">
       <header class="qf-sec-head">
         <span class="qf-sec-badge">3</span>
         <div class="qf-sec-title"><h4>${ui.escapeHtml(t('products.quick.step.fields'))}</h4>
@@ -1474,6 +1495,9 @@ function openQuickFields(target) {
           <label class="qf-mode"><input type="radio" name="qfMode" value="AUTO" checked>
             <span>${ui.escapeHtml(t('products.quick.mode.auto'))}</span></label>
         </div>
+        <button type="button" class="qf-fold" id="qfFieldsFold" aria-expanded="true"
+                title="${ui.escapeHtml(t('products.quick.fold'))}"
+                aria-label="${ui.escapeHtml(t('products.quick.fold'))}">${ui.icon('down', 14)}</button>
       </header>
       <div class="qf-panel">
         <div class="qf-empty" id="qfFieldsEmpty">
@@ -1490,7 +1514,8 @@ function openQuickFields(target) {
           <table class="qf-table" id="qfFields"></table>
         </div>
       </div>
-    </section>`,
+    </section>
+    </div>`,
   `<button class="tool-btn" id="qfCancel">${ui.escapeHtml(t('common.cancel'))}</button>
    <button class="tool-btn primary qf-create" id="qfCreate" disabled>${
   ui.icon('plus', 14)}<span>${ui.escapeHtml(t('products.quick.create'))}</span></button>`, { wide: true });
@@ -1524,6 +1549,17 @@ function openQuickFields(target) {
   const nextButton = root.querySelector('#qfNext');
   const pageSizeSelect = root.querySelector('#qfPageSize');
   const createButton = root.querySelector('#qfCreate');
+  const hasHeaderToggle = root.querySelector('#qfHasHeader');
+  const headerRowInput = root.querySelector('#qfHeaderRow');
+  const headerCaseSelect = root.querySelector('#qfHeaderCase');
+  const ignoreBlankToggle = root.querySelector('#qfIgnoreBlankCols');
+  const ignoreBlankLabel = ignoreBlankToggle.closest('.qf-toggle');
+  const previews = root.querySelector('#qfPreviews');
+  const splitter = root.querySelector('#qfSplit');
+  const rowsSec = root.querySelector('#qfRowsSec');
+  const fieldsSec = root.querySelector('#qfFieldsSec');
+  const rowsFoldButton = root.querySelector('#qfRowsFold');
+  const fieldsFoldButton = root.querySelector('#qfFieldsFold');
   const picked = root.querySelector('#qfPicked');
   const zone = root.querySelector('#qfZone');
   const input = root.querySelector('#qfInput');
@@ -1569,10 +1605,87 @@ function openQuickFields(target) {
     wrap.classList.toggle('hidden', !hasContent);
   };
 
+  /** A preview folds down to its header once it is dragged below this height. */
+  const FOLD_AT = 100;
+  // height share of the data preview while both previews are open, restored when one unfolds
+  let splitShare = null;
+  let split = null;
+
+  /** Height the two previews share: the room left for them between the dialog sections. */
+  const previewRoom = () => {
+    const gap = parseFloat(getComputedStyle(previews).rowGap) || 0;
+    return Math.max(0, previews.clientHeight - splitter.offsetHeight - gap * 2);
+  };
+
+  const isFolded = (section) => section.classList.contains('is-folded');
+
+  const setFold = (section, button, fold) => {
+    section.classList.toggle('is-folded', fold);
+    button.setAttribute('aria-expanded', String(!fold));
+    const label = t(fold ? 'products.quick.unfold' : 'products.quick.fold');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  };
+
+  /**
+   * Splits the room of the two previews by the height of the data preview. A preview that would end
+   * up below the fold minimum folds down to its header, and the other one then fills the room alone.
+   */
+  const applySplit = (rowsHeight) => {
+    const room = previewRoom();
+    const rowsFold = rowsHeight <= FOLD_AT;
+    const fieldsFold = !rowsFold && room - rowsHeight <= FOLD_AT;
+    setFold(rowsSec, rowsFoldButton, rowsFold);
+    setFold(fieldsSec, fieldsFoldButton, fieldsFold);
+    if (rowsFold || fieldsFold) {
+      rowsSec.style.flex = '';
+      fieldsSec.style.flex = '';
+      return;
+    }
+    const share = room > 0 ? rowsHeight / room : 0.5;
+    // the share is kept as a flex weight, so a resize of the dialog keeps the split
+    rowsSec.style.flex = `${share.toFixed(4)} 1 0`;
+    fieldsSec.style.flex = `${(1 - share).toFixed(4)} 1 0`;
+    splitShare = share;
+  };
+
+  /** Height the data preview starts from when a resize begins, so a folded preview unfolds at once. */
+  const splitBase = (room) => {
+    if (isFolded(rowsSec)) {
+      return FOLD_AT;
+    }
+    return isFolded(fieldsSec) ? room - FOLD_AT : rowsSec.getBoundingClientRect().height;
+  };
+
+  const resizeSplit = (rowsHeight) => {
+    const room = previewRoom();
+    applySplit(Math.max(0, Math.min(rowsHeight, room)));
+  };
+
+  const toggleFold = (key) => {
+    const section = key === 'rows' ? rowsSec : fieldsSec;
+    const button = key === 'rows' ? rowsFoldButton : fieldsFoldButton;
+    if (!isFolded(section)) {
+      if (!isFolded(rowsSec) && !isFolded(fieldsSec)) {
+        const room = previewRoom();
+        splitShare = room > 0 ? rowsSec.getBoundingClientRect().height / room : 0.5;
+      }
+      setFold(section, button, true);
+      rowsSec.style.flex = '';
+      fieldsSec.style.flex = '';
+      return;
+    }
+    const room = previewRoom();
+    const share = splitShare == null ? 0.5 : splitShare;
+    const lowest = FOLD_AT + 1;
+    resizeSplit(Math.min(Math.max(share * room, lowest), Math.max(room - lowest, lowest)));
+  };
+
   /** Form fields of the window options, shared by the analysis and the paging request. */
   const windowOptions = () => ({
     sheetIndex: Number(sheetSelect.value || 0),
-    headerRow: quickFieldNumber(root, '#qfHeaderRow'),
+    // an unchecked "has header" toggle always asks for no header row, whatever the row field says
+    headerRow: hasHeaderToggle.checked ? quickFieldNumber(root, '#qfHeaderRow') : 0,
     startColumn: quickFieldNumber(root, '#qfStartColumn'),
     endColumn: quickFieldNumber(root, '#qfEndColumn'),
     dataStartRow: quickFieldNumber(root, '#qfDataStartRow'),
@@ -1580,19 +1693,67 @@ function openQuickFields(target) {
     headerCase: root.querySelector('#qfHeaderCase').value,
     skipEmptyRows: root.querySelector('#qfSkipEmpty').checked,
     trim: root.querySelector('#qfTrim').checked,
+    ignoreBlankColumns: root.querySelector('#qfIgnoreBlankCols').checked,
   });
   const pageOptions = (index) => ({ ...windowOptions(), offset: index * limit, limit });
 
+  /**
+   * Keeps the "has header" toggle and the header row number telling the same story: the toggle turns
+   * the header row line off (0), a header row of 0 turns the toggle off and any other row turns it on.
+   * Without a header row there is no name to rewrite and no blank column to ignore.
+   */
+  const syncHeaderOptions = (changed) => {
+    const row = Number(headerRowInput.value || 0);
+    if (changed === 'toggle') {
+      if (hasHeaderToggle.checked) {
+        if (row < 1) {
+          headerRowInput.value = '1';
+        }
+      } else if (row !== 0) {
+        headerRowInput.value = '0';
+      }
+    } else if (changed === 'row') {
+      hasHeaderToggle.checked = row > 0;
+    }
+    const hasHeader = hasHeaderToggle.checked;
+    headerCaseSelect.disabled = !hasHeader;
+    ignoreBlankToggle.disabled = !hasHeader;
+    ignoreBlankLabel.title = hasHeader
+      ? t('products.quick.ignoreBlankColumnsHint')
+      : t('products.quick.ignoreBlankColumnsUnused');
+  };
+
   const pageCount = () => Math.max(1, Math.ceil(((analysis && analysis.totalRows) || 0) / limit));
 
+  /** Columns of the data preview: every column of the window, blank ones included. */
+  const previewColumns = () => (analysis && (analysis.previewColumns || analysis.columns)) || [];
+
+  /**
+   * Class and tooltip of one data preview cell. A blank column is tinted by its blank state: light
+   * blue when it is recognised as a {@code $colN} field, light red when it is left out.
+   */
+  const blankCell = (column) => {
+    const state = column && column.blankState;
+    if (state !== 'RECOGNIZED' && state !== 'IGNORED') {
+      return { className: '', title: '' };
+    }
+    const tip = state === 'RECOGNIZED'
+      ? t('products.quick.blankTip.recognized', column.header)
+      : t('products.quick.blankTip.ignored');
+    return {
+      className: state === 'RECOGNIZED' ? 'blank-col is-kept' : 'blank-col',
+      title: ` title="${ui.escapeHtml(tip)}"`,
+    };
+  };
+
   const rowSkeleton = () => {
-    const spans = Math.max((analysis && analysis.columns.length) || 1, 1);
+    const spans = Math.max(previewColumns().length || 1, 1);
     return `<tr><td colspan="${spans + 1}" class="qf-loading">${
       ui.escapeHtml(t('products.quick.rows.loading'))}</td></tr>`;
   };
 
   const renderRows = () => {
-    const columns = (analysis && analysis.columns) || [];
+    const columns = previewColumns();
     if (!file || !columns.length) {
       showPanel(rowsEmpty, rowsWrap, false);
       rowsTable.innerHTML = '';
@@ -1604,7 +1765,11 @@ function openQuickFields(target) {
     }
     showPanel(rowsEmpty, rowsWrap, true);
     const head = `<thead><tr><th class="qf-col-index">#</th>${
-      columns.map((column) => `<th>${ui.escapeHtml(column.header)}</th>`).join('')}</tr></thead>`;
+      columns.map((column) => {
+        const blank = blankCell(column);
+        return `<th${blank.className ? ` class="${blank.className}"` : ''}${blank.title}>${
+          ui.escapeHtml(column.header)}</th>`;
+      }).join('')}</tr></thead>`;
     let body;
     if (!pages.has(page)) {
       body = rowSkeleton();
@@ -1613,9 +1778,11 @@ function openQuickFields(target) {
       body = rows.length
         ? rows.map((values, index) => `<tr><td class="qf-col-index">${
           page * limit + index + 1}</td>${
-          values.map((value) => `<td>${value === null || value === undefined || value === ''
-            ? '' : ui.clipCell(value)}</td>`)
-            .join('')}</tr>`).join('')
+          values.map((value, position) => {
+            const blank = blankCell(columns[position]);
+            return `<td${blank.className ? ` class="${blank.className}"` : ''}${blank.title}>${
+              value === null || value === undefined || value === '' ? '' : ui.clipCell(value)}</td>`;
+          }).join('')}</tr>`).join('')
         : `<tr><td colspan="${columns.length + 1}" class="empty">${
           ui.escapeHtml(t('products.quick.rows.empty'))}</td></tr>`;
     }
@@ -1705,7 +1872,11 @@ function openQuickFields(target) {
         : '<span class="muted">—</span>';
       return `<tr${column.exists ? ' class="qf-existing"' : ''}>
         <td class="qf-col-index">${column.number}</td>
-        <td class="qf-name">${ui.escapeHtml(column.header)}</td>
+        <td class="qf-name">${ui.escapeHtml(column.header)}${
+  column.blankState === 'RECOGNIZED'
+    ? `<span class="qf-badge is-blank" title="${ui.escapeHtml(
+      t('products.quick.blankBadgeTitle', column.header))}">${
+      ui.escapeHtml(t('products.quick.blankBadge'))}</span>` : ''}</td>
         <td><select class="qf-type" data-key="${ui.escapeHtml(key)}"${
   column.exists ? ' disabled' : ''}>${quickFieldTypeOptions(valueTypes, selectedId)}</select></td>
         <td>${formatCell}</td>
@@ -1881,11 +2052,55 @@ function openQuickFields(target) {
 
   root.querySelector('#qfBoundColumn').addEventListener('click', () => fillBound('column'));
   root.querySelector('#qfBoundRow').addEventListener('click', () => fillBound('row'));
-  ['#qfSheet', '#qfHeaderRow', '#qfStartColumn', '#qfEndColumn', '#qfDataStartRow', '#qfDataEndRow',
-    '#qfHeaderCase', '#qfSkipEmpty', '#qfTrim'].forEach((selector) => {
+  splitter.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    splitter.setPointerCapture(event.pointerId);
+    split = { startY: event.clientY, rows: splitBase(previewRoom()) };
+    document.body.classList.add('qf-resizing');
+  });
+  splitter.addEventListener('pointermove', (event) => {
+    if (split) {
+      resizeSplit(split.rows + event.clientY - split.startY);
+    }
+  });
+  const endSplit = () => {
+    if (split) {
+      split = null;
+      document.body.classList.remove('qf-resizing');
+    }
+  };
+  splitter.addEventListener('pointerup', endSplit);
+  splitter.addEventListener('pointercancel', endSplit);
+  splitter.addEventListener('lostpointercapture', endSplit);
+  splitter.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
+      return;
+    }
+    event.preventDefault();
+    const step = (event.shiftKey ? 64 : 24) * (event.key === 'ArrowUp' ? -1 : 1);
+    resizeSplit(splitBase(previewRoom()) + step);
+  });
+  rowsFoldButton.addEventListener('click', () => toggleFold('rows'));
+  fieldsFoldButton.addEventListener('click', () => toggleFold('fields'));
+  ['input', 'change'].forEach((event) => {
+    hasHeaderToggle.addEventListener(event, () => {
+      syncHeaderOptions('toggle');
+      reInspect();
+    });
+    headerRowInput.addEventListener(event, () => {
+      syncHeaderOptions('row');
+      reInspect();
+    });
+  });
+  ['#qfSheet', '#qfStartColumn', '#qfEndColumn', '#qfDataStartRow', '#qfDataEndRow',
+    '#qfHeaderCase', '#qfSkipEmpty', '#qfTrim', '#qfIgnoreBlankCols'].forEach((selector) => {
     root.querySelector(selector).addEventListener('input', reInspect);
     root.querySelector(selector).addEventListener('change', reInspect);
   });
+  syncHeaderOptions();
   root.querySelectorAll('input[name="qfMode"]').forEach((radio) => {
     // the mode only re-labels the existing list, no request is needed
     radio.addEventListener('change', renderFields);
@@ -1912,6 +2127,9 @@ function openQuickFields(target) {
       .map((column) => ({
         header: column.header,
         required: quickFieldRequired(column, mode()),
+        // a column without a header name keeps the mark: the field list shows it and the product
+        // stays in strict matching mode
+        blankColumn: column.blankState === 'RECOGNIZED',
         valueTypeId: chosenTypes.get(column.header.toLowerCase()) || analysis.defaultValueTypeId,
         format: chosenFormats.get(column.header.toLowerCase())
           || (formatGroup(chosenTypes.get(column.header.toLowerCase()) || analysis.defaultValueTypeId)
@@ -2403,9 +2621,11 @@ function renderFieldCompare(result) {
             field.leftFieldKey || ''} ${field.rightFieldKey || ''}`.toLowerCase())}">
         <td>${ui.escapeHtml(t(`products.compare.status.${field.status}`))}</td>
         <td title="${ui.escapeHtml(field.leftFieldKey || '')}">${header(field.leftHeader,
-          !field.leftHeader)}${chips}</td>
+          !field.leftHeader)}${fieldBadges({
+    keyField: field.leftKeyField, blankColumn: field.leftBlankColumn })}${chips}</td>
         <td title="${ui.escapeHtml(field.rightFieldKey || '')}">${header(field.rightHeader,
-          !field.rightHeader)}</td>
+          !field.rightHeader)}${fieldBadges({
+    keyField: field.rightKeyField, blankColumn: field.rightBlankColumn })}</td>
         <td class="num">${field.leftIndex || '—'} → ${field.rightIndex || '—'}</td>
         <td class="attr-chips">${attributes || '<span class="muted">—</span>'}</td>
         <td class="num">${expandable ? ui.icon('expand', 12) : ''}</td>

@@ -91,7 +91,8 @@ public record ProductSchema(
 
             FieldDef def = new FieldDef(field.key(), field.order(), field.header(), field.aliases(),
                     field.type(), field.role(), field.required(), field.businessKey(), field.keyField(),
-                    field.format(), field.clonePattern(), occurrence, field.tags(), field.enumValues());
+                    field.format(), field.clonePattern(), occurrence, field.tags(), field.enumValues(),
+                    field.blankColumn());
 
             if (def.isKey()) {
                 if (uniqueField != null) {

@@ -31,6 +31,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>Reading always works on a window of the sheet - sheet, header row, first and last column, first and
  * last data row - so a file with a title above the header and notes below the data still maps cleanly.
+ * A file without a header row drops the header row line from the window: every column is then numbered
+ * {@code $colN} instead of taking a name from the file.
  * The window is scanned row by row: a column with an empty cell is suggested as optional while a column
  * filled everywhere is suggested as required, and the dialog may still override that per column.
  *
@@ -60,11 +62,52 @@ public class QuickFieldImportService {
     }
 
     /**
+     * State of a column: whether its header is empty and what that means for this read.
+     *
+     * <p>The state is a changeable attribute of the column rather than a fact of the file: it is
+     * derived from the file type, the selected column range and the ignore option every time the
+     * window is read, so toggling the option moves a blank column between {@link #RECOGNIZED} and
+     * {@link #IGNORED}, and later features may move it further.
+     */
+    public enum BlankState {
+        /** The column carries a header name, the blank column rule does not apply. */
+        NONE,
+        /** The header is empty and the column takes part in the field list as {@code $colN}. */
+        RECOGNIZED,
+        /** The header is empty and the column stays out of the field list. */
+        IGNORED;
+
+        /** State of a column with the given header and recognition. */
+        public static BlankState of(boolean blank, boolean recognized) {
+            if (!blank) {
+                return NONE;
+            }
+            return recognized ? RECOGNIZED : IGNORED;
+        }
+
+        /** True when the column has no header name in the source file. */
+        public boolean blank() {
+            return this != NONE;
+        }
+
+        /** True when the column takes part in the field list. */
+        public boolean recognized() {
+            return this != IGNORED;
+        }
+
+        /** The same state with the recognition switched to the requested value. */
+        public BlankState recognize(boolean wanted) {
+            return this == NONE ? NONE : (wanted ? RECOGNIZED : IGNORED);
+        }
+    }
+
+    /**
      * Caller supplied window options; every value may be {@code null}, which selects the default.
      *
      * @param sheetIndex    zero based sheet, Excel only
-     * @param headerRow     1-based row holding the column names, default 1
-     * @param dataStartRow  1-based first data row, default the row after the header
+     * @param headerRow     1-based row holding the column names, default 1; {@code 0} means the file
+     *                      has no header row, every column of the range is then numbered {@code $colN}
+     * @param dataStartRow  1-based first data row, default the row after the header, row 1 without one
      * @param dataEndRow    1-based last data row, {@code null} means "until the end of the sheet"
      * @param startColumn   1-based first column, default the first column
      * @param endColumn     1-based last column, default the last column of the header row
@@ -72,12 +115,16 @@ public class QuickFieldImportService {
      * @param headerCase    rewrite of the header text, default {@link HeaderCase#NONE}
      * @param trim          strip the surrounding spaces of a data cell, default {@code true}; the
      *                      header text is always trimmed
+     * @param ignoreBlankColumns leave out the columns whose header is empty (they are still shown in
+     *                      the data preview), default {@code true}; when off a blank column of a
+     *                      delimited file is named {@code $colN} and becomes a field, a workbook only
+     *                      recognises blank columns in the middle of the selected range
      * @param offset        zero based index of the first data row of the preview page
      * @param limit         page size of the data preview, {@code null} means the default
      */
     public record Options(Integer sheetIndex, Integer headerRow, Integer dataStartRow, Integer dataEndRow,
             Integer startColumn, Integer endColumn, Boolean skipEmptyRows, Boolean trim,
-            HeaderCase headerCase, Integer offset, Integer limit) {
+            HeaderCase headerCase, Boolean ignoreBlankColumns, Integer offset, Integer limit) {
     }
 
     /**
@@ -99,14 +146,27 @@ public class QuickFieldImportService {
      * One column of the analysed file.
      *
      * @param number     1-based position of the column inside the file, for the preview
-     * @param header     header text after the case rewrite
+     * @param header     header text after the case rewrite, {@code $colN} for a blank column
+     * @param blankState {@link BlankState#RECOGNIZED} when the column has no header name and was
+     *                   named {@code $colN}, {@link BlankState#NONE} for a named column
      * @param exists     true when the owner already defines a field with this header (it is skipped)
      * @param required   suggested required flag, derived from the blank cells of the data rows
      * @param emptyCount data rows whose cell in this column is empty
      * @param sample     first non blank value of the column, empty when every cell is empty
      */
-    public record Column(int number, String header, boolean exists, boolean required, int emptyCount,
-            String sample) {
+    public record Column(int number, String header, BlankState blankState, boolean exists, boolean required,
+            int emptyCount, String sample) {
+    }
+
+    /**
+     * One column of the data preview: every column of the selected range, blank ones included.
+     *
+     * @param number     1-based position of the column inside the file
+     * @param header     header text, {@code $colN} for a column without a name
+     * @param blankState what the column is: a named column, a blank column that becomes a field or a
+     *                   blank column that is left out of the field list
+     */
+    public record PreviewColumn(int number, String header, BlankState blankState) {
     }
 
     /**
@@ -124,8 +184,9 @@ public class QuickFieldImportService {
      * @param endColumn    resolved 1-based last column
      * @param totalRows    data rows of the window after blank rows were skipped
      * @param truncated    true when more data rows exist than the scan reads
-     * @param columns      analysed columns in file order
-     * @param rows         first data page, aligned with {@code columns}
+     * @param columns      columns that become fields, in file order
+     * @param previewColumns every column of the selected range, blank ones included, in file order
+     * @param rows         first data page, aligned with {@code previewColumns}
      * @param offset       offset of {@code rows}
      * @param limit        page size of the data preview
      * @param hasMore      true when more data rows exist after this page
@@ -135,9 +196,9 @@ public class QuickFieldImportService {
      */
     public record Analysis(String fileName, String fileType, String sheetName, List<String> sheetNames,
             int sheetIndex, int headerRow, int dataStartRow, int dataEndRow, int startColumn, int endColumn,
-            int totalRows, boolean truncated, List<Column> columns, List<List<String>> rows, int offset,
-            int limit, boolean hasMore, List<ValueType> valueTypes, String defaultValueTypeId,
-            String issue) {
+            int totalRows, boolean truncated, List<Column> columns, List<PreviewColumn> previewColumns,
+            List<List<String>> rows, int offset, int limit, boolean hasMore, List<ValueType> valueTypes,
+            String defaultValueTypeId, String issue) {
     }
 
     /**
@@ -153,8 +214,13 @@ public class QuickFieldImportService {
 
     /** Resolved options, all defaults applied. */
     private record Resolved(int sheetIndex, int headerRow, int dataStartRow, int dataEndRow, int startColumn,
-            int endColumn, boolean skipEmptyRows, boolean trim, HeaderCase headerCase, int offset,
-            int limit) {
+            int endColumn, boolean skipEmptyRows, boolean trim, HeaderCase headerCase,
+            boolean ignoreBlankColumns, int offset, int limit) {
+
+        /** True when the window has a header row carrying the column names. */
+        boolean hasHeader() {
+            return headerRow > 0;
+        }
     }
 
     /** Sheet level facts shared by the analysis and the paging request. */
@@ -162,8 +228,27 @@ public class QuickFieldImportService {
             Resolved options) {
     }
 
-    /** Column window of the file: position inside the sheet and resolved header text. */
-    private record Columns(List<Integer> positions, List<String> headers) {
+    /**
+     * Column window of the file: every column of the selected range plus the ones that become fields.
+     *
+     * @param all every column of the range in file order, blank ones included
+     */
+    private record Columns(List<WindowColumn> all) {
+
+        /** Columns that take part in the field list, in file order. */
+        List<WindowColumn> fields() {
+            return all.stream().filter(column -> column.state().recognized()).toList();
+        }
+    }
+
+    /**
+     * One column of the selected column range.
+     *
+     * @param position 0-based column index inside the sheet
+     * @param header   header text, {@code $colN} for a column without a name
+     * @param state    what the column is for this read, see {@link BlankState}
+     */
+    private record WindowColumn(int position, String header, BlankState state) {
     }
 
     private final ProductDefinitionService definitions;
@@ -211,27 +296,32 @@ public class QuickFieldImportService {
             Source source = describe(file, type, fileName, options);
             Columns columns = columns(file, type, source);
             List<ValueType> valueTypes = valueTypes(tenantId);
-            if (columns.positions().isEmpty()) {
-                return emptyAnalysis(source, valueTypes, "Row " + source.options().headerRow() + " of '"
-                        + fileName + "' has no column names inside the selected column range");
+            List<PreviewColumn> preview = previewColumns(columns);
+            List<WindowColumn> fields = columns.fields();
+            if (fields.isEmpty()) {
+                String issue = source.options().hasHeader()
+                        ? "Row " + source.options().headerRow() + " of '" + fileName
+                                + "' has no column names inside the selected column range"
+                                + blankHint(preview)
+                        : "The selected column range of '" + fileName + "' holds no column to number";
+                return emptyAnalysis(source, valueTypes, preview, issue);
             }
-            Map<String, Integer> blankCounts = new LinkedHashMap<>();
-            Map<String, String> samples = new LinkedHashMap<>();
+            Map<Integer, Integer> blankCounts = new LinkedHashMap<>();
+            Map<Integer, String> samples = new LinkedHashMap<>();
             Scan scan = scan(file, type, source, columns, blankCounts, samples);
-            List<Column> analysed = new ArrayList<>(columns.positions().size());
-            for (int index = 0; index < columns.positions().size(); index++) {
-                String header = columns.headers().get(index);
-                int empty = blankCounts.getOrDefault(header, 0);
-                analysed.add(new Column(columns.positions().get(index) + 1, header,
-                        existing.contains(header.toLowerCase(Locale.ROOT)), empty == 0, empty,
-                        samples.getOrDefault(header, "")));
+            List<Column> analysed = new ArrayList<>(fields.size());
+            for (WindowColumn column : fields) {
+                int empty = blankCounts.getOrDefault(column.position(), 0);
+                analysed.add(new Column(column.position() + 1, column.header(), column.state(),
+                        existing.contains(column.header().toLowerCase(Locale.ROOT)), empty == 0, empty,
+                        samples.getOrDefault(column.position(), "")));
             }
             Resolved resolved = source.options();
             return new Analysis(fileName, type, source.sheetName(), source.sheetNames(),
                     resolved.sheetIndex(), resolved.headerRow(), resolved.dataStartRow(),
                     resolved.dataEndRow(), resolved.startColumn(), resolved.endColumn(), scan.totalRows(),
-                    scan.truncated(), List.copyOf(analysed), scan.rows(), 0, resolved.limit(), scan.hasMore(),
-                    valueTypes, RequiredMeta.TEXT_ID, null);
+                    scan.truncated(), List.copyOf(analysed), preview, scan.rows(), 0, resolved.limit(),
+                    scan.hasMore(), valueTypes, RequiredMeta.TEXT_ID, null);
         });
     }
 
@@ -239,7 +329,7 @@ public class QuickFieldImportService {
         return withTempFile(content, fileName, (file, type) -> {
             Source source = describe(file, type, fileName, options);
             Columns columns = columns(file, type, source);
-            if (columns.positions().isEmpty()) {
+            if (columns.all().isEmpty()) {
                 return new Page(source.options().offset(), source.options().limit(), false, List.of());
             }
             return readPage(file, type, source, columns);
@@ -331,43 +421,129 @@ public class QuickFieldImportService {
                 sheetNames.isEmpty() ? List.of(fileName) : sheetNames, resolve(options, sheetIndex));
     }
 
-    /** Reads the header row and resolves which sheet columns take part in the import. */
+    /**
+     * Reads the header row and resolves the columns of the selected range.
+     *
+     * <p>Every column of the range stays in the list, so the data preview can show a column without a
+     * name; whether such a column becomes a field follows the ignore option and the file type: a
+     * delimited file allows a blank name anywhere, a workbook only in the middle of the range because
+     * its first and last column have to carry a name.
+     *
+     * <p>A window without a header row has no names at all: every column of the range is a nameless
+     * column that is numbered {@code $colN} and becomes a field, so the ignore option, the case
+     * rewrite and the workbook's named-edge rule cannot apply to it. The range ends at the last column
+     * that holds a value, which a workbook answers from the sheet metadata and a delimited file from
+     * the widest row of the data window.
+     */
     private Columns columns(Path file, String type, Source source) {
         Resolved resolved = source.options();
+        boolean delimited = "CSV".equals(type);
+        int firstColumn = resolved.startColumn() - 1;
+        if (!resolved.hasHeader()) {
+            int lastAvailable = lastColumnWithoutHeader(file, type, source);
+            if (firstColumn > lastAvailable) {
+                return new Columns(List.of());
+            }
+            int lastColumn = Math.min(resolved.endColumn() - 1, Math.max(lastAvailable, firstColumn));
+            List<WindowColumn> columns = new ArrayList<>(lastColumn - firstColumn + 1);
+            for (int column = firstColumn; column <= lastColumn; column++) {
+                columns.add(new WindowColumn(column, blankName(column), BlankState.RECOGNIZED));
+            }
+            return new Columns(List.copyOf(columns));
+        }
         RawTable head = readWindow(file, type, resolved.sheetIndex(), resolved.headerRow() - 1, 1);
         if (head.rowCount() == 0) {
-            return new Columns(List.of(), List.of());
+            return new Columns(List.of());
         }
         RawRow headerRow = head.row(0);
         int lastAvailable = Math.max(head.columnCount() - 1, lastNonBlank(headerRow));
-        int firstColumn = resolved.startColumn() - 1;
         if (firstColumn > lastAvailable) {
-            return new Columns(List.of(), List.of());
+            return new Columns(List.of());
         }
         int lastColumn = Math.min(resolved.endColumn() - 1, Math.max(lastAvailable, firstColumn));
-        List<Integer> positions = new ArrayList<>();
-        List<String> headers = new ArrayList<>();
+        List<WindowColumn> columns = new ArrayList<>(lastColumn - firstColumn + 1);
         for (int column = firstColumn; column <= lastColumn; column++) {
             // the header is always trimmed: it names the field
             String raw = headerRow.text(column).trim();
             if (raw.isEmpty()) {
-                continue;
+                columns.add(new WindowColumn(column, blankName(column),
+                        blankState(delimited, column, firstColumn, lastColumn, resolved)));
+            } else {
+                columns.add(new WindowColumn(column, applyCase(raw, resolved.headerCase()), BlankState.NONE));
             }
-            positions.add(column);
-            headers.add(applyCase(raw, resolved.headerCase()));
         }
-        return new Columns(List.copyOf(positions), List.copyOf(headers));
+        return new Columns(List.copyOf(columns));
+    }
+
+    /**
+     * Last column of the selected range when the file has no header row, 0-based, {@code -1} when the
+     * window holds no value at all.
+     *
+     * <p>A workbook answers from the sheet metadata, the last column that carries content anywhere in
+     * the sheet; a delimited file has no index, so the widest row of the data window decides.
+     */
+    private int lastColumnWithoutHeader(Path file, String type, Source source) {
+        Resolved resolved = source.options();
+        if (!"CSV".equals(type)) {
+            return ExcelTableReader.bounds(file, resolved.sheetIndex())[1] - 1;
+        }
+        int windowRows = windowRows(resolved);
+        if (windowRows == 0) {
+            return -1;
+        }
+        RawTable data = readWindow(file, type, resolved.sheetIndex(), resolved.dataStartRow() - 1,
+                Math.min(windowRows, READ_CHUNK));
+        return data.columnCount() - 1;
+    }
+
+    /**
+     * Blank state of a column without a header name.
+     *
+     * <p>The state is derived, not stored: the ignore option decides whether a blank column is
+     * recognised at all, and a workbook additionally only accepts blank columns in the middle of the
+     * selected range because its first and last column have to carry a name. A delimited file allows a
+     * blank name at every position.
+     */
+    private static BlankState blankState(boolean delimited, int column, int firstColumn, int lastColumn,
+            Resolved resolved) {
+        if (resolved.ignoreBlankColumns()) {
+            return BlankState.IGNORED;
+        }
+        boolean middle = column > firstColumn && column < lastColumn;
+        return BlankState.of(true, delimited || middle);
+    }
+
+    /** Name of a column without a header: its 1-based column number inside the sheet. */
+    private static String blankName(int column) {
+        return "$col" + (column + 1);
+    }
+
+    /** Data preview columns of the window, blank ones included. */
+    private static List<PreviewColumn> previewColumns(Columns columns) {
+        return columns.all().stream()
+                .map(column -> new PreviewColumn(column.position() + 1, column.header(), column.state()))
+                .toList();
+    }
+
+    /** Hint appended to the empty-window issue when blank columns were left out by the option. */
+    private static String blankHint(List<PreviewColumn> preview) {
+        long blank = preview.stream().filter(column -> column.blankState().blank()).count();
+        if (blank == 0) {
+            return "";
+        }
+        return " (" + blank + " blank column" + (blank == 1 ? "" : "s") + " ignored)";
     }
 
     /** Blank cell count and first value per column, plus the row count of the window. */
     private Scan scan(Path file, String type, Source source, Columns columns,
-            Map<String, Integer> blankCounts, Map<String, String> samples) {
+            Map<Integer, Integer> blankCounts, Map<Integer, String> samples) {
         Resolved resolved = source.options();
         int windowRows = windowRows(resolved);
         List<List<String>> page = new ArrayList<>();
         int total = 0;
         int readRows = 0;
         boolean hasMore = false;
+        List<WindowColumn> all = columns.all();
         while (readRows < windowRows) {
             int keep = Math.min(READ_CHUNK, windowRows - readRows);
             RawTable chunk = readWindow(file, type, resolved.sheetIndex(),
@@ -381,14 +557,14 @@ public class QuickFieldImportService {
                 if (resolved.skipEmptyRows() && row.isBlank()) {
                     continue;
                 }
-                List<String> values = new ArrayList<>(columns.positions().size());
-                for (int column = 0; column < columns.positions().size(); column++) {
-                    String text = cellText(row, columns.positions().get(column), resolved.trim());
-                    String header = columns.headers().get(column);
+                List<String> values = new ArrayList<>(all.size());
+                for (WindowColumn column : all) {
+                    String text = cellText(row, column.position(), resolved.trim());
+                    int position = column.position();
                     if (text.isEmpty()) {
-                        blankCounts.merge(header, 1, Integer::sum);
+                        blankCounts.merge(position, 1, Integer::sum);
                     } else {
-                        samples.putIfAbsent(header, text);
+                        samples.putIfAbsent(position, text);
                     }
                     values.add(text);
                 }
@@ -433,9 +609,9 @@ public class QuickFieldImportService {
                     break;
                 }
                 if (matched >= resolved.offset()) {
-                    List<String> values = new ArrayList<>(columns.positions().size());
-                    for (Integer position : columns.positions()) {
-                        values.add(cellText(row, position, resolved.trim()));
+                    List<String> values = new ArrayList<>(columns.all().size());
+                    for (WindowColumn column : columns.all()) {
+                        values.add(cellText(row, column.position(), resolved.trim()));
                     }
                     page.add(values);
                 }
@@ -472,12 +648,13 @@ public class QuickFieldImportService {
     }
 
     /** Analysis of a window that holds no usable column, carrying the reason for the screen. */
-    private static Analysis emptyAnalysis(Source source, List<ValueType> valueTypes, String issue) {
+    private static Analysis emptyAnalysis(Source source, List<ValueType> valueTypes,
+            List<PreviewColumn> previewColumns, String issue) {
         Resolved resolved = source.options();
         return new Analysis(source.fileName(), source.fileType(), source.sheetName(), source.sheetNames(),
                 resolved.sheetIndex(), resolved.headerRow(), resolved.dataStartRow(), resolved.dataEndRow(),
-                resolved.startColumn(), resolved.endColumn(), 0, false, List.of(), List.of(), 0,
-                resolved.limit(), false, valueTypes, RequiredMeta.TEXT_ID, issue);
+                resolved.startColumn(), resolved.endColumn(), 0, false, List.of(), previewColumns, List.of(),
+                0, resolved.limit(), false, valueTypes, RequiredMeta.TEXT_ID, issue);
     }
 
     /** Index of the last non blank cell of a row, {@code -1} when the row is empty. */
@@ -518,12 +695,13 @@ public class QuickFieldImportService {
      */
     private static Resolved resolve(Options options, int sheetIndex) {
         Options given = options == null
-                ? new Options(null, null, null, null, null, null, null, null, null, null, null) : options;
+                ? new Options(null, null, null, null, null, null, null, null, null, null, null, null) : options;
         int headerRow = given.headerRow() == null ? 1 : given.headerRow();
-        if (headerRow < 1) {
-            throw ApiException.invalid("The header row must be 1 or greater");
+        if (headerRow < 0) {
+            throw ApiException.invalid("The header row must be 0 or greater, 0 meaning the file has none");
         }
-        int dataStartRow = given.dataStartRow() == null ? headerRow + 1 : given.dataStartRow();
+        int dataStartRow = given.dataStartRow() == null
+                ? (headerRow == 0 ? 1 : headerRow + 1) : given.dataStartRow();
         if (dataStartRow <= headerRow) {
             throw ApiException.invalid("The data start row must be after the header row");
         }
@@ -545,7 +723,8 @@ public class QuickFieldImportService {
         return new Resolved(sheetIndex, headerRow, dataStartRow, dataEndRow, startColumn, endColumn,
                 given.skipEmptyRows() == null || given.skipEmptyRows(),
                 given.trim() == null || given.trim(),
-                given.headerCase() == null ? HeaderCase.NONE : given.headerCase(), offset, limit);
+                given.headerCase() == null ? HeaderCase.NONE : given.headerCase(),
+                given.ignoreBlankColumns() == null || given.ignoreBlankColumns(), offset, limit);
     }
 
     /** Accepted file types, shared with the import wizard so both refuse the same files. */

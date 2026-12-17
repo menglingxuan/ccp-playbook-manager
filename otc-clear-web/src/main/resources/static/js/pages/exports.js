@@ -7,6 +7,7 @@ import { openValidationPanel } from '../validation-panel.js';
 import { bindRemarks, remarkHtml } from '../remark.js';
 import { formulaErrorsOf, openExportVerticalDrawer } from '../export-rows.js';
 import { ROW_SEARCH_PLACEHOLDER, ROW_SEARCH_TITLE, openRowSearchHelp } from '../export-row-search.js';
+import { fieldBadges } from '../field-badges.js';
 
 /* Export management: exports are stored as records first, the file is downloaded on demand. */
 
@@ -17,6 +18,10 @@ const SORT_FIELDS = new Set(['created', 'rows', 'size']);
 const OPTION_LABELS = {
   delimiter: (value) => (value === '\t' ? 'TAB' : `“${value}”`),
   quoteAll: (value) => (value ? '全引号' : ''),
+  includeHeader: (value) => (value === false ? '无表头' : ''),
+  blankHeaders: (value) => (value === false ? '空列保留列名' : ''),
+  blankColumnHeaders: (value) => (Array.isArray(value) && value.length
+    ? `空列还空 ${value.length} 列` : ''),
   managedColumns: (value) => ({
     ALL: '全部列',
     MANAGED: '仅管理字段',
@@ -77,7 +82,7 @@ function overrideCell(overrides) {
   const rows = overrides.map((override) => `
     <div class="exp-ov-row">
       <span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>
-      <span>${ui.escapeHtml(override.header || override.fieldKey)}</span>
+      <span>${ui.escapeHtml(override.header || override.fieldKey)}${fieldBadges(override)}</span>
       <span class="mono" title="${ui.escapeHtml(override.display || '')}">${ui.escapeHtml(override.display || '（空）')}</span>
     </div>`).join('');
   const names = overrides.map((override) => override.header || override.fieldKey).join('、');
@@ -217,7 +222,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
   const overrideBlock = overrides.length
     ? `<div class="exp-meta-item"><div class="k">临时更新</div><div class="v">${overrides.map((override) =>
       `<div class="exp-ov-row"><span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>`
-      + `<span>${ui.escapeHtml(override.header || override.fieldKey)}</span>`
+      + `<span>${ui.escapeHtml(override.header || override.fieldKey)}${fieldBadges(override)}</span>`
       + `<span class="mono">${ui.escapeHtml(override.display || '（空）')}</span></div>`).join('')}</div></div>`
     : '';
   backdrop.innerHTML = `
@@ -269,6 +274,8 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
   let rowQuery = '';
   /** Bumped per request, so a slow answer of a replaced search cannot overwrite the newer one. */
   let loadToken = 0;
+  /** Key mark and blank column mark by lower case header, from the product of the record. */
+  let marks = new Map();
 
   const metaHtml = `
     <div class="exp-meta">
@@ -303,7 +310,8 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     const info = root.querySelector('#expPreviewInfo');
     const more = root.querySelector('#expPreviewMore');
     const header = `<tr><th class="num">#</th><th class="icon-cell" data-no-resize="true">操作</th>${headers
-      .map((value) => `<th>${ui.escapeHtml(value)}</th>`).join('')}</tr>`;
+      .map((value) => `<th>${ui.escapeHtml(value)}${fieldBadges(
+        marks.get(String(value || '').trim().toLowerCase()))}</th>`).join('')}</tr>`;
     const body = rows.map((row) => `
       <tr><td class="num rowno">${row.rowNo}</td>
         <td class="icon-cell">
@@ -361,6 +369,26 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
     return rowQuery ? '没有匹配的行' : '该记录没有数据行';
   };
 
+  /** Reads the marks of the columns from the product definition; the table redraws when they arrive. */
+  const loadMarks = async () => {
+    if (!item.productId) {
+      return;
+    }
+    try {
+      const schema = await get(`/api/products/${encodeURIComponent(item.productId)}`);
+      const map = new Map();
+      (schema.fields || []).forEach((field) => {
+        map.set(String(field.header || '').trim().toLowerCase(), {
+          keyField: field.keyField, blankColumn: field.blankColumn,
+        });
+      });
+      marks = map;
+      renderTable();
+    } catch (error) {
+      // a record whose product is gone still browses: the columns simply carry no badge
+    }
+  };
+
   const loadRows = async (reset) => {
     const token = ++loadToken;
     try {
@@ -405,6 +433,7 @@ function openExportDrawer(item) {  const host = ui.byId('drawerHost') || documen
       }
     });
   }
+  loadMarks();
   loadRows(true);
 }
 

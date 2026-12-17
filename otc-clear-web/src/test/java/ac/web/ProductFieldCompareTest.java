@@ -61,6 +61,41 @@ class ProductFieldCompareTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void theComparedFieldsCarryTheKeyAndBlankColumnMarksOfBothSides() {
+        String name = "CMP_" + suffix();
+        String leftBase = createBaseProduct("MW", Map.of("name", "L " + name)).get("id").asString();
+        assertThat(api.post("/api/catalog/base-products/" + leftBase + "/fields/from-columns",
+                api.toJson(Map.of("fields", List.of(
+                        Map.of("header", "$col1", "blankColumn", true),
+                        Map.of("header", "Trade Ref"))))).ok()).isTrue();
+        JsonNode leftFields = api.get("/api/catalog/base-products/" + leftBase).json().get("fields");
+        for (JsonNode field : leftFields) {
+            if ("Trade Ref".equals(field.get("header").asString())) {
+                assertThat(api.put("/api/catalog/base-products/" + leftBase + "/key-field",
+                        api.toJson(Map.of("fieldId", field.get("id").asString()))).ok()).isTrue();
+            }
+        }
+        String rightBase = createBaseProduct("MW", Map.of("name", "R " + name)).get("id").asString();
+        assertThat(api.post("/api/catalog/base-products/" + rightBase + "/fields/from-columns",
+                api.toJson(Map.of("fields", List.of(
+                        Map.of("header", "$col1"),
+                        Map.of("header", "Trade Ref"))))).ok()).isTrue();
+
+        JsonNode result = compare("BASE", leftBase, "BASE", rightBase, Map.of());
+        JsonNode blank = row(result, "$col1");
+        assertThat(blank.get("leftBlankColumn").asBoolean()).isTrue();
+        assertThat(blank.get("leftKeyField").asBoolean()).isFalse();
+        assertThat(blank.get("rightBlankColumn").asBoolean()).isFalse();
+        JsonNode key = row(result, "Trade Ref");
+        assertThat(key.get("leftKeyField").asBoolean()).isTrue();
+        assertThat(key.get("leftBlankColumn").asBoolean()).isFalse();
+        assertThat(key.get("rightKeyField").asBoolean()).isFalse();
+
+        assertThat(api.delete("/api/catalog/base-products/" + leftBase).ok()).isTrue();
+        assertThat(api.delete("/api/catalog/base-products/" + rightBase).ok()).isTrue();
+    }
+
+    @Test
     void baseProductCanBeComparedWithOneOfItsProducts() {
         String name = "CMP_" + suffix();
         String baseId = createBaseProduct("MW", Map.of("name", name)).get("id").asString();

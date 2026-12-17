@@ -11,6 +11,7 @@
  */
 import { get, patch } from './api.js';
 import * as ui from './ui.js';
+import { fieldBadges } from './field-badges.js';
 import { bindValidationEditor, loadRules, validationEditorHtml } from './validation-editor.js';
 
 /** Why the required select is disabled: only the base product can relax such a field. */
@@ -134,8 +135,7 @@ export async function openProductDefinitionPanel({ productId, onSaved }) {
       <button type="button" class="pdef-item${field.id === selected[scope] ? ' active' : ''}" role="option"
         aria-selected="${field.id === selected[scope]}" data-pdef-field="${ui.escapeHtml(field.id)}">
         ${field.required ? '<span class="pdef-flag" title="必填">*</span>' : ''}
-        <span class="pdef-name">${ui.escapeHtml(field.header)}</span>
-        ${field.keyField ? '<span class="badge key-badge" title="主键">主键</span>' : ''}
+        <span class="pdef-name">${ui.escapeHtml(field.header)}</span>${fieldBadges(field)}
         ${scope === 'product' && field.baseFieldId
     ? '<span class="pdef-inherit" title="定义来自基产品">继承</span>' : ''}
       </button>`).join('') || '<div class="muted">没有匹配的字段</div>';
@@ -166,7 +166,7 @@ export async function openProductDefinitionPanel({ productId, onSaved }) {
       ui.escapeHtml(item.label)}</option>`).join('');
     form.innerHTML = `
       <div class="field"><label>列名</label>
-        <div class="pdef-header">${ui.escapeHtml(field.header)}</div>
+        <div class="pdef-header">${ui.escapeHtml(field.header)}${fieldBadges(field)}</div>
         ${onBase ? `<div class="hint">${BASE_NOTICE}</div>` : ''}
       </div>
       <div class="field"><label>必填</label>

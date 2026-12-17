@@ -19,6 +19,11 @@ import ac.domain.table.CsvParseOptions;
  * @param lineEnding       record separator of a delimited file, blank or {@code AUTO} for any
  * @param columns          comma separated 1-based source columns the preview reads, in the order to
  *                         show them; blank reads every column
+ * @param ignoreBlankColumns true when columns without a header name stay out of the import, the
+ *                         default; when false they are read: a strict product matches them by
+ *                         position, a non strict one cannot match them at all
+ * @param includeHeaders   true when the file carries a header row, the default; when false every
+ *                         column is treated as a nameless column and the data starts at row 1
  */
 public record PreviewRequest(
         Integer sheetIndex,
@@ -32,7 +37,9 @@ public record PreviewRequest(
         Integer sampleOffset,
         String delimiter,
         String lineEnding,
-        String columns) {
+        String columns,
+        Boolean ignoreBlankColumns,
+        Boolean includeHeaders) {
 
     /** Upper bound for one preview page. */
     public static final int MAX_SAMPLE_ROWS = 500;
@@ -43,12 +50,41 @@ public record PreviewRequest(
         columns = columns == null || columns.isBlank() ? null : columns;
     }
 
+    /** True when columns without a header name stay out of the import, the default. */
+    public boolean ignoreBlankColumnsEnabled() {
+        return ignoreBlankColumns == null || ignoreBlankColumns;
+    }
+
+    /** True when the file carries a header row, the default. */
+    public boolean includeHeadersEnabled() {
+        return includeHeaders == null || includeHeaders;
+    }
+
+    /** Backwards compatible constructor without the header row option. */
+    public PreviewRequest(Integer sheetIndex, String productId, Integer headerRow,
+            Integer tradeStartColumn, Integer tradeEndColumn, Integer dataStartRow, Integer dataEndRow,
+            Integer sampleLimit, Integer sampleOffset, String delimiter, String lineEnding,
+            String columns, Boolean ignoreBlankColumns) {
+        this(sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow,
+                dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, columns,
+                ignoreBlankColumns, null);
+    }
+
+    /** Backwards compatible constructor without the blank column option. */
+    public PreviewRequest(Integer sheetIndex, String productId, Integer headerRow,
+            Integer tradeStartColumn, Integer tradeEndColumn, Integer dataStartRow, Integer dataEndRow,
+            Integer sampleLimit, Integer sampleOffset, String delimiter, String lineEnding,
+            String columns) {
+        this(sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow,
+                dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, columns, null, null);
+    }
+
     /** Backwards compatible constructor without the column selection. */
     public PreviewRequest(Integer sheetIndex, String productId, Integer headerRow,
             Integer tradeStartColumn, Integer tradeEndColumn, Integer dataStartRow, Integer dataEndRow,
             Integer sampleLimit, Integer sampleOffset, String delimiter, String lineEnding) {
         this(sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow,
-                dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, null);
+                dataEndRow, sampleLimit, sampleOffset, delimiter, lineEnding, null, null, null);
     }
 
     /** Backwards compatible constructor without the delimited file options. */
@@ -56,7 +92,7 @@ public record PreviewRequest(
             Integer tradeStartColumn, Integer tradeEndColumn, Integer dataStartRow, Integer dataEndRow,
             Integer sampleLimit, Integer sampleOffset) {
         this(sheetIndex, productId, headerRow, tradeStartColumn, tradeEndColumn, dataStartRow,
-                dataEndRow, sampleLimit, sampleOffset, null, null, null);
+                dataEndRow, sampleLimit, sampleOffset, null, null, null, null, null);
     }
 
     /** Backwards compatible constructor without the end column. */
@@ -64,7 +100,7 @@ public record PreviewRequest(
             Integer tradeStartColumn, Integer dataStartRow, Integer dataEndRow, Integer sampleLimit,
             Integer sampleOffset) {
         this(sheetIndex, productId, headerRow, tradeStartColumn, null, dataStartRow, dataEndRow,
-                sampleLimit, sampleOffset, null, null, null);
+                sampleLimit, sampleOffset, null, null, null, null);
     }
 
     /** Delimited file options of this request, defaults when the wizard sent none. */

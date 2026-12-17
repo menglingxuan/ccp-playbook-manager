@@ -5,6 +5,7 @@ import { openValidationPanel } from '../validation-panel.js';
 import { openExportCompare } from '../export-record-compare.js';
 import { openExportRowCompare } from '../export-compare.js';
 import { openExportVerticalDrawer } from '../export-rows.js';
+import { fieldBadges } from '../field-badges.js';
 import { openRowSearchHelp } from '../export-row-search.js';
 import { bindTagEditor, predefinedTags, tagEditorHtml } from '../tag-editor.js';
 import {
@@ -1292,6 +1293,7 @@ function fieldRow(header, column, row, errors) {
     column,
     fieldKey: field ? field.key : '',
     isKey: Boolean(field && field.keyField),
+    isBlank: Boolean(field && field.blankColumn),
     value,
     formula: formulas[String(header || '').trim().toLowerCase()] || '',
     type: valueType,
@@ -1608,8 +1610,8 @@ function renderDetailBody() {
   }
   const rows = visibleFieldRows();
   const cells = rows.map((entry) => `<tr>
-      <td class="mono">${ui.escapeHtml(entry.header)}${entry.isKey
-    ? '<span class="ft-badge" title="主键字段">主键</span>' : ''}${
+      <td class="mono">${ui.escapeHtml(entry.header)}${fieldBadges({
+    keyField: entry.isKey, blankColumn: entry.isBlank })}${
     entry.failure ? `<span class="ft-badge is-err" title="${ui.escapeHtml(
       `公式重算错误：${entry.failure.error || '无法计算'}${entry.failure.formula ? `\n公式：${entry.failure.formula}` : ''}`)}">${
       ui.escapeHtml('公式错误')}</span>` : ''}</td>

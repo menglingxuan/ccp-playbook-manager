@@ -442,16 +442,16 @@ public class CaseService {
                     // the column shows the value type, which is the union of $FIELD_VALUE_TYPE and
                     // _FIELD_VALUE_TYPE, so the type filter of the console can reuse the same labels
                     schema.valueTypeLabel(field.key(), field.type().name()),
-                    field.isKey()));
+                    field.isKey(), field.blankColumn()));
         }
 
         List<VerticalView.VerticalRow> managedRows = new ArrayList<>();
         texts.managed().forEach((key, value) -> managedRows.add(new VerticalView.VerticalRow(key, key, value,
-                null, managedFormulas.get(key), "TEXT", false)));
+                null, managedFormulas.get(key), "TEXT", false, false)));
 
         List<VerticalView.VerticalRow> extraRows = new ArrayList<>();
         extras.forEach((key, value) -> extraRows.add(new VerticalView.VerticalRow(key, key, value, null,
-                null, "TEXT", false)));
+                null, "TEXT", false, false)));
 
         List<VerticalView.VerticalSection> sections = new ArrayList<>();
         sections.add(new VerticalView.VerticalSection("trade", "交易字段", trade));

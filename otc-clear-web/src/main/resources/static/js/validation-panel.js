@@ -1,5 +1,6 @@
 import * as api from './api.js';
 import * as ui from './ui.js';
+import { fieldBadges } from './field-badges.js';
 
 const t = ui.t;
 
@@ -10,7 +11,7 @@ const t = ui.t;
 const VALUE_LIMIT = 40;
 const ALLOWED_LIMIT = 60;
 
-function failureRows(rows) {
+function failureRows(rows, marks) {
   if (!rows.length) {
     return `<tr><td colspan="7" class="empty">${ui.escapeHtml(t('validation.panel.noFailure'))}</td></tr>`;
   }
@@ -18,7 +19,7 @@ function failureRows(rows) {
     failure.severity === 'ERROR' ? ' v-block' : ''}">
       <td class="num">${row.rowNo}</td>
       <td class="mono">${ui.escapeHtml(row.testCaseId || '—')}</td>
-      <td>${ui.escapeHtml(failure.header)}</td>
+      <td>${ui.escapeHtml(failure.header)}${fieldBadges(marks.get(failure.fieldKey))}</td>
       <td class="mono val">${failure.value === null || failure.value === ''
     ? '<span class="muted">（空）</span>' : ui.longTextCell(failure.value, VALUE_LIMIT)}</td>
       <td class="mono">${ui.longTextCell(failure.expression, VALUE_LIMIT)}</td>
@@ -30,11 +31,11 @@ function failureRows(rows) {
 }
 
 /** Rows whose stored value left the value set of its type; reported apart from the rule failures. */
-function enumRows(mismatches) {
+function enumRows(mismatches, marks) {
   return mismatches.map((row) => `<tr class="v-warn">
       <td class="num">${row.rowNo}</td>
       <td class="mono">${ui.escapeHtml(row.testCaseId || '—')}</td>
-      <td>${ui.escapeHtml(row.header)}</td>
+      <td>${ui.escapeHtml(row.header)}${fieldBadges(marks.get(row.fieldKey))}</td>
       <td class="mono val">${row.value === null || row.value === ''
     ? '<span class="muted">（空）</span>' : ui.longTextCell(row.value, VALUE_LIMIT)}</td>
       <td class="mono">${ui.escapeHtml(row.setName || '—')}</td>
@@ -47,7 +48,8 @@ function fieldRows(fields) {
     return `<tr><td colspan="6" class="empty">${ui.escapeHtml(t('validation.panel.noField'))}</td></tr>`;
   }
   return fields.map((field) => `<tr class="${field.ruled ? (field.failed ? 'v-fail' : '') : 'v-unruled'}">
-      <td title="${ui.escapeHtml(field.fieldKey)}">${ui.escapeHtml(field.header)}</td>
+      <td title="${ui.escapeHtml(field.fieldKey)}">${ui.escapeHtml(field.header)}${
+        fieldBadges(field)}</td>
       <td>${field.scope === 'MANAGED'
     ? `<span class="chip muted">${ui.escapeHtml(t('validation.panel.managed'))}</span>` : '—'}</td>
       <td class="mono">${field.expression ? ui.escapeHtml(field.expression)
@@ -74,6 +76,8 @@ function optionsBar(settings) {
 
 function panelHtml(result, options, settings) {
   const clean = result.rowsFailed === 0;
+  // the field table carries the marks of every field, the other tables look them up by field key
+  const marks = new Map((result.fields || []).map((field) => [field.fieldKey, field]));
   const stat = result.fields.filter((field) => field.ruled).length;
   const unruledFree = !result.unruledFields.length;
   // the dictionary may have moved after the rows were written; that is not a rule failure
@@ -113,7 +117,7 @@ function panelHtml(result, options, settings) {
           <th>${ui.escapeHtml(t('validation.panel.col.expression'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.rules'))}</th>
           <th>${ui.escapeHtml(t('validation.panel.col.severity'))}</th>
-        </tr></thead><tbody>${failureRows(result.failures)}</tbody></table></div>
+        </tr></thead><tbody>${failureRows(result.failures, marks)}</tbody></table></div>
         <h4 class="cmp-section">${ui.escapeHtml(t('validation.panel.fieldStats'))}</h4>
         <div class="table-wrap"><table class="cmp-table" id="vFields"><thead><tr>
           <th>${ui.escapeHtml(t('validation.panel.col.field'))}</th>
@@ -137,7 +141,7 @@ function panelHtml(result, options, settings) {
             <th>${ui.escapeHtml(t('validation.panel.col.value'))}</th>
             <th>${ui.escapeHtml(t('validation.panel.col.set'))}</th>
             <th>${ui.escapeHtml(t('validation.panel.col.allowed'))}</th>
-          </tr></thead><tbody>${enumRows(enumMismatches)}</tbody></table></div>
+          </tr></thead><tbody>${enumRows(enumMismatches, marks)}</tbody></table></div>
           <div class="hint">${ui.escapeHtml(t('validation.panel.enumHint'))}</div>` : ''}
         <div class="hint">${ui.escapeHtml(t('validation.panel.hint'))}</div>`;
 }

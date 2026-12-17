@@ -67,7 +67,7 @@ public final class RowConverter {
             } else if (assignment.kind() == ColumnKind.UNMAPPED) {
                 String text = cellText.trim();
                 if (!text.isEmpty()) {
-                    extras.put(extrasKey(header, assignment.column()), text);
+                    extras.put(assignment.extrasKey(), text);
                 }
             }
         }
@@ -157,13 +157,6 @@ public final class RowConverter {
                     .forField(field.key()));
             return null;
         }
-    }
-
-    private static String extrasKey(String header, int column) {
-        if (header == null || header.isBlank()) {
-            return "Column" + (column + 1);
-        }
-        return header.trim();
     }
 
     private static boolean hasBusinessValue(ProductSchema schema, CellTexts texts,

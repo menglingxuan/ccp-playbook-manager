@@ -117,7 +117,8 @@ public class ProductFieldCompareService {
      * @param attributes    differing attributes, empty unless the field matched and differs
      */
     public record FieldRow(String key, String leftFieldKey, String rightFieldKey, String leftHeader,
-            String rightHeader, int leftIndex, int rightIndex, boolean managed, String status,
+            String rightHeader, int leftIndex, int rightIndex, boolean managed, boolean leftKeyField,
+            boolean leftBlankColumn, boolean rightKeyField, boolean rightBlankColumn, String status,
             List<AttributeDiff> attributes) {
 
         public FieldRow {
@@ -251,7 +252,8 @@ public class ProductFieldCompareService {
             if (counterpart == null) {
                 leftOnly++;
                 rows.add(new FieldRow(rowKey, field.key(), null, field.header(), null,
-                        field.index(), 0, field.managed(), "LEFT_ONLY", List.of()));
+                        field.index(), 0, field.managed(), field.keyField(), field.blankColumn(),
+                        false, false, "LEFT_ONLY", List.of()));
                 continue;
             }
             matched.add(counterpart);
@@ -272,7 +274,8 @@ public class ProductFieldCompareService {
             }
             rows.add(new FieldRow(rowKey, field.key(), counterpart.key(), field.header(),
                     counterpart.header(), field.index(), counterpart.index(),
-                    field.managed() || counterpart.managed(), status, attributes));
+                    field.managed() || counterpart.managed(), field.keyField(), field.blankColumn(),
+                    counterpart.keyField(), counterpart.blankColumn(), status, attributes));
         }
         for (SideField field : rightFields) {
             if (matched.contains(field)) {
@@ -280,7 +283,8 @@ public class ProductFieldCompareService {
             }
             rightOnly++;
             rows.add(new FieldRow(field.matchKey(ignoreCase), null, field.key(), null,
-                    field.header(), 0, field.index(), field.managed(), "RIGHT_ONLY", List.of()));
+                    field.header(), 0, field.index(), field.managed(), false, false, field.keyField(),
+                    field.blankColumn(), "RIGHT_ONLY", List.of()));
         }
 
         return new Result(leftSide.side(), rightSide.side(), options, rows,
@@ -342,7 +346,7 @@ public class ProductFieldCompareService {
     private record SideField(String key, String header, String valueTypeId, String valueTypeLabel,
             String format, String formatLabel, String roleId, String roleLabel, boolean required,
             List<String> aliases, List<String> tagLabels, String remark, String validationExpr, int index,
-            boolean managed) {
+            boolean managed, boolean keyField, boolean blankColumn) {
 
         /**
          * Identity used to pair the field with its counterpart: the column name, optionally ignoring
@@ -365,7 +369,8 @@ public class ProductFieldCompareService {
                 addSideField(fields, excludedKeys, ignoreCase, excludeManaged,
                         sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                                 field.required(), field.aliases(), field.tags(), field.remark(),
-                                field.validationExpr(), field.formatHint(), index, lookup));
+                                field.validationExpr(), field.formatHint(), index, field.keyFlag(),
+                                field.blankColumn(), lookup));
             }
             return fields;
         }
@@ -374,7 +379,8 @@ public class ProductFieldCompareService {
             addSideField(fields, excludedKeys, ignoreCase, excludeManaged,
                     sideField(field.fieldKey(), field.header(), field.valueTypeId(), field.roleId(),
                             field.required(), field.aliases(), field.tags(), field.remark(),
-                            field.validationExpr(), field.formatHint(), index, lookup));
+                            field.validationExpr(), field.formatHint(), index, field.keyFlag(),
+                            field.blankColumn(), lookup));
         }
         return fields;
     }
@@ -390,7 +396,8 @@ public class ProductFieldCompareService {
 
     private static SideField sideField(String key, String header, String valueTypeId, String roleId,
             boolean required, List<String> aliases, List<String> tagIds, String remark,
-            String validationExpr, String formatHint, int index, MetaLookup.Lookup lookup) {
+            String validationExpr, String formatHint, int index, boolean keyField, boolean blankColumn,
+            MetaLookup.Lookup lookup) {
         List<String> tagLabels = tagIds == null ? List.of()
                 : tagIds.stream().map(lookup::tagLabel).toList();
         // a field without a spec is read with the default of its type, so both sides compare that
@@ -403,7 +410,7 @@ public class ProductFieldCompareService {
                 lookup.roleLabels().getOrDefault(roleId, roleId), required,
                 aliases == null ? List.of() : List.copyOf(aliases), tagLabels,
                 remark == null ? "" : remark, validationExpr == null ? "" : validationExpr,
-                index, RequiredMeta.isManagedRole(roleId));
+                index, RequiredMeta.isManagedRole(roleId), keyField, blankColumn);
     }
 
     /** Attribute differences of a matched pair, in the order the panel shows them. */

@@ -69,9 +69,18 @@ public class ValidationService {
      * @param checked    rows that actually carried a value to check
      * @param failed     rows that failed
      * @param blocked    rows that failed a blocking rule
+     * @param keyField   true for the unique key field of the product
+     * @param blankColumn true when the field was created from a column without a header name
      */
     public record FieldStat(String fieldKey, String header, String scope, boolean ruled, boolean implicit,
-            String expression, int checked, int failed, int blocked) {
+            String expression, int checked, int failed, int blocked, boolean keyField,
+            boolean blankColumn) {
+        /** A field that is neither the key nor created from a nameless column. */
+        public FieldStat(String fieldKey, String header, String scope, boolean ruled, boolean implicit,
+                String expression, int checked, int failed, int blocked) {
+            this(fieldKey, header, scope, ruled, implicit, expression, checked, failed, blocked, false,
+                    false);
+        }
     }
 
     /**
@@ -367,8 +376,10 @@ public class ValidationService {
         List<FieldStat> stats = new ArrayList<>();
         for (FieldRules.Check check : fieldRules.check(plan, schema, CellTexts.EMPTY, effective)) {
             int[] counter = counters.getOrDefault(check.fieldKey(), new int[3]);
+            FieldDef field = schema.byKey().get(check.fieldKey());
             stats.add(new FieldStat(check.fieldKey(), check.header(), check.scope(), check.applied(),
-                    check.implicit(), check.expression(), counter[0], counter[1], counter[2]));
+                    check.implicit(), check.expression(), counter[0], counter[1], counter[2],
+                    field != null && field.isKey(), field != null && field.blankColumn()));
         }
         List<String> unruled = stats.stream().filter(stat -> !stat.ruled()).map(FieldStat::header).toList();
         return new Result(scope, targetId, productId, schema.name(), effective.ignoreCase(),

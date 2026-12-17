@@ -3,6 +3,7 @@ import * as ui from '../ui.js';
 import * as batchCard from '../batch-card.js';
 import { parseQuery, QUERY_HELP } from '../query.js';
 import { openCaseDrawer } from './case-drawer.js';
+import { fieldBadges } from '../field-badges.js';
 import { openBatchCompare } from '../batch-compare.js';
 import { openCaseQueryHelp } from '../case-query-help.js';
 import { openBatchQueryHelp } from '../batch-query-help.js';
@@ -1703,8 +1704,8 @@ function renderDetailBody() {
         ${rows.map((item) => `
           <tr class="${item.key ? 'row-key' : ''}">
             <td class="col-header">
-              <span class="ft-header">${escapeHtml(item.header)}</span>
-              ${item.key ? '<span class="ft-badge" title="主键">主键</span>' : ''}
+              <span class="ft-header">${escapeHtml(item.header)}${fieldBadges({
+                keyField: item.key, blankColumn: item.blankColumn })}</span>
             </td>
             <td class="col-value">${item.value
               ? `<span class="ft-value">${escapeHtml(item.value)}</span>`

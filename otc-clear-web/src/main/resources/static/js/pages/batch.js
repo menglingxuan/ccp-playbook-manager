@@ -3,6 +3,7 @@ import * as ui from '../ui.js';
 import * as issueList from '../issue-list.js';
 import { openCaseDrawer } from './case-drawer.js';
 import { openValidationPanel } from '../validation-panel.js';
+import { blankBadge, fieldBadges, keyBadge } from '../field-badges.js';
 import { openCaseQueryHelp } from '../case-query-help.js';
 
 const batchId = document.body.dataset.batchId;
@@ -238,6 +239,8 @@ function openColumnPicker(kind, button) {
       .concat(state.fields.map((field) => ({
         token: `${FIELD_TOKEN}${field.key}`,
         label: field.header,
+        keyField: field.keyField,
+        blankColumn: field.blankColumn,
       })))
       .filter((option) => !term || option.label.toLowerCase().includes(term));
     const selected = multi ? state.columns.preview
@@ -250,7 +253,7 @@ function openColumnPicker(kind, button) {
       return `<div class="pick-opt${picked ? ' picked' : ''}${blocked ? ' disabled' : ''}"
         data-token="${ui.escapeHtml(option.token)}" role="option" aria-selected="${picked}">
         <span class="pick-mark">${picked ? '✓' : ''}</span>
-        <span class="picker-option-label">${ui.escapeHtml(option.label)}</span>
+        <span class="picker-option-label">${ui.escapeHtml(option.label)}${fieldBadges(option)}</span>
       </div>`;
     }).join('');
     list.innerHTML = body || '<div class="picker-empty">没有匹配的字段</div>';
@@ -613,9 +616,10 @@ function readOptions(root, columns) {
   return {
     delimiter,
     quoteAll: root.querySelector('#expQuote').checked,
-    includeHeader: true,
+    includeHeader: root.querySelector('#expHeaders').checked,
     lineEnding: root.querySelector('#expLine').value === 'LF' ? '\n' : '\r\n',
     bom: root.querySelector('#expBom').checked,
+    blankHeaders: root.querySelector('#expBlankHeaders').checked,
     managedColumns: scope,
     columns: scope === 'CUSTOM' ? columns : [],
     formulaAsValue: true,
@@ -645,6 +649,13 @@ function openExportPanel() {
         <option value="CRLF">CRLF</option><option value="LF">LF</option></select></div>
       <div class="field exp-options">
         <div class="exp-option-row">
+          <label class="exp-option" title="在 CSV 第一行写出表头（列名）；关闭后只导出数据行">
+            <input type="checkbox" id="expHeaders" checked>
+            <span class="exp-option-text">导出<br>Headers</span></label>
+          <label class="exp-option" id="expBlankHeadersLabel"
+                 title="按产品定义识别空列并记忆；下载 CSV 时把空列列名还原为空（重算工作簿表头同样处理）">
+            <input type="checkbox" id="expBlankHeaders" checked>
+            <span class="exp-option-text">空列还<br>空表头</span></label>
           <label class="exp-option" title="用导入时保存的工作簿基线重算公式，导出重算后的值">
             <input type="checkbox" id="expRecalc" checked>
             <span class="exp-option-text">导出前<br>重算公式</span></label>
@@ -701,7 +712,7 @@ function openExportPanel() {
     recalculateFormulas: root.querySelector('#expRecalc').checked,
     forceFormulaErrors: root.querySelector('#expRecalc').checked
       && root.querySelector('#expForceFormula').checked,
-    overrides: overrides.map(({ header, display, ...rest }) => rest),
+    overrides: overrides.map(({ header, display, keyField, blankColumn, ...rest }) => rest),
   });
 
   // ---------------------------------------------------------- 自定义导出列
@@ -925,7 +936,7 @@ function openExportPanel() {
       ? overrides.map((override, index) => `
         <div class="exp-override-item">
           <span class="chip info">${ui.escapeHtml(OVERRIDE_MODE_LABELS[override.mode] || override.mode)}</span>
-          <strong>${ui.escapeHtml(override.header)}</strong>
+          <strong>${ui.escapeHtml(override.header)}${fieldBadges(override)}</strong>
           <span class="mono">${ui.escapeHtml(override.display || '')}</span>
           <button class="tool-btn small danger" data-remove-override="${index}">移除</button>
         </div>`).join('')
@@ -1280,7 +1291,6 @@ function renderCaseCompare(result) {
   const rows = result.fields.map((field) => `
     <tr class="cmp-${field.status.toLowerCase()}" data-status="${ui.escapeHtml(field.status)}"
         data-formula="${formulaDiffers(field) ? 1 : 0}">
-      <td class="mono">${ui.escapeHtml(field.fieldKey)}</td>
       <td>${ui.escapeHtml(field.header)}${
         field.scope === 'MANAGED' ? ' <span class="chip muted">管理列</span>' : ''}</td>
       <td class="mono val">${field.leftValue === null ? '<span class="muted">（无）</span>' : ui.escapeHtml(field.leftValue)}</td>
@@ -1318,10 +1328,10 @@ function renderCaseCompare(result) {
         </div>
         <h4 class="cmp-section">字段对比<span class="cmp-count" id="ccCount"></span></h4>
         <div class="table-wrap"><table class="cmp-table" id="ccFields"><thead><tr>
-          <th>字段 Key</th><th>名称</th><th>${ui.escapeHtml(result.left.testCaseId || '左侧')}</th>
+          <th>名称</th><th>${ui.escapeHtml(result.left.testCaseId || '左侧')}</th>
           <th>${ui.escapeHtml(result.right.testCaseId || '右侧')}</th>
           <th>左侧公式</th><th>右侧公式</th><th>状态</th>
-        </tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty">没有字段</td></tr>'}</tbody></table></div>
+        </tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">没有字段</td></tr>'}</tbody></table></div>
       </div>
     </div>`;
   host.appendChild(backdrop);
@@ -1410,7 +1420,7 @@ function bulkFieldItem(field, activeKey) {
   const active = field.key === activeKey ? ' active' : '';
   return `<button type="button" class="bulk-field-item${active}" role="option"
     data-key="${ui.escapeHtml(field.key)}" aria-selected="${field.key === activeKey}">`
-    + `${mark}${ui.escapeHtml(field.header)}</button>`;
+    + `${mark}${ui.escapeHtml(field.header)}${fieldBadges(field)}</button>`;
 }
 
 /** Renders the field picker, keeping the two groups and the search term. */
@@ -1510,7 +1520,10 @@ function renderBulkFieldInfo(root, field) {
     chips.push('<span class="badge warn">必填</span>');
   }
   if (field.keyField) {
-    chips.push('<span class="badge info">主键</span>');
+    chips.push(keyBadge());
+  }
+  if (field.blankColumn) {
+    chips.push(blankBadge());
   }
   chips.push(`<span class="chip muted">${field.role === 'MANAGED' ? '管理列' : '交易字段'}</span>`);
   box.hidden = false;
@@ -1794,6 +1807,8 @@ async function openBulkFieldPanel(options = {}) {
     const override = {
       fieldKey: field.key,
       header: field.header,
+      keyField: field.keyField,
+      blankColumn: field.blankColumn,
       mode,
       display: editorDisplayText(root, mode),
     };

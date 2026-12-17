@@ -51,6 +51,8 @@ function currentInputs() {
     delimiter: ui.byId('importDelimiter')?.value || 'AUTO',
     lineEnding: ui.byId('importLineEnding')?.value || 'AUTO',
     columns: state.customColumns.slice(),
+    ignoreBlankColumns: ui.byId('ignoreBlankColumns')?.checked !== false,
+    includeHeaders: ui.byId('includeHeaders')?.checked !== false,
   };
 }
 
@@ -213,7 +215,8 @@ async function refreshPreview(useDetectedValues = false) {
 async function loadRawPreview() {
   const token = previewOrder.next();
   const inputs = currentInputs();
-  const headerRow = Math.max(1, inputs.headerRow || 1);
+  // a file without a header row starts with data, so nothing is skipped and no header is drawn
+  const headerRow = inputs.includeHeaders ? Math.max(1, inputs.headerRow || 1) : 0;
   const base = `/api/uploads/${encodeURIComponent(state.upload.uploadId)}/sheets/${state.sheetIndex}`;
   state.loadingRows = true;
   renderPager();
@@ -248,11 +251,15 @@ async function loadRawPreview() {
     const headerKey = `${state.sheetIndex}:${headerRow}:${from}:${to}:${options.delimiter || ''}:${options.lineEnding || ''}:${columnsValue() || ''}`;
     if (state.rawHeaderKey !== headerKey) {
       // the header sits above the first page, so it is fetched once per sheet and layout
-      const head = await get(`${base}/raw?rows=1&offset=${headerRow - 1}${csvQuery()}${columnsQuery()}`);
-      if (!token()) {
-        return false;
+      if (headerRow > 0) {
+        const head = await get(`${base}/raw?rows=1&offset=${headerRow - 1}${csvQuery()}${columnsQuery()}`);
+        if (!token()) {
+          return false;
+        }
+        state.rawHeader = clip((head.rows && head.rows[0] ? head.rows[0].values : []) || []);
+      } else {
+        state.rawHeader = [];
       }
-      state.rawHeader = clip((head.rows && head.rows[0] ? head.rows[0].values : []) || []);
       state.rawHeaderKey = headerKey;
     }
     state.preview = null;
@@ -287,6 +294,8 @@ async function loadProductPreview(useDetectedValues = false) {
     sampleOffset: state.offset,
     ...csvOptions(),
     columns: columnsValue(),
+    ignoreBlankColumns: inputs.ignoreBlankColumns,
+    includeHeaders: inputs.includeHeaders,
   };
   try {
     const response = await post(`/api/uploads/${encodeURIComponent(state.upload.uploadId)}/preview`, body);
@@ -315,7 +324,7 @@ async function loadProductPreview(useDetectedValues = false) {
       return false;
     }
     if (layout) {
-      if (useDetectedValues || !inputs.headerRow) {
+      if (inputs.includeHeaders && (useDetectedValues || !inputs.headerRow)) {
         ui.byId('headerRow').value = layout.headerRow;
       }
       if (useDetectedValues || !inputs.tradeStartColumn) {
@@ -388,6 +397,8 @@ async function loadPageRows() {
         sampleOffset: state.offset,
         ...csvOptions(),
         columns: columnsValue(),
+        ignoreBlankColumns: inputs.ignoreBlankColumns,
+        includeHeaders: inputs.includeHeaders,
       });
     if (!token()) {
       return false;
@@ -524,7 +535,7 @@ function renderRawPreview() {
     return;
   }
   const inputs = currentInputs();
-  const headerRow = Math.max(1, inputs.headerRow || 1);
+  const headerRow = inputs.includeHeaders ? Math.max(1, inputs.headerRow || 1) : 0;
   const rows = state.rows || [];
   const header = state.rawHeader || [];
   const columnCount = Math.max(header.length, ...rows.map((row) => row.values.length), 1);
@@ -585,8 +596,14 @@ function renderPreview() {
   }
 
   const assignments = layout.assignments || [];
-  const columnClass = (assignment) => (assignment.kind === 'TRADE' ? 'col-trade'
-    : assignment.kind === 'MANAGED' ? 'col-managed' : 'col-unmapped');
+  const columnClass = (assignment) => {
+    if (assignment.kind === 'IGNORED') {
+      return 'blank-col';
+    }
+    const kind = assignment.kind === 'TRADE' ? 'col-trade'
+      : assignment.kind === 'MANAGED' ? 'col-managed' : 'col-unmapped';
+    return assignment.blank ? `${kind} blank-col is-kept` : kind;
+  };
   const headCells = ['<th class="num">行</th>'].concat(assignments.map((assignment) => {
     // the preview mirrors the file, so a header only carries the column name it was read from
     const header = assignment.header || '—';
@@ -657,7 +674,9 @@ function valueOf(row, assignment) {
     const value = row.managed ? row.managed[assignment.managedKey] : undefined;
     return value === undefined || value === null ? '' : String(value);
   }
-  const extra = row.extras ? row.extras[assignment.header] : undefined;
+  // a column without a header name has no key of its own in the extras map
+  const key = assignment.header || `Column${(assignment.column || 0) + 1}`;
+  const extra = row.extras ? row.extras[key] : undefined;
   return extra === undefined || extra === null ? '' : String(extra);
 }
 
@@ -1059,6 +1078,13 @@ async function handleFile(file) {
     if (ui.byId('importLineEnding')) {
       ui.byId('importLineEnding').value = 'AUTO';
     }
+    if (ui.byId('includeHeaders')) {
+      ui.byId('includeHeaders').checked = true;
+    }
+    if (ui.byId('ignoreBlankColumns')) {
+      ui.byId('ignoreBlankColumns').checked = true;
+    }
+    syncIncludeHeaders();
     showCsvOptions(view.sourceType === 'CSV');
     await refreshPreview(false);
   } catch (error) {
@@ -1147,6 +1173,8 @@ async function runImport(sheets) {
       stopAtFirstError: !ui.byId('continueOnError').checked,
       taskName: (ui.byId('importTaskName').value || '').trim() || null,
       ...csvOptions(),
+      ignoreBlankColumns: ui.byId('ignoreBlankColumns')?.checked !== false,
+      includeHeaders: ui.byId('includeHeaders')?.checked !== false,
     });
   } catch (error) {
     ui.showError(error);
@@ -1222,6 +1250,8 @@ async function importSelected() {
           dataEndRow: params.dataEndRow || null,
           // the custom column list belongs to the sheet the wizard shows
           columns: sheetIndex === state.sheetIndex ? columnsValue() : null,
+          ignoreBlankColumns: ui.byId('ignoreBlankColumns')?.checked !== false,
+          includeHeaders: ui.byId('includeHeaders')?.checked !== false,
         });
       } catch (error) {
         blocking.push({ sheet: name, code: error.code || '', message: error.message || String(error) });
@@ -1395,6 +1425,31 @@ function productOptions(products = []) {
     .join('');
 }
 
+/**
+ * Keeps the header row number and the blank column option in line with the「包含 Headers」switch.
+ *
+ * <p>A file without a header row has no row to read names from and no named column, so the header
+ * row number is disabled and left empty (the data starts at row 1) and the blank column option is
+ * unchecked and disabled: every column is read as a nameless column.
+ */
+function syncIncludeHeaders() {
+  const withHeaders = ui.byId('includeHeaders')?.checked !== false;
+  const headerRow = ui.byId('headerRow');
+  const ignore = ui.byId('ignoreBlankColumns');
+  if (headerRow) {
+    headerRow.disabled = !withHeaders;
+    if (!withHeaders) {
+      headerRow.value = '';
+    }
+  }
+  if (ignore) {
+    ignore.disabled = !withHeaders;
+    ignore.checked = withHeaders;
+    ignore.title = withHeaders ? ui.t('page.import.ignoreBlankColumnsHint')
+      : ui.t('page.import.ignoreBlankColumnsNoHeaderHint');
+  }
+}
+
 async function init() {
   state.ctx = await ui.initShell();
   if (state.ctx) {
@@ -1432,6 +1487,22 @@ async function init() {
   ['headerRow', 'tradeStartColumn', 'tradeEndColumn', 'dataStartRow', 'dataEndRow'].forEach((id) => ui.on(id, 'input', schedule));
   // the delimited file options change what the file contains, so they re-read it right away
   ['importDelimiter', 'importLineEnding'].forEach((id) => ui.on(id, 'change', () => refreshPreview(false)));
+  // without a header row there is no name to read: the header row number is ignored (the data
+  // starts at row 1) and the blank column rule cannot apply, because every column is a blank column
+  ui.on('includeHeaders', 'change', () => {
+    syncIncludeHeaders();
+    // the row space changes with the header row, so the data start is detected again
+    ui.byId('dataStartRow').value = '';
+    refreshPreview(false);
+  });
+  // the blank column option decides which columns the layout holds, so the remembered start / end
+  // column refer to the previous column space: let them be detected again, then re-read the preview
+  ui.on('ignoreBlankColumns', 'change', () => {
+    ['tradeStartColumn', 'tradeEndColumn'].forEach((id) => {
+      ui.byId(id).value = '';
+    });
+    refreshPreview(false);
+  });
   ui.on('productSelect', 'change', (event) => {
     state.productId = event.target.value;
     // Another definition means the previous layout values are meaningless: let the server re-detect.

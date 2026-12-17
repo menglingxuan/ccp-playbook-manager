@@ -32,3 +32,11 @@ tasks.register<JavaExec>("generatePositiveSamples") {
     mainClass = "ac.tools.PositiveSampleGenerator"
     args(rootProject.layout.projectDirectory.dir("samples").asFile.absolutePath)
 }
+
+tasks.register<JavaExec>("generateNegativeSamples") {
+    group = "documentation"
+    description = "Regenerates the negative sample files (negative_empty_cols.csv, negative_no_headers.csv, negative.xlsx)"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "ac.tools.NegativeSampleGenerator"
+    args(rootProject.layout.projectDirectory.dir("samples").asFile.absolutePath)
+}

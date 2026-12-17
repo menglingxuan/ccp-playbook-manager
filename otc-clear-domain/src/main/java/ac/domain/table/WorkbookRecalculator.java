@@ -15,6 +15,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -211,6 +212,58 @@ public final class WorkbookRecalculator {
 
     /** One formula cell that computed, kept with its result so the workbook can carry the value. */
     private record Computed(Cell cell, String text, CellValue value) {
+    }
+
+    /**
+     * Clears the header cells that carry the numbered name of a blank column.
+     *
+     * <p>The kept workbook is a copy of the baseline, whose header cells of a blank column are empty
+     * already; a baseline that does spell them out (the numbered names the product definition uses)
+     * is brought back to the shape of the source file, so the downloaded workbook and the downloaded
+     * CSV show the same header. A workbook that cannot be rewritten is left as it is: the CSV of the
+     * export is unaffected.
+     *
+     * @param workbookFile   kept workbook file
+     * @param sheetName      sheet that holds the imported rows
+     * @param headerRow      1-based row of the header, {@code 0} or less when unknown
+     * @param columnNames    numbered names of the blank columns, ignored when empty
+     */
+    public static void clearHeaderNames(Path workbookFile, String sheetName, int headerRow,
+            Collection<String> columnNames) {
+        if (workbookFile == null || headerRow <= 0 || columnNames == null || columnNames.isEmpty()
+                || !Files.isRegularFile(workbookFile)) {
+            return;
+        }
+        try (Workbook workbook = WorkbookFactory.create(workbookFile.toFile(), null, false)) {
+            Sheet sheet = resolveSheet(workbook, sheetName);
+            Row header = sheet == null ? null : sheet.getRow(headerRow - 1);
+            if (header == null) {
+                return;
+            }
+            boolean changed = false;
+            for (Cell cell : header) {
+                if (cell.getCellType() == CellType.STRING
+                        && columnNames.contains(cell.getStringCellValue())) {
+                    cell.setCellValue("");
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                return;
+            }
+            // the workbook is still open on the stored file, so the result goes through a copy
+            Path temp = Files.createTempFile("header-", "-" + workbookFile.getFileName());
+            try {
+                try (var out = Files.newOutputStream(temp)) {
+                    workbook.write(out);
+                }
+                Files.move(temp, workbookFile, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException | RuntimeException e) {
+            // the workbook is a tracing aid; the CSV of the export is already written
+        }
     }
 
     /**

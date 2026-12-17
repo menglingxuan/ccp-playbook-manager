@@ -14,6 +14,7 @@ import java.util.List;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -223,5 +224,30 @@ class WorkbookRecalculatorTest {
     @Test
     void dateCellsKeepTheirCalendarValue() {
         assertThat(LocalDate.of(2026, 1, 1).plusDays(30).toString()).isEqualTo("2026-01-31");
+    }
+
+    @Test
+    void clearsTheNumberOfABlankColumnInTheHeaderRecord() throws IOException {
+        Path file = directory.resolve("blank-header.xlsx");
+        try (Workbook workbook = new XSSFWorkbook(); OutputStream out = Files.newOutputStream(file)) {
+            Sheet sheet = workbook.createSheet("IRS");
+            Row header = sheet.createRow(1);
+            header.createCell(0).setCellValue("$col1");
+            header.createCell(1).setCellValue("Trade Id");
+            header.createCell(2).setCellValue("$col3");
+            sheet.createRow(2).createCell(1).setCellValue("T-1");
+            workbook.write(out);
+        }
+
+        WorkbookRecalculator.clearHeaderNames(file, "IRS", 2, java.util.List.of("$col1", "$col3"));
+
+        try (Workbook workbook = WorkbookFactory.create(file.toFile(), null, false)) {
+            Row header = workbook.getSheet("IRS").getRow(1);
+            assertThat(header.getCell(0).getStringCellValue()).isEmpty();
+            assertThat(header.getCell(1).getStringCellValue()).isEqualTo("Trade Id");
+            assertThat(header.getCell(2).getStringCellValue()).isEmpty();
+            assertThat(workbook.getSheet("IRS").getRow(2).getCell(1).getStringCellValue())
+                    .isEqualTo("T-1");
+        }
     }
 }
